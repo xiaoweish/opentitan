@@ -22,80 +22,83 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
     OutselPad
   } outsel_value_e;
 
+  // Pad type of the pad each DIO is connected to, indexed by the pinmux / peripheral side DIO
+  // index (top_darjeeling_pkg::dio_e, same order as chip_common_pkg::DioToDioPadMap). The pad
+  // types match the DioPadType parameter of the padring in chip_darjeeling_asic.sv.
   localparam prim_pad_wrapper_pkg::pad_type_e DioPadType[DioCount] = '{
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_D0
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_D1
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_D2
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_D3
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_CLK
-    prim_pad_wrapper_pkg::BidirStd, // SPI_HOST_CS_L
-    prim_pad_wrapper_pkg::BidirStd, // SPI_DEV_D0
-    prim_pad_wrapper_pkg::BidirStd, // SPI_DEV_D1
-    prim_pad_wrapper_pkg::BidirStd, // SPI_DEV_D2
-    prim_pad_wrapper_pkg::BidirStd, // SPI_DEV_D3
-    prim_pad_wrapper_pkg::InputStd, // SPI_DEV_CLK
-    prim_pad_wrapper_pkg::InputStd, // SPI_DEV_CS_L
-    prim_pad_wrapper_pkg::InputStd, // SPI_DEV_TPM_CS_L
-    prim_pad_wrapper_pkg::InputStd, // UART_RX
-    prim_pad_wrapper_pkg::BidirStd, // UART_TX
-    prim_pad_wrapper_pkg::InputStd, // I2C_SCL
-    prim_pad_wrapper_pkg::BidirStd, // I2C_SDA
-    prim_pad_wrapper_pkg::BidirStd, // GPIO0
-    prim_pad_wrapper_pkg::BidirStd, // GPIO1
-    prim_pad_wrapper_pkg::BidirStd, // GPIO2
-    prim_pad_wrapper_pkg::BidirStd, // GPIO3
-    prim_pad_wrapper_pkg::BidirStd, // GPIO4
-    prim_pad_wrapper_pkg::BidirStd, // GPIO5
-    prim_pad_wrapper_pkg::BidirStd, // GPIO6
-    prim_pad_wrapper_pkg::BidirStd, // GPIO7
-    prim_pad_wrapper_pkg::BidirStd, // GPIO8
-    prim_pad_wrapper_pkg::BidirStd, // GPIO9
-    prim_pad_wrapper_pkg::BidirStd, // GPIO10
-    prim_pad_wrapper_pkg::BidirStd, // GPIO11
-    prim_pad_wrapper_pkg::BidirStd, // GPIO12
-    prim_pad_wrapper_pkg::BidirStd, // GPIO13
-    prim_pad_wrapper_pkg::BidirStd, // GPIO14
-    prim_pad_wrapper_pkg::BidirStd, // GPIO15
-    prim_pad_wrapper_pkg::BidirStd, // GPIO16
-    prim_pad_wrapper_pkg::BidirStd, // GPIO17
-    prim_pad_wrapper_pkg::BidirStd, // GPIO18
-    prim_pad_wrapper_pkg::BidirStd, // GPIO19
-    prim_pad_wrapper_pkg::BidirStd, // GPIO20
-    prim_pad_wrapper_pkg::BidirStd, // GPIO21
-    prim_pad_wrapper_pkg::BidirStd, // GPIO22
-    prim_pad_wrapper_pkg::BidirStd, // GPIO23
-    prim_pad_wrapper_pkg::BidirStd, // GPIO24
-    prim_pad_wrapper_pkg::BidirStd, // GPIO25
-    prim_pad_wrapper_pkg::BidirStd, // GPIO26
-    prim_pad_wrapper_pkg::BidirStd, // GPIO27
-    prim_pad_wrapper_pkg::BidirStd, // GPIO28
-    prim_pad_wrapper_pkg::BidirStd, // GPIO29
-    prim_pad_wrapper_pkg::BidirStd, // GPIO30
-    prim_pad_wrapper_pkg::BidirStd, // GPIO31
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI0
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI1
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI2
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI3
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI4
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI5
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI6
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI7
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI8
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI9
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI10
-    prim_pad_wrapper_pkg::InputStd, // SOC_GPI11
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO0
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO1
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO2
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO3
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO4
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO5
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO6
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO7
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO8
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO9
-    prim_pad_wrapper_pkg::BidirStd, // SOC_GPO10
-    prim_pad_wrapper_pkg::BidirStd  // SOC_GPO11
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Sd0 -> SPI_HOST_D0
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Sd1 -> SPI_HOST_D1
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Sd2 -> SPI_HOST_D2
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Sd3 -> SPI_HOST_D3
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiDeviceSd0 -> SPI_DEV_D0
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiDeviceSd1 -> SPI_DEV_D1
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiDeviceSd2 -> SPI_DEV_D2
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiDeviceSd3 -> SPI_DEV_D3
+    prim_pad_wrapper_pkg::BidirStd, // DioI2c0Scl -> I2C_SCL
+    prim_pad_wrapper_pkg::BidirStd, // DioI2c0Sda -> I2C_SDA
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio0 -> GPIO0
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio1 -> GPIO1
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio2 -> GPIO2
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio3 -> GPIO3
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio4 -> GPIO4
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio5 -> GPIO5
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio6 -> GPIO6
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio7 -> GPIO7
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio8 -> GPIO8
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio9 -> GPIO9
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio10 -> GPIO10
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio11 -> GPIO11
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio12 -> GPIO12
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio13 -> GPIO13
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio14 -> GPIO14
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio15 -> GPIO15
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio16 -> GPIO16
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio17 -> GPIO17
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio18 -> GPIO18
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio19 -> GPIO19
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio20 -> GPIO20
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio21 -> GPIO21
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio22 -> GPIO22
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio23 -> GPIO23
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio24 -> GPIO24
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio25 -> GPIO25
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio26 -> GPIO26
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio27 -> GPIO27
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio28 -> GPIO28
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio29 -> GPIO29
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio30 -> GPIO30
+    prim_pad_wrapper_pkg::BidirStd, // DioGpio0Gpio31 -> GPIO31
+    prim_pad_wrapper_pkg::InputStd, // DioSpiDeviceSck -> SPI_DEV_CLK
+    prim_pad_wrapper_pkg::InputStd, // DioSpiDeviceCsb -> SPI_DEV_CS_L
+    prim_pad_wrapper_pkg::InputStd, // DioSpiDeviceTpmCsb -> SPI_DEV_TPM_CS_L
+    prim_pad_wrapper_pkg::InputStd, // DioUart0Rx -> UART_RX
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi0 -> SOC_GPI0
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi1 -> SOC_GPI1
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi2 -> SOC_GPI2
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi3 -> SOC_GPI3
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi4 -> SOC_GPI4
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi5 -> SOC_GPI5
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi6 -> SOC_GPI6
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi7 -> SOC_GPI7
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi8 -> SOC_GPI8
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi9 -> SOC_GPI9
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi10 -> SOC_GPI10
+    prim_pad_wrapper_pkg::InputStd, // DioSocProxySocGpi11 -> SOC_GPI11
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Sck -> SPI_HOST_CLK
+    prim_pad_wrapper_pkg::BidirStd, // DioSpiHost0Csb -> SPI_HOST_CS_L
+    prim_pad_wrapper_pkg::BidirStd, // DioUart0Tx -> UART_TX
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo0 -> SOC_GPO0
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo1 -> SOC_GPO1
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo2 -> SOC_GPO2
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo3 -> SOC_GPO3
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo4 -> SOC_GPO4
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo5 -> SOC_GPO5
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo6 -> SOC_GPO6
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo7 -> SOC_GPO7
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo8 -> SOC_GPO8
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo9 -> SOC_GPO9
+    prim_pad_wrapper_pkg::BidirStd, // DioSocProxySocGpo10 -> SOC_GPO10
+    prim_pad_wrapper_pkg::BidirStd  // DioSocProxySocGpo11 -> SOC_GPO11
   };
 
   int dio_input_pads[$];
@@ -125,8 +128,8 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
   //
   // Driving out of the chip:
   //   There are MioOutCount signals that can be driven to MioPadCount number of MIO pads. There are
-  //   thus, MioPadCount number of outsel registers. Randomly pick MioPadCount number of signals and
-  //   map them onto each pad in the outsel direction.
+  //   thus, MioPadCount number of outsel registers. Randomly pick a signal for each pad in the
+  //   outsel direction. The same signal may be selected by more than one pad.
   rand logic [MioOutCount-1:0]  periph_to_mio;
   rand logic [MioOutCount-1:0]  periph_to_mio_oe;
   rand mio_out_e                periph_to_mio_map[MioPadCount];
@@ -140,7 +143,10 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
   }
 
   constraint periph_to_mio_pad_map_c {
-    unique {periph_to_mio_map};
+    // Darjeeling has more MIO pads than MIO peripheral outputs (MioPadCount > MioOutCount), so a
+    // unique map does not exist: with only MioOutCount outputs to choose from, some values in
+    // periph_to_mio_map must repeat. That is fine, because the checks look up each pad's mapped
+    // output independently.
     foreach (periph_to_mio_map[i]) {
       periph_to_mio_map[i] != MioOutCount;
     }
@@ -273,7 +279,7 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
     void'(cfg.chip_vif.signal_probe_pinmux_periph_to_mio_oe_i(SignalProbeRelease));
     void'(cfg.chip_vif.signal_probe_pinmux_periph_to_mio_i(SignalProbeRelease));
     void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_oe_i(SignalProbeRelease));
-    void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_i_11_0(SignalProbeRelease));
+    void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_i(SignalProbeRelease));
     cfg.chip_vif.mios_if.disconnect();
 
     // Reset the DUT before reenabling the assertions.
@@ -321,35 +327,35 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
     `DV_CHECK_MEMBER_RANDOMIZE_FATAL(mio_pad_attr)
     for (int i = 0; i < MioPadCount; i++) begin
       uvm_reg_data_t value = '0;
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].invert, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].invert, value,
                                              mio_pad_attr[i].invert);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].virtual_od_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].virtual_od_en, value,
                                              mio_pad_attr[i].virt_od_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].pull_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].pull_en, value,
                                              mio_pad_attr[i].pull_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].pull_select, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].pull_select, value,
                                              mio_pad_attr[i].pull_select);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].keeper_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].keeper_en, value,
                                              mio_pad_attr[i].keep_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].schmitt_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].schmitt_en, value,
                                              mio_pad_attr[i].schmitt_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].od_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].od_en, value,
                                              mio_pad_attr[i].od_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].slew_rate, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].slew_rate, value,
                                              mio_pad_attr[i].slew_rate);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.mio_pad_attr[i].drive_strength, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.mio_pad_attr[i].drive_strength, value,
                                              mio_pad_attr[i].drive_strength);
       `uvm_info(`gfn, $sformatf("%0d: mio_pad_attr = %0p / 0x%0h", i, mio_pad_attr[i], value),
                 UVM_LOW)
-      csr_wr(.ptr(ral.pinmux_aon.mio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
+      csr_wr(.ptr(ral.pinmux.mio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
   // Reset the MIO pad attr registers.
   task pinmux_mio_pad_attr_reset();
     for (int i = 0; i < MioPadCount; i++) begin
-      uvm_reg_data_t value = ral.pinmux_aon.mio_pad_attr[i].get_reset();
-      csr_wr(.ptr(ral.pinmux_aon.mio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
+      uvm_reg_data_t value = ral.pinmux.mio_pad_attr[i].get_reset();
+      csr_wr(.ptr(ral.pinmux.mio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
@@ -365,15 +371,15 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
       `uvm_info(`gfn, $sformatf("%0d: outsel_value_kind = %0s, periph_to_mio_map = %0s",
                                 i, outsel_value_kind[i].name(), periph_to_mio_map[i].name()),
                 UVM_LOW)
-      csr_wr(.ptr(ral.pinmux_aon.mio_outsel[i].out), .value(value), .blocking(1), .predict(1));
+      csr_wr(.ptr(ral.pinmux.mio_outsel[i].out), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
   // Reset the MIO outsel registers.
   task pinmux_mio_outsel_reset();
     for (int i = 0; i < MioPadCount; i++) begin
-      uvm_reg_data_t value = ral.pinmux_aon.mio_outsel[i].out.get_reset();
-      csr_wr(.ptr(ral.pinmux_aon.mio_outsel[i].out), .value(value), .blocking(1), .predict(1));
+      uvm_reg_data_t value = ral.pinmux.mio_outsel[i].out.get_reset();
+      csr_wr(.ptr(ral.pinmux.mio_outsel[i].out), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
@@ -478,15 +484,15 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
       `uvm_info(`gfn, $sformatf("%0d: insel_value_kind = %0s, mio_to_periph_map = %0s",
                                 i, insel_value_kind[i].name(), mio_to_periph_map[i].name()),
                 UVM_LOW)
-      csr_wr(.ptr(ral.pinmux_aon.mio_periph_insel[i].in), .value(value), .blocking(1), .predict(1));
+      csr_wr(.ptr(ral.pinmux.mio_periph_insel[i].in), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
   // Reset the MIO insel registers.
   task pinmux_mio_insel_reset();
     for (int i = 0; i < MioInCount; i++) begin
-      uvm_reg_data_t value = ral.pinmux_aon.mio_periph_insel[i].in.get_reset();
-      csr_wr(.ptr(ral.pinmux_aon.mio_periph_insel[i].in), .value(value), .blocking(1), .predict(1));
+      uvm_reg_data_t value = ral.pinmux.mio_periph_insel[i].in.get_reset();
+      csr_wr(.ptr(ral.pinmux.mio_periph_insel[i].in), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
@@ -552,34 +558,33 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
     `DV_CHECK_MEMBER_RANDOMIZE_FATAL(dio_pad_attr)
     for (int i = 0; i < DioCount; i++) begin
       uvm_reg_data_t value = '0;
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].invert, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].invert, value,
                                              dio_pad_attr[i].invert);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].virtual_od_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].virtual_od_en, value,
                                              dio_pad_attr[i].virt_od_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].pull_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].pull_en, value,
                                              dio_pad_attr[i].pull_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].pull_select, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].pull_select, value,
                                              dio_pad_attr[i].pull_select);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].keeper_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].keeper_en, value,
                                              dio_pad_attr[i].keep_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].schmitt_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].schmitt_en, value,
                                              dio_pad_attr[i].schmitt_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].od_en, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].od_en, value,
                                              dio_pad_attr[i].od_en);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].slew_rate, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].slew_rate, value,
                                              dio_pad_attr[i].slew_rate);
-      value = get_csr_val_with_updated_field(ral.pinmux_aon.dio_pad_attr[i].drive_strength, value,
+      value = get_csr_val_with_updated_field(ral.pinmux.dio_pad_attr[i].drive_strength, value,
                                              dio_pad_attr[i].drive_strength);
       `uvm_info(`gfn, $sformatf("%0d: dio_pad_attr = %0p / 0x%0h", i, dio_pad_attr[i], value),
                 UVM_LOW)
-      csr_wr(.ptr(ral.pinmux_aon.dio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
+      csr_wr(.ptr(ral.pinmux.dio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
     end
   endtask
 
   function void pinmux_dio_drive_inputs();
     cfg.chip_vif.dios_if.pins_oe = '0;
-    void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_i_11_0(SignalProbeForce,
-                                                                periph_to_dio[11:0]));
+    void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_i(SignalProbeForce, periph_to_dio));
     void'(cfg.chip_vif.signal_probe_pinmux_periph_to_dio_oe_i(SignalProbeForce, periph_to_dio_oe));
     for (int i = 0; i < DioCount; i++) begin
       cfg.chip_vif.dios_if.pins_oe[DioToDioPadMap[i]] = dio_to_periph_oe[i];
@@ -590,8 +595,8 @@ class chip_padctrl_attributes_vseq extends chip_stub_cpu_base_vseq;
   // Reset the DIO pad attr registers.
   task pinmux_dio_pad_attr_reset();
     for (int i = 0; i < DioCount; i++) begin
-      uvm_reg_data_t value = ral.pinmux_aon.dio_pad_attr[i].get_reset();
-      csr_wr(.ptr(ral.pinmux_aon.dio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
+      uvm_reg_data_t value = ral.pinmux.dio_pad_attr[i].get_reset();
+      csr_wr(.ptr(ral.pinmux.dio_pad_attr[i]), .value(value), .blocking(1), .predict(1));
     end
   endtask
 

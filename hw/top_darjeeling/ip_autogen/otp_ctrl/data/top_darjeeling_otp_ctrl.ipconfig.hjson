@@ -215,7 +215,7 @@
               offset: 244
             }
             {
-              name: CREATOR_SW_CFG_FLASH_DATA_DEFAULT_CFG
+              name: CREATOR_SW_CFG_NVM_DATA_DEFAULT_CFG
               size: 4
               isdigest: false
               iszer: false
@@ -226,7 +226,7 @@
               offset: 252
             }
             {
-              name: CREATOR_SW_CFG_FLASH_INFO_BOOT_DATA_CFG
+              name: CREATOR_SW_CFG_NVM_INFO_BOOT_DATA_CFG
               size: 4
               isdigest: false
               iszer: false
@@ -237,7 +237,7 @@
               offset: 256
             }
             {
-              name: CREATOR_SW_CFG_FLASH_HW_INFO_CFG_OVERRIDE
+              name: CREATOR_SW_CFG_NVM_HW_INFO_CFG_OVERRIDE
               size: 4
               isdigest: false
               iszer: false
@@ -413,7 +413,7 @@
               offset: 320
             }
             {
-              name: CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS
+              name: CREATOR_SW_CFG_RNG_ADAPTPS_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -424,7 +424,7 @@
               offset: 324
             }
             {
-              name: CREATOR_SW_CFG_RNG_MARKOV_HI_THRESHOLDS
+              name: CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -435,7 +435,7 @@
               offset: 328
             }
             {
-              name: CREATOR_SW_CFG_RNG_MARKOV_LO_THRESHOLDS
+              name: CREATOR_SW_CFG_RNG_MARKOV_HI_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -446,7 +446,7 @@
               offset: 332
             }
             {
-              name: CREATOR_SW_CFG_RNG_EXTHT_HI_THRESHOLDS
+              name: CREATOR_SW_CFG_RNG_MARKOV_LO_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -457,7 +457,7 @@
               offset: 336
             }
             {
-              name: CREATOR_SW_CFG_RNG_EXTHT_LO_THRESHOLDS
+              name: CREATOR_SW_CFG_RNG_EXTHT_HI_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -468,7 +468,7 @@
               offset: 340
             }
             {
-              name: CREATOR_SW_CFG_RNG_BOOT_ALERT_THRESHOLD
+              name: CREATOR_SW_CFG_RNG_EXTHT_LO_THRESHOLDS
               size: 4
               isdigest: false
               iszer: false
@@ -479,7 +479,7 @@
               offset: 344
             }
             {
-              name: CREATOR_SW_CFG_RNG_FIPS_ALERT_THRESHOLD
+              name: CREATOR_SW_CFG_RNG_BOOT_ALERT_THRESHOLD
               size: 4
               isdigest: false
               iszer: false
@@ -490,7 +490,7 @@
               offset: 348
             }
             {
-              name: CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST
+              name: CREATOR_SW_CFG_RNG_FIPS_ALERT_THRESHOLD
               size: 4
               isdigest: false
               iszer: false
@@ -501,7 +501,7 @@
               offset: 352
             }
             {
-              name: CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST
+              name: CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST
               size: 4
               isdigest: false
               iszer: false
@@ -512,7 +512,7 @@
               offset: 356
             }
             {
-              name: CREATOR_SW_CFG_SRAM_KEY_RENEW_AND_INIT_EN
+              name: CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST
               size: 4
               isdigest: false
               iszer: false
@@ -521,6 +521,17 @@
               iskeymgr_owner: false
               inv_default: 0
               offset: 360
+            }
+            {
+              name: CREATOR_SW_CFG_SRAM_KEY_RENEW_AND_INIT_EN
+              size: 4
+              isdigest: false
+              iszer: false
+              ismubi: false
+              iskeymgr_creator: false
+              iskeymgr_owner: false
+              inv_default: 0
+              offset: 364
             }
             {
               name: CREATOR_SW_CFG_DIGEST
@@ -1677,7 +1688,7 @@
             {
               name: ROM_PATCH_DIGEST
               size: 8
-              offset: 15944
+              offset: 15912
               ismubi: false
               isdigest: true
               iszer: false
@@ -1690,7 +1701,7 @@
           iskeymgr_creator: false
           iskeymgr_owner: false
           ignore_read_lock_in_rma: false
-          size: 9856
+          size: 9824
           offset: 6096
         }
         {
@@ -1717,7 +1728,7 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 15952
+              offset: 15920
             }
             {
               name: MANUF_STATE
@@ -1728,12 +1739,12 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 15984
+              offset: 15952
             }
             {
               name: HW_CFG0_DIGEST
               size: 8
-              offset: 16016
+              offset: 15984
               ismubi: false
               isdigest: true
               iszer: false
@@ -1754,7 +1765,7 @@
           iskeymgr_owner: false
           ignore_read_lock_in_rma: false
           size: 72
-          offset: 15952
+          offset: 15920
         }
         {
           name: HW_CFG1
@@ -1792,25 +1803,7 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16024
-            }
-            {
-              name: EN_CSRNG_SW_APP_READ
-              size: 1
-              ismubi: true
-              inv_default: <random>
-              desc:
-                '''
-                Enablement of CSRNG software application interface. A
-                kMultiBitBool8True value enables, while all other values
-                disable. Enablement is required to extract output from
-                CSRNG via software.
-                '''
-              isdigest: false
-              iszer: false
-              iskeymgr_creator: false
-              iskeymgr_owner: false
-              offset: 16028
+              offset: 15992
             }
             {
               name: EN_SRAM_IFETCH
@@ -1821,12 +1814,12 @@
               iszer: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16029
+              offset: 15996
             }
             {
               name: HW_CFG1_DIGEST
               size: 8
-              offset: 16032
+              offset: 16000
               ismubi: false
               isdigest: true
               iszer: false
@@ -1857,7 +1850,7 @@
           iskeymgr_owner: false
           ignore_read_lock_in_rma: false
           size: 16
-          offset: 16024
+          offset: 15992
         }
         {
           name: SECRET0
@@ -1884,7 +1877,7 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16040
+              offset: 16008
             }
             {
               name: TEST_EXIT_TOKEN
@@ -1895,12 +1888,12 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16056
+              offset: 16024
             }
             {
               name: SECRET0_DIGEST
               size: 8
-              offset: 16072
+              offset: 16040
               ismubi: false
               isdigest: true
               iszer: false
@@ -1911,7 +1904,7 @@
             {
               name: SECRET0_ZER
               size: 8
-              offset: 16080
+              offset: 16048
               ismubi: false
               isdigest: false
               iszer: true
@@ -1929,7 +1922,7 @@
           iskeymgr_creator: false
           iskeymgr_owner: false
           size: 48
-          offset: 16040
+          offset: 16008
         }
         {
           name: SECRET1
@@ -1956,12 +1949,12 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16088
+              offset: 16056
             }
             {
               name: SECRET1_DIGEST
               size: 8
-              offset: 16104
+              offset: 16072
               ismubi: false
               isdigest: true
               iszer: false
@@ -1972,7 +1965,7 @@
             {
               name: SECRET1_ZER
               size: 8
-              offset: 16112
+              offset: 16080
               ismubi: false
               isdigest: false
               iszer: true
@@ -1990,7 +1983,7 @@
           iskeymgr_creator: false
           iskeymgr_owner: false
           size: 32
-          offset: 16088
+          offset: 16056
         }
         {
           name: SECRET2
@@ -2017,29 +2010,29 @@
               ismubi: false
               iskeymgr_creator: false
               iskeymgr_owner: false
-              offset: 16120
+              offset: 16088
             }
             {
               name: CREATOR_ROOT_KEY_SHARE0
               inv_default: <random>
-              size: 32
+              size: 48
               iskeymgr_creator: true
               isdigest: false
               iszer: false
               ismubi: false
               iskeymgr_owner: false
-              offset: 16136
+              offset: 16104
             }
             {
               name: CREATOR_ROOT_KEY_SHARE1
               inv_default: <random>
-              size: 32
+              size: 48
               iskeymgr_creator: true
               isdigest: false
               iszer: false
               ismubi: false
               iskeymgr_owner: false
-              offset: 16168
+              offset: 16152
             }
             {
               name: CREATOR_SEED
@@ -2083,8 +2076,8 @@
           absorb: false
           iskeymgr_creator: true
           iskeymgr_owner: false
-          size: 128
-          offset: 16120
+          size: 160
+          offset: 16088
         }
         {
           name: SECRET3
@@ -2210,5 +2203,6 @@
     topname: darjeeling
     uniquified_modules: {}
     module_instance_name: otp_ctrl
+    num_sram_key_req_slots: 4
   }
 }

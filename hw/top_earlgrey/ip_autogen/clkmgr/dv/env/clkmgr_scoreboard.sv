@@ -125,19 +125,11 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
           end
         end
       forever
-        @cfg.clkmgr_vif.peri_io_div2_cb begin
+        @cfg.clkmgr_vif.peri_io_peri_cb begin
           if (cfg.io_clk_rst_vif.rst_n && cfg.en_cov) begin
-            cov.peri_cg_wrap[PeriIoDiv2].sample(cfg.clkmgr_vif.peri_io_div2_cb.clk_enable,
-                                                cfg.clkmgr_vif.peri_io_div2_cb.ip_clk_en,
+            cov.peri_cg_wrap[PeriIoPeri].sample(cfg.clkmgr_vif.peri_io_peri_cb.clk_enable,
+                                                cfg.clkmgr_vif.peri_io_peri_cb.ip_clk_en,
                                                 cfg.clkmgr_vif.scanmode_i == MuBi4True);
-          end
-        end
-      forever
-        @cfg.clkmgr_vif.peri_io_cb begin
-          if (cfg.io_clk_rst_vif.rst_n && cfg.en_cov) begin
-            cov.peri_cg_wrap[PeriIo].sample(cfg.clkmgr_vif.peri_io_cb.clk_enable,
-                                            cfg.clkmgr_vif.peri_io_cb.ip_clk_en,
-                                            cfg.clkmgr_vif.scanmode_i == MuBi4True);
           end
         end
       forever
@@ -146,6 +138,14 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
             cov.peri_cg_wrap[PeriUsb].sample(cfg.clkmgr_vif.peri_usb_cb.clk_enable,
                                              cfg.clkmgr_vif.peri_usb_cb.ip_clk_en,
                                              cfg.clkmgr_vif.scanmode_i == MuBi4True);
+          end
+        end
+      forever
+        @cfg.clkmgr_vif.peri_io_spi_host1_cb begin
+          if (cfg.io_clk_rst_vif.rst_n && cfg.en_cov) begin
+            cov.peri_cg_wrap[PeriIoSpiHost1].sample(cfg.clkmgr_vif.peri_io_spi_host1_cb.clk_enable,
+                                                    cfg.clkmgr_vif.peri_io_spi_host1_cb.ip_clk_en,
+                                                    cfg.clkmgr_vif.scanmode_i == MuBi4True);
           end
         end
     join
@@ -200,13 +200,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
         end
 
       forever
-        @(posedge cfg.clkmgr_vif.io_div2_freq_measurement.valid or
-          posedge cfg.clkmgr_vif.io_div2_timeout_err) begin
-          sample_freq_measurement_cov(ClkMesrIoDiv2, cfg.clkmgr_vif.io_div2_freq_measurement,
-                                      cfg.clkmgr_vif.io_div2_timeout_err);
-        end
-
-      forever
         @(posedge cfg.clkmgr_vif.io_div4_freq_measurement.valid or
           posedge cfg.clkmgr_vif.io_div4_timeout_err) begin
           sample_freq_measurement_cov(ClkMesrIoDiv4, cfg.clkmgr_vif.io_div4_freq_measurement,
@@ -235,8 +228,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
       forever
         @cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr if (cfg.en_cov) begin
           cov.recov_err_cg.sample(
-              cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr[10],
-              cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr[9],
               cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr[8],
               cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr[7],
               cfg.clkmgr_csrs_vif.csrs_cb.recov_err_csr[6],
@@ -282,11 +273,8 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
     string         access_str = write ? "write" : "read";
     string         channel_str = channel == AddrChannel ? "address" : "data";
 
-    // if access was to a valid csr, get the csr handle
-    if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-      csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-      `DV_CHECK_NE_FATAL(csr, null)
-    end else begin
+    csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
+    if (csr == null) begin
       `uvm_fatal(`gfn, $sformatf("Access unexpected addr 0x%0h", csr_addr))
     end
 
@@ -346,8 +334,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
       end
       "io_meas_ctrl_en": begin
       end
-      "io_div2_meas_ctrl_en": begin
-      end
       "io_div4_meas_ctrl_en": begin
       end
       "main_meas_ctrl_en": begin
@@ -355,8 +341,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
       "usb_meas_ctrl_en": begin
       end
       "io_meas_ctrl_shadowed": begin
-      end
-      "io_div2_meas_ctrl_shadowed": begin
       end
       "io_div4_meas_ctrl_shadowed": begin
       end

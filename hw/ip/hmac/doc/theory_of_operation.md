@@ -128,6 +128,47 @@ It is also up to the software to shrink the key to the supported key length (up 
 For example, common key sizes may be 2048-bit or 4096-bit.
 Software is expected to hash these into the supported key length and write the hashed result as the configured key to the HMAC IP.
 
+### Key sideloading
+
+Instead of taking the secret key from the [`KEY_0-KEY_31`](registers.md#key) registers, HMAC can take it directly from the key manager over a sideload interface.
+Software selects the sideloaded key by setting [`CFG.sideload`](registers.md#cfg--sideload).
+The bit only takes effect for keyed HMAC operations ([`CFG.hmac_en`](registers.md#cfg--hmac_en) set); it is ignored when only SHA-2 is computed, as that does not use a key.
+
+The key manager provides the key in two shares.
+HMAC does not implement masking, so the shares are combined into a single key by XORing them.
+The combined key is muxed into the HMAC core rather than latched, so no copy of the sideloaded key is kept inside HMAC and the key manager revoking the key takes effect immediately.
+
+The length of the sideloaded key is given by the width of the sideload interface, so it overrides whatever is configured in [`CFG.key_length`](registers.md#cfg--key_length).
+Reading that field back returns the length actually in use.
+[`CFG.key_swap`](registers.md#cfg--key_swap) has no effect on the sideloaded key, as the key manager delivers it in a fixed order.
+
+Next to the key, the sideload interface carries a valid indication with which the key manager signals that the key it drives can be used.
+The key manager has to keep it set for the entire duration of an operation, because the HMAC core uses the key twice: for the inner key padding when the operation starts, and again for the outer key padding after the message has been hashed.
+For the same reason, the key itself has to stay stable for the entire duration of an operation.
+Neither HMAC nor the key manager enforces this: the key manager replaces the sideloaded key whenever a new key is generated for HMAC, without deasserting the valid indication, and HMAC does not detect the change.
+A key that changes during an operation is used with one value for the inner key padding and with another one for the outer key padding, which silently produces a wrong result.
+It is therefore up to software not to generate a new HMAC sideload key while an operation with a sideloaded key is in progress, see the [Programmer's Guide](programmers_guide.md#using-a-sideloaded-key).
+
+HMAC reacts to an invalid key as follows:
+
+- Triggering `CMD.hash_start` or `CMD.hash_continue` while the key is invalid is blocked, and [`ERR_CODE`](registers.md#err_code) reports `SwInvalidConfig`.
+- The key manager deasserting the valid indication while an operation is in progress aborts that operation and reports the same error.
+  The SHA-2 engine is disabled, which clears its internal state and the digest, the message packer and the message FIFO are cleared so that no residual message data is carried into the next operation, and the HMAC core returns to its idle state.
+  No `hmac_done` interrupt is raised for an aborted operation.
+
+#### Restrictions with a sideloaded key
+
+While an operation with a sideloaded key is in progress, reads from the [`DIGEST_0-DIGEST_15`](registers.md#digest) registers return zero.
+Only the final digest, which becomes available once the operation has completed, can be read back.
+
+For the same reason, saving and restoring the context is not available with a sideloaded key: `CMD.hash_stop` and `CMD.hash_continue` are rejected, and [`ERR_CODE`](registers.md#err_code) reports `SwInvalidConfig`.
+
+Both restrictions exist because the intermediate hash state is equivalent to the key.
+After the inner key padding has been absorbed, the state is the SHA-2 compression of `key ^ ipad`, and during the outer round it is the compression of `key ^ opad`.
+These are exactly the two values a software HMAC implementation precomputes once per key and reuses for every message.
+Software holding both could therefore compute HMAC under the sideloaded key on its own, without the key manager and even after the key has been revoked, which is what sideloading is meant to prevent.
+Restoring a context would additionally let software feed a state of its choosing into the outer round, which is computed with the sideloaded key.
+
 ### Performance in SHA-2 mode and HMAC mode
 
 The SHA-2 256 hash algorithm computes 512 bits of data at a time.
@@ -159,3 +200,27 @@ This is different from a conventional memory-mapped FIFO.
 By having wide address range pointing to a single entry point, the FIFO can free software from the fixed address restriction.
 For instance, the core can use "store multiple" commands to feed the message fifo efficiently.
 Also, a DMA engine which might not have the ability to be configured to the fixed write and incremental read may benefit from this behavior.
+
+## Integration
+
+In accordance with the [comportability specification](../../../../doc/contributing/hw/comportability/README.md) HMAC offers the following interfaces:
+
+- TileLink-UL interface to registers and the message FIFO
+- Interrupts
+- Alerts
+- Idle indication (`idle_o`)
+
+In addition, HMAC has a key sideload port, `keymgr_key_i`, which is intended to be connected to the HMAC key output of the key manager (`keymgr_dpe`).
+The following requirements apply to its integration.
+
+- **Key width:**
+  The sideloaded key is fixed to 512 bits, the width given by `keymgr_dpe_pkg::WideHwKeyWidth`, see [Key sideloading](#key-sideloading).
+  It is not an HMAC parameter, changing it requires changing `WideHwKeyWidth`, which must be a key length supported by HMAC (128, 256, 384, 512 or 1024 bits).
+- **Key stability:**
+  The sideloaded key is not latched inside HMAC but is muxed directly into the HMAC core.
+  The key source must keep the valid bit set and the key stable for the entire duration of an operation.
+  HMAC cannot detect a key that changes while the valid indication stays set, see [Key sideloading](#key-sideloading).
+- **Clocking:**
+  The sideload port is not synchronized, so the key source must be in the same clock domain as HMAC (`clk_i`).
+- **Unused port:**
+  If no key source is present, the port must be tied off with the valid indication cleared.

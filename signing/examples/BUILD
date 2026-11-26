@@ -2,12 +2,8 @@
 # Licensed under the Apache License, Version 2.0, see LICENSE for details.
 # SPDX-License-Identifier: Apache-2.0
 
-load(
-    "//rules:signing.bzl",
-    "offline_fake_ecdsa_sign",
-    "offline_presigning_artifacts",
-    "offline_signature_attach",
-)
+load("@opentitan_signing_infra//signing:defs.bzl", "offline_fake_ecdsa_sign", "offline_signature_attach")
+load("//rules:signing.bzl", "offline_presigning_artifacts")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 
 package(default_visibility = ["//visibility:public"])
@@ -60,5 +56,9 @@ offline_signature_attach(
     ecdsa_signatures = [
         "//signing/examples/signatures:ecdsa_signatures",
     ],
-    tags = ["manual"],
+    tags = [
+        "manual",
+        # This requires some signatures to be manually provided, so it should not be built in CI.
+        "skip_build_in_ci",
+    ],
 )

@@ -432,18 +432,18 @@ void ISSWrapper::edn_urnd_step(uint32_t edn_urnd_data) {
   run_command(oss.str(), nullptr);
 }
 
-void ISSWrapper::set_keymgr_value(const std::array<uint32_t, 12> &key0_arr,
-                                  const std::array<uint32_t, 12> &key1_arr,
+void ISSWrapper::set_keymgr_value(const std::array<uint32_t, 16> &key0_arr,
+                                  const std::array<uint32_t, 16> &key1_arr,
                                   bool valid) {
   std::ostringstream oss;
 
   oss << "set_keymgr_value 0x" << std::hex << std::setfill('0');
-  for (int i = 0; i < 12; ++i) {
-    oss << std::setw(8) << key0_arr[11 - i];
+  for (int i = 0; i < 16; ++i) {
+    oss << std::setw(8) << key0_arr[15 - i];
   }
   oss << " 0x";
-  for (int i = 0; i < 12; ++i) {
-    oss << std::setw(8) << key1_arr[11 - i];
+  for (int i = 0; i < 16; ++i) {
+    oss << std::setw(8) << key1_arr[15 - i];
   }
   oss << " " << valid << "\n";
 
@@ -498,6 +498,24 @@ void ISSWrapper::set_software_errs_fatal(bool new_val) {
 
   run_command(oss.str(), nullptr);
 }
+
+void ISSWrapper::set_wfi_enabled(bool new_val) {
+  std::ostringstream oss;
+
+  oss << "set_wfi_enabled " << new_val << "\n";
+
+  run_command(oss.str(), nullptr);
+}
+
+void ISSWrapper::set_urnd_ctrl_enabled(bool new_val) {
+  std::ostringstream oss;
+
+  oss << "set_urnd_ctrl_enabled " << new_val << "\n";
+
+  run_command(oss.str(), nullptr);
+}
+
+void ISSWrapper::wfi_resume() { run_command("wfi_resume\n", nullptr); }
 
 void ISSWrapper::initial_secure_wipe() {
   run_command("initial_secure_wipe\n", nullptr);

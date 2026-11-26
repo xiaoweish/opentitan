@@ -1,7 +1,6 @@
 // Copyright lowRISC contributors (OpenTitan project).
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
-import alert_esc_agent_pkg::*;
 
 class flash_ctrl_scoreboard #(
   type CFG_T = flash_ctrl_env_cfg
@@ -203,27 +202,27 @@ class flash_ctrl_scoreboard #(
   endfunction
 
   virtual task process_tl_access(tl_seq_item item, tl_channels_e channel, string ral_name);
-    uvm_reg        csr;
     string         csr_wr_name = "";
     bit            do_read_check = 1'b1;
     bit            write = item.is_write();
     uvm_reg_addr_t csr_addr = cfg.ral_models[ral_name].get_word_aligned_addr(item.a_addr);
+    uvm_reg        csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
+    bit            mem_addr;
 
     bit            addr_phase_read = (!write && channel == AddrChannel);
     bit            addr_phase_write = (write && channel == AddrChannel);
     bit            data_phase_read = (!write && channel == DataChannel);
     bit            data_phase_write = (write && channel == DataChannel);
     bit            erase_req;
-    if (skip_read_check) do_read_check = 0;
-    // if access was to a valid csr, get the csr handle
-    if ((is_mem_addr(
-            item.a_addr, cfg.ral_models[ral_name]
-        ) || (csr_addr inside {cfg.ral_models[ral_name].csr_addrs})) &&
-            !cfg.dir_rd_in_progress) begin
 
+    if (skip_read_check) do_read_check = 0;
+
+    mem_addr = is_mem_addr(item.a_addr, cfg.ral_models[ral_name]);
+
+    if (mem_addr || (csr != null && !cfg.dir_rd_in_progress)) begin
       // if incoming access is a write to a valid csr, then make updates right away.
       if (addr_phase_write) begin
-        if (is_mem_addr(item.a_addr, cfg.ral_models[ral_name]) && cfg.scb_check) begin  // prog fifo
+        if (mem_addr && cfg.scb_check) begin  // prog fifo
           if (idx_wr == 0) begin
             csr_rd(.ptr(ral.addr), .value(data), .backdoor(1'b1));
             wr_addr = word_align_addr(get_field_val(ral.addr.start, data));
@@ -247,9 +246,7 @@ class flash_ctrl_scoreboard #(
           end else begin
             idx_wr += 1;
           end
-        end else if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-          csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-          `DV_CHECK_NE_FATAL(csr, null)
+        end else if (csr != null) begin
           csr_wr_name = csr.get_name();
           void'(csr.predict(.value(item.a_data), .kind(UVM_PREDICT_WRITE), .be(item.a_mask)));
           `uvm_info(`gfn, $sformatf("SCB EXP FLASH REG: 0x%0h", csr_addr), UVM_HIGH)
@@ -332,9 +329,7 @@ class flash_ctrl_scoreboard #(
       end
 
       if (data_phase_read) begin
-        if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-          csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-          `DV_CHECK_NE_FATAL(csr, null)
+        if (csr != null) begin
           // process the csr req
           // for write, update local variable and fifo at address phase
           // for read, update prediction at address phase and compare at data phase
@@ -382,7 +377,7 @@ class flash_ctrl_scoreboard #(
                          "reg name: %0s", csr.get_full_name()))
           end
           void'(csr.predict(.value(item.d_data), .kind(UVM_PREDICT_READ)));
-        end else if (is_mem_addr(item.a_addr, cfg.ral_models[ral_name]) && cfg.scb_check) begin
+        end else if (mem_addr && cfg.scb_check) begin
           // rd fifo
           if (idx_rd == 0) begin
             csr_rd(.ptr(ral.addr), .value(data), .backdoor(1'b1));
@@ -821,7 +816,7 @@ class flash_ctrl_scoreboard #(
 
   // Overridden function from cip_base_scoreboard, to handle TL/UL Error seen on Hardware Interface
   // when using Code Access Restrictions (EXEC)
-  virtual function bit predict_tl_err(tl_seq_item item, tl_channels_e channel, string ral_name);
+  protected function bit predict_tl_err(tl_seq_item item, tl_channels_e channel, string ral_name);
     bit   ecc_err, in_err;
 
     // Skip this routine when fatal error event is asserted
@@ -911,20 +906,20 @@ class flash_ctrl_scoreboard #(
 
   endfunction : get_flash_instr_type_err
 
-  function void process_alert(string alert_name, alert_esc_seq_item item);
+  function void process_alert(string alert_name, alert_seq_item item);
     bit pop_out;
     if (!(alert_name inside {cfg.list_of_alerts})) begin
       `uvm_fatal(`gfn, $sformatf("alert_name %0s is not in cfg.list_of_alerts!", alert_name))
     end
-    hs_state = item.alert_handshake_sta;
+    hs_state = item.m_alert_handshake_sta;
 
     `uvm_info(`gfn, $sformatf("alert %0s detected, alert_status is %s exp:%0d contd:%0d",
                               alert_name,
-                              item.alert_handshake_sta,
+                              item.m_alert_handshake_sta,
                               expected_alert[alert_name].expected,
                               exp_alert_contd[alert_name]
                               ), UVM_MEDIUM)
-    if (item.alert_handshake_sta == AlertReceived) begin
+    if (item.m_alert_handshake_sta == AlertReceived) begin
       under_alert_handshake[alert_name] = 1;
       if (exp_alert_ff[alert_name].size > 0) expected_alert[alert_name].expected = 1;
       on_alert(alert_name, item);
@@ -943,7 +938,7 @@ class flash_ctrl_scoreboard #(
     end
   endfunction
 
-  virtual function void on_alert(string alert_name, alert_esc_seq_item item);
+  virtual function void on_alert(string alert_name, alert_seq_item item);
     if(!skip_alert_chk[alert_name]) begin
       super.on_alert(alert_name, item);
     end

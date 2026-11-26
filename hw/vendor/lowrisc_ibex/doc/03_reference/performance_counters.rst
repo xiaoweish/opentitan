@@ -3,10 +3,13 @@
 Performance Counters
 ====================
 
-Ibex implements performance counters according to the RISC-V Privileged Specification, version 1.11 (see Hardware Performance Monitor, Section 3.1.11).
+Ibex implements performance counters according to the RISC-V Privileged Specification, version 1.11 (see Hardware Performance Monitor, Section 3.1.11) and supports the **Zihpm** (Hardware Performance Counters) extension.
 The performance counters are placed inside the Control and Status Registers (CSRs) and can be accessed with the ``CSRRW(I)`` and ``CSRRS/C(I)`` instructions.
 
-Ibex implements the clock cycle counter ``mcycle(h)``, the retired instruction counter ``minstret(h)``, as well as the 29 event counters ``mhpmcounter3(h)`` - ``mhpmcounter31(h)`` and the corresponding event selector CSRs ``mhpmevent3`` - ``mhpmevent31``, and the ``mcountinhibit`` CSR to individually enable/disable the counters.
+Ibex implements the machine-mode clock cycle counter ``mcycle(h)``, the retired instruction counter ``minstret(h)``, as well as the 29 event counters ``mhpmcounter3(h)`` - ``mhpmcounter31(h)`` and the corresponding event selector CSRs ``mhpmevent3`` - ``mhpmevent31``, and the ``mcountinhibit`` CSR to individually enable/disable the counters.
+
+Additionally, Ibex implements the Zicntr and Zihpm extensions which provide User-mode (U-mode) aliases for these performance counters: ``cycle(h)``, ``instret(h)``, and ``hpmcounter3(h)`` - ``hpmcounter31(h)``. These aliases provide read-only access to the exact same underlying hardware counters configured in M-mode.
+
 ``mcycle(h)`` and ``minstret(h)`` are always available and 64 bit wide.
 The ``mhpmcounter`` performance counters are optional (unavailable by default) and parametrizable in width.
 
@@ -15,39 +18,41 @@ Event Selector
 
 The following events can be monitored using the performance counters of Ibex.
 
-+--------------+------------------+---------------------------------------------------------+
-| Event ID/Bit | Event Name       | Event Description                                       |
-+==============+==================+=========================================================+
-|            0 | NumCycles        | Number of cycles                                        |
-+--------------+------------------+---------------------------------------------------------+
-|            2 | NumInstrRet      | Number of instructions retired                          |
-+--------------+------------------+---------------------------------------------------------+
-|            3 | NumCyclesLSU     | Number of cycles waiting for data memory                |
-+--------------+------------------+---------------------------------------------------------+
-|            4 | NumCyclesIF      | Cycles waiting for instruction fetches, i.e., number of |
-|              |                  | instructions wasted due to non-ideal caching            |
-+--------------+------------------+---------------------------------------------------------+
-|            5 | NumLoads         | Number of data memory loads. Misaligned accesses are    |
-|              |                  | counted as two accesses                                 |
-+--------------+------------------+---------------------------------------------------------+
-|            6 | NumStores        | Number of data memory stores. Misaligned accesses are   |
-|              |                  | counted as two accesses                                 |
-+--------------+------------------+---------------------------------------------------------+
-|            7 | NumJumps         | Number of unconditional jumps (j, jal, jr, jalr)        |
-+--------------+------------------+---------------------------------------------------------+
-|            8 | NumBranches      | Number of branches (conditional)                        |
-+--------------+------------------+---------------------------------------------------------+
-|            9 | NumBranchesTaken | Number of taken branches (conditional)                  |
-+--------------+------------------+---------------------------------------------------------+
-|           10 | NumInstrRetC     | Number of compressed instructions retired               |
-+--------------+------------------+---------------------------------------------------------+
-|           11 | NumCyclesMulWait | Cycles waiting for multiply to complete                 |
-+--------------+------------------+---------------------------------------------------------+
-|           12 | NumCyclesDivWait | Cycles waiting for divide to complete                   |
-+--------------+------------------+---------------------------------------------------------+
++----------+------------------+---------------------------------------------------------+
+| Event ID | Event Name       | Event Description                                       |
++==========+==================+=========================================================+
+|        0 | NumCycles        | Number of cycles                                        |
++----------+------------------+---------------------------------------------------------+
+|        2 | NumInstrRet      | Number of instructions retired                          |
++----------+------------------+---------------------------------------------------------+
+|        3 | NumCyclesLSU     | Number of cycles waiting for data memory                |
++----------+------------------+---------------------------------------------------------+
+|        4 | NumCyclesIF      | Cycles waiting for instruction fetches, i.e., number of |
+|          |                  | instructions wasted due to non-ideal caching            |
++----------+------------------+---------------------------------------------------------+
+|        5 | NumLoads         | Number of data memory loads. Misaligned accesses are    |
+|          |                  | counted as two accesses                                 |
++----------+------------------+---------------------------------------------------------+
+|        6 | NumStores        | Number of data memory stores. Misaligned accesses are   |
+|          |                  | counted as two accesses                                 |
++----------+------------------+---------------------------------------------------------+
+|        7 | NumJumps         | Number of unconditional jumps (j, jal, jr, jalr)        |
++----------+------------------+---------------------------------------------------------+
+|        8 | NumBranches      | Number of branches (conditional)                        |
++----------+------------------+---------------------------------------------------------+
+|        9 | NumBranchesTaken | Number of taken branches (conditional)                  |
++----------+------------------+---------------------------------------------------------+
+|       10 | NumInstrRetC     | Number of compressed instructions retired               |
++----------+------------------+---------------------------------------------------------+
+|       11 | NumCyclesMulWait | Cycles waiting for multiply to complete                 |
++----------+------------------+---------------------------------------------------------+
+|       12 | NumCyclesDivWait | Cycles waiting for divide to complete                   |
++----------+------------------+---------------------------------------------------------+
 
 The event selector CSRs ``mhpmevent3`` - ``mhpmevent31`` define which of these events are counted by the event counters ``mhpmcounter3(h)`` - ``mhpmcounter31(h)``.
-If a specific bit in an event selector CSR is set to 1, this means that events with this ID are being counted by the counter associated with that selector CSR.
+The event selector CSRs are hardwired and writes to them are ignored.
+Each implemented event selector CSR ``mhpmeventX`` has exactly one bit set, bit X-3, i.e., ``mhpmevent3`` reads as ``0x1``, ``mhpmevent4`` reads as ``0x2``, and so on.
+Event selector CSRs of counters that are not implemented (see ``MHPMCounterNum`` below) read as 0.
 If an event selector CSR is 0, this means that the corresponding counter is not counting any event.
 
 Controlling the counters from software
@@ -60,80 +65,94 @@ In particular, to enable/disable ``mcycle(h)``, bit 0 must be written. For ``min
 The lower 32 bits of all counters can be accessed through the base register, whereas the upper 32 bits are accessed through the ``h``-register.
 Reads to all these registers are non-destructive.
 
+User-Mode Counter Access (mcounteren)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Access to the U-mode counter aliases (``cycle(h)``, ``instret(h)``, and ``hpmcounterX(h)``) is controlled via the Machine Counter-Enable CSR (``mcounteren``). This register can gate access to the counters from less privileged modes to prevent benchmarking the core if desired.
+
+* **Bit 0** controls access to ``cycle(h)``.
+* **Bit 2** controls access to ``instret(h)``.
+* **Bit X** controls access to ``hpmcounterX(h)``.
+
+When a bit in ``mcounteren`` is clear (0), any attempt to read the corresponding counter alias from U-mode will trigger an illegal instruction exception.
+
+To secure this mechanism, the ``mcounteren`` register can be locked against software modifications using a MUBI input signal called ``mcounteren_writable_i``.
+See :ref:`cs-registers` for full details of this signal's behaviour.
+
 Parametrization at synthesis time
 ---------------------------------
 
 The ``mcycle(h)`` and ``minstret(h)`` counters are always available and 64 bit wide.
 
 The event counters ``mhpmcounter3(h)`` - ``mhpmcounter31(h)`` are parametrizable.
-Their width can be parametrized between 1 and 64 bit through the ``WidthMHPMCounters`` parameter, which defaults to 40 bit wide counters.
+Their width can be parametrized between 1 and 64 bit through the ``MHPMCounterWidth`` parameter, which defaults to 40 bit wide counters.
 
-The number of available event counters ``mhpmcounterX(h)`` can be controlled via the ``NumMHPMCounters`` parameter.
-By default (``NumMHPMCounters`` set to 0), no counters are available to software.
-Set ``NumMHPMCounters`` to a value between 1 and 8 to make the counters ``mhpmcounter3(h)`` - ``mhpmcounter10(h)`` available as listed below.
-Setting ``NumMHPMCounters`` to values larger than 8 does not result in any more performance counters.
+The number of available event counters ``mhpmcounterX(h)`` can be controlled via the ``MHPMCounterNum`` parameter.
+By default (``MHPMCounterNum`` set to 0), no counters are available to software.
+Set ``MHPMCounterNum`` to a value between 1 and 10 to make the counters ``mhpmcounter3(h)`` - ``mhpmcounter12(h)`` available as listed below.
+Setting ``MHPMCounterNum`` to values larger than 10 does not result in any more performance counters.
 
 Unavailable counters always read 0.
 
 The association of events with the ``mphmcounter`` registers is hardwired as listed in the following table.
 
-+----------------------+----------------+--------------+------------------+
-| Event Counter        | CSR Address    | Event ID/Bit | Event Name       |
-+======================+================+==============+==================+
-| ``mcycle(h)``        | 0xB00 (0xB80)  |            0 | NumCycles        |
-+----------------------+----------------+--------------+------------------+
-| ``minstret(h)``      | 0xB02 (0xB82)  |            2 | NumInstrRet      |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter3(h)``  | 0xB03 (0xB83)  |            3 | NumCyclesLSU     |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter4(h)``  | 0xB04 (0xB84)  |            4 | NumCyclesIF      |
-|                      |                |              |                  |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter5(h)``  | 0xB05 (0xB85)  |            5 | NumLoads         |
-|                      |                |              |                  |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter6(h)``  | 0xB06 (0xB86)  |            6 | NumStores        |
-|                      |                |              |                  |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter7(h)``  | 0xB07 (0xB87)  |            7 | NumJumps         |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter8(h)``  | 0xB08 (0xB88)  |            8 | NumBranches      |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter9(h)``  | 0xB09 (0xB89)  |            9 | NumBranchesTaken |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter10(h)`` | 0xB0A (0xB8A)  |           10 | NumInstrRetC     |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter11(h)`` | 0xB0B (0xB8B)  |           11 | NumCyclesMulWait |
-+----------------------+----------------+--------------+------------------+
-| ``mhpmcounter12(h)`` | 0xB0C (0xB8C)  |           12 | NumCyclesDivWait |
-+----------------------+----------------+--------------+------------------+
++----------------------+----------------+----------+------------------+
+| Event Counter        | CSR Address    | Event ID | Event Name       |
++======================+================+==========+==================+
+| ``mcycle(h)``        | 0xB00 (0xB80)  |        0 | NumCycles        |
++----------------------+----------------+----------+------------------+
+| ``minstret(h)``      | 0xB02 (0xB82)  |        2 | NumInstrRet      |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter3(h)``  | 0xB03 (0xB83)  |        3 | NumCyclesLSU     |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter4(h)``  | 0xB04 (0xB84)  |        4 | NumCyclesIF      |
+|                      |                |          |                  |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter5(h)``  | 0xB05 (0xB85)  |        5 | NumLoads         |
+|                      |                |          |                  |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter6(h)``  | 0xB06 (0xB86)  |        6 | NumStores        |
+|                      |                |          |                  |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter7(h)``  | 0xB07 (0xB87)  |        7 | NumJumps         |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter8(h)``  | 0xB08 (0xB88)  |        8 | NumBranches      |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter9(h)``  | 0xB09 (0xB89)  |        9 | NumBranchesTaken |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter10(h)`` | 0xB0A (0xB8A)  |       10 | NumInstrRetC     |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter11(h)`` | 0xB0B (0xB8B)  |       11 | NumCyclesMulWait |
++----------------------+----------------+----------+------------------+
+| ``mhpmcounter12(h)`` | 0xB0C (0xB8C)  |       12 | NumCyclesDivWait |
++----------------------+----------------+----------+------------------+
 
 Similarly, the event selector CSRs are hardwired as follows.
 The remaining event selector CSRs are tied to 0, i.e., no events are counted by the corresponding counters.
 
-+----------------------+-------------+-------------+--------------+
-| Event Selector       | CSR Address | Reset Value | Event ID/Bit |
-+======================+=============+=============+==============+
-| ``mhpmevent3(h)``    | 0x323       | 0x0000_0008 |            3 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent4(h)``    | 0x324       | 0x0000_0010 |            4 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent5(h)``    | 0x325       | 0x0000_0020 |            5 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent6(h)``    | 0x326       | 0x0000_0040 |            6 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent7(h)``    | 0x327       | 0x0000_0080 |            7 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent8(h)``    | 0x328       | 0x0000_0100 |            8 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent9(h)``    | 0x329       | 0x0000_0200 |            9 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent10(h)``   | 0x32A       | 0x0000_0400 |           10 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent11(h)``   | 0x32B       | 0x0000_0800 |           11 |
-+----------------------+-------------+-------------+--------------+
-| ``mhpmevent12(h)``   | 0x32C       | 0x0000_1000 |           12 |
-+----------------------+-------------+-------------+--------------+
++-------------------+-------------+-------------+----------+-----+
+| Event Selector    | CSR Address | Value       | Event ID | Bit |
++===================+=============+=============+==========+=====+
+| ``mhpmevent3``    | 0x323       | 0x0000_0001 |        3 |   0 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent4``    | 0x324       | 0x0000_0002 |        4 |   1 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent5``    | 0x325       | 0x0000_0004 |        5 |   2 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent6``    | 0x326       | 0x0000_0008 |        6 |   3 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent7``    | 0x327       | 0x0000_0010 |        7 |   4 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent8``    | 0x328       | 0x0000_0020 |        8 |   5 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent9``    | 0x329       | 0x0000_0040 |        9 |   6 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent10``   | 0x32A       | 0x0000_0080 |       10 |   7 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent11``   | 0x32B       | 0x0000_0100 |       11 |   8 |
++-------------------+-------------+-------------+----------+-----+
+| ``mhpmevent12``   | 0x32C       | 0x0000_0200 |       12 |   9 |
++-------------------+-------------+-------------+----------+-----+
 
 FPGA Targets
 ------------

@@ -15,20 +15,64 @@ package keymgr_dpe_env_pkg;
   import keymgr_dpe_ral_pkg::*;
   import kmac_app_agent_pkg::*;
   import sec_cm_pkg::*;
+  import keymgr_dpe_reg_pkg::NumSwBindingReg;
+  import keymgr_dpe_pkg::InternalKeyWidth;
+  import keymgr_dpe_pkg::HwKeyWidth;
+  import keymgr_dpe_pkg::WideHwKeyWidth;
+  import keymgr_dpe_pkg::SeedWidth;
+  import keymgr_dpe_pkg::SwBindingWidth;
 
   // macro includes
   `include "uvm_macros.svh"
   `include "dv_macros.svh"
 
+  // Define default values for all blocklevel dv parameter
+  `ifndef DEF_DV_BOOT_STAGES
+   `define DEF_DV_BOOT_STAGES 4
+  `endif
+  `ifndef DEF_DV_DPE_NUM_SLOT
+   `define DEF_DV_DPE_NUM_SLOT 4
+  `endif
+  `ifndef DEF_DV_NUM_ROM_DIGEST
+   `define DEF_DV_NUM_ROM_DIGEST 1
+  `endif
+
+  // Avoid using defines throughout the DV code by introducing the following
+  // parameters.
+  parameter int DvBootStages = `DEF_DV_BOOT_STAGES;
+  parameter int DvNumInstHwSlot = `DEF_DV_DPE_NUM_SLOT;
+  parameter int DvNumRomDigestInputs = `DEF_DV_NUM_ROM_DIGEST;
+
+  // Advance width calculation
+  // When deriving from the UDS the following data are consumed (Not ordered):
+  //   - Software binding
+  //   - Revision seed
+  //   - OTP device ID
+  //   - LC keymgr diversification value
+  //   - ROM digests
+  //   - Creator seed (only if DvBootStages == 2)
+  parameter int DvDpeAdvDataWidth = keymgr_dpe_pkg::SwBindingWidth +
+      keymgr_dpe_pkg::SeedWidth + keymgr_dpe_pkg::SeedWidth * (DvBootStages == 2) +
+      lc_ctrl_pkg::LcKeymgrDivWidth + keymgr_dpe_pkg::DeviceIdWidth +
+      keymgr_dpe_pkg::SeedWidth * DvNumRomDigestInputs;
+
+  localparam int DvNumInstHwSlotWidth = prim_util_pkg::vbits(DvNumInstHwSlot);
+  typedef logic [DvNumInstHwSlotWidth-1:0] dv_keymgr_dpe_slot_idx_e;
+
   // parameters and types
   parameter uint NUM_ALERTS = 2;
   parameter string LIST_OF_ALERTS[NUM_ALERTS] = {"recov_operation_err", "fatal_fault_err"};
   parameter uint NUM_EDN = 1;
-  parameter uint DIGEST_SHARE_WORD_NUM = keymgr_pkg::KeyWidth / TL_DW;
+  parameter uint SW_OUTPUT_WORD_NUM = keymgr_dpe_reg_pkg::NumOutReg;
+  parameter uint SW_OUTPUT_WIDTH = SW_OUTPUT_WORD_NUM * TL_DW;
 
   typedef virtual keymgr_dpe_if keymgr_dpe_vif;
-  typedef bit [keymgr_pkg::Shares-1:0][keymgr_pkg::KeyWidth-1:0] key_shares_t;
-  typedef bit [keymgr_pkg::Shares-1:0][kmac_pkg::AppDigestW-1:0] kmac_digests_t;
+  typedef bit [keymgr_dpe_pkg::Shares-1:0][keymgr_dpe_pkg::HwKeyWidth-1:0] hw_key_shares_t;
+  typedef bit [keymgr_dpe_pkg::Shares-1:0][keymgr_dpe_pkg::InternalKeyWidth-1:0]
+      internal_key_shares_t;
+  typedef bit [keymgr_dpe_pkg::Shares-1:0][keymgr_dpe_pkg::WideHwKeyWidth-1:0]
+      wide_hw_key_shares_t;
+  typedef bit [keymgr_dpe_pkg::Shares-1:0][kmac_pkg::AppDigestW-1:0] kmac_digests_t;
   typedef enum {
     IntrOpDone,
     NumKeyMgrDpeIntr
@@ -64,8 +108,8 @@ package keymgr_dpe_env_pkg;
   } keymgr_dpe_fault_inject_type_e;
 
   typedef struct{
-    keymgr_dpe_pkg::keymgr_dpe_slot_idx_e src_slot;
-    keymgr_dpe_pkg::keymgr_dpe_slot_idx_e dst_slot;
+    dv_keymgr_dpe_slot_idx_e src_slot;
+    dv_keymgr_dpe_slot_idx_e dst_slot;
   } keymgr_dpe_key_slot_t;
 
   string msg_id = "keymgr_dpe_env_pkg";

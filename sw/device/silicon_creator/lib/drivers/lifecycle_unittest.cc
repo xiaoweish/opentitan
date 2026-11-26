@@ -7,13 +7,14 @@
 #include <array>
 
 #include "gtest/gtest.h"
+#include "hw/top/dt/api.h"
+#include "hw/top/dt/lc_ctrl.h"
 #include "sw/device/lib/base/hardened.h"
 #include "sw/device/silicon_creator/lib/base/mock_sec_mmio.h"
 #include "sw/device/silicon_creator/lib/error.h"
 #include "sw/device/silicon_creator/testing/rom_test.h"
 
 #include "hw/top/lc_ctrl_regs.h"
-#include "hw/top_earlgrey/sw/autogen/top_earlgrey.h"
 
 namespace lifecycle_unittest {
 namespace {
@@ -21,7 +22,7 @@ using ::testing::ElementsAreArray;
 
 class LifecycleTest : public rom_test::RomTest {
  protected:
-  uint32_t base_ = TOP_EARLGREY_LC_CTRL_REGS_BASE_ADDR;
+  uint32_t base_ = dt_lc_ctrl_primary_reg_block(kDtLcCtrl);
   rom_test::MockSecMmio mmio_;
 };
 
@@ -70,6 +71,19 @@ TEST_F(LifecycleTest, HwRev) {
   EXPECT_EQ(hw_rev.silicon_creator_id, exp_silicon_creator_id);
   EXPECT_EQ(hw_rev.product_id, exp_product_id);
   EXPECT_EQ(hw_rev.revision_id, exp_revision_id);
+}
+
+TEST_F(LifecycleTest, DinEq) {
+  lifecycle_device_id_t device_id = {
+      .device_id = {0, 0x12345678, 0x9abcdef0, 0, 0, 0, 0, 0},
+  };
+  uint32_t matching_din[2] = {0x12345678, 0x9abcdef0};
+  uint32_t mismatch_din[2] = {0x12345678, 0x00000000};
+  uint32_t mismatch_din2[2] = {0x00000000, 0x9abcdef0};
+
+  EXPECT_EQ(lifecycle_din_eq(&device_id, matching_din), kHardenedBoolTrue);
+  EXPECT_EQ(lifecycle_din_eq(&device_id, mismatch_din), kHardenedBoolFalse);
+  EXPECT_EQ(lifecycle_din_eq(&device_id, mismatch_din2), kHardenedBoolFalse);
 }
 
 struct ValidStateTestCase {

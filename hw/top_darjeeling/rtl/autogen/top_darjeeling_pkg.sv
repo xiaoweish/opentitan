@@ -20,14 +20,14 @@ package top_darjeeling_pkg;
   parameter int unsigned TOP_DARJEELING_UART0_SIZE_BYTES = 32'h40;
 
   /**
-   * Peripheral base address for gpio in top darjeeling.
+   * Peripheral base address for gpio0 in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_GPIO_BASE_ADDR = 32'h30000000;
+  parameter int unsigned TOP_DARJEELING_GPIO0_BASE_ADDR = 32'h30000000;
 
   /**
-   * Peripheral size in bytes for gpio in top darjeeling.
+   * Peripheral size in bytes for gpio0 in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_GPIO_SIZE_BYTES = 32'h100;
+  parameter int unsigned TOP_DARJEELING_GPIO0_SIZE_BYTES = 32'h100;
 
   /**
    * Peripheral base address for spi_device in top darjeeling.
@@ -110,54 +110,54 @@ package top_darjeeling_pkg;
   parameter int unsigned TOP_DARJEELING_SPI_HOST0_SIZE_BYTES = 32'h40;
 
   /**
-   * Peripheral base address for pwrmgr_aon in top darjeeling.
+   * Peripheral base address for pwrmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_PWRMGR_AON_BASE_ADDR = 32'h30400000;
+  parameter int unsigned TOP_DARJEELING_PWRMGR_BASE_ADDR = 32'h30400000;
 
   /**
-   * Peripheral size in bytes for pwrmgr_aon in top darjeeling.
+   * Peripheral size in bytes for pwrmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_PWRMGR_AON_SIZE_BYTES = 32'h80;
+  parameter int unsigned TOP_DARJEELING_PWRMGR_SIZE_BYTES = 32'h80;
 
   /**
-   * Peripheral base address for rstmgr_aon in top darjeeling.
+   * Peripheral base address for rstmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_RSTMGR_AON_BASE_ADDR = 32'h30410000;
+  parameter int unsigned TOP_DARJEELING_RSTMGR_BASE_ADDR = 32'h30410000;
 
   /**
-   * Peripheral size in bytes for rstmgr_aon in top darjeeling.
+   * Peripheral size in bytes for rstmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_RSTMGR_AON_SIZE_BYTES = 32'h80;
+  parameter int unsigned TOP_DARJEELING_RSTMGR_SIZE_BYTES = 32'h80;
 
   /**
-   * Peripheral base address for clkmgr_aon in top darjeeling.
+   * Peripheral base address for clkmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_CLKMGR_AON_BASE_ADDR = 32'h30420000;
+  parameter int unsigned TOP_DARJEELING_CLKMGR_BASE_ADDR = 32'h30420000;
 
   /**
-   * Peripheral size in bytes for clkmgr_aon in top darjeeling.
+   * Peripheral size in bytes for clkmgr in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_CLKMGR_AON_SIZE_BYTES = 32'h40;
+  parameter int unsigned TOP_DARJEELING_CLKMGR_SIZE_BYTES = 32'h40;
 
   /**
-   * Peripheral base address for pinmux_aon in top darjeeling.
+   * Peripheral base address for pinmux in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_PINMUX_AON_BASE_ADDR = 32'h30460000;
+  parameter int unsigned TOP_DARJEELING_PINMUX_BASE_ADDR = 32'h30460000;
 
   /**
-   * Peripheral size in bytes for pinmux_aon in top darjeeling.
+   * Peripheral size in bytes for pinmux in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_PINMUX_AON_SIZE_BYTES = 32'h800;
+  parameter int unsigned TOP_DARJEELING_PINMUX_SIZE_BYTES = 32'h800;
 
   /**
-   * Peripheral base address for aon_timer_aon in top darjeeling.
+   * Peripheral base address for aon_timer in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_AON_TIMER_AON_BASE_ADDR = 32'h30470000;
+  parameter int unsigned TOP_DARJEELING_AON_TIMER_BASE_ADDR = 32'h30470000;
 
   /**
-   * Peripheral size in bytes for aon_timer_aon in top darjeeling.
+   * Peripheral size in bytes for aon_timer in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_AON_TIMER_AON_SIZE_BYTES = 32'h40;
+  parameter int unsigned TOP_DARJEELING_AON_TIMER_SIZE_BYTES = 32'h40;
 
   /**
    * Peripheral base address for ast in top darjeeling.
@@ -180,14 +180,14 @@ package top_darjeeling_pkg;
   parameter int unsigned TOP_DARJEELING_SOC_PROXY_CORE_SIZE_BYTES = 32'h8;
 
   /**
-   * Peripheral base address for regs device on sram_ctrl_ret_aon in top darjeeling.
+   * Peripheral base address for regs device on sram_ctrl_ret in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_BASE_ADDR = 32'h30500000;
+  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_REGS_BASE_ADDR = 32'h30500000;
 
   /**
-   * Peripheral size in bytes for regs device on sram_ctrl_ret_aon in top darjeeling.
+   * Peripheral size in bytes for regs device on sram_ctrl_ret in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_SIZE_BYTES = 32'h40;
+  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_REGS_SIZE_BYTES = 32'h40;
 
   /**
    * Peripheral base address for regs device on rv_dm in top darjeeling.
@@ -267,7 +267,7 @@ package top_darjeeling_pkg;
   /**
    * Peripheral size in bytes for keymgr_dpe in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_KEYMGR_DPE_SIZE_BYTES = 32'h100;
+  parameter int unsigned TOP_DARJEELING_KEYMGR_DPE_SIZE_BYTES = 32'h200;
 
   /**
    * Peripheral base address for csrng in top darjeeling.
@@ -277,7 +277,7 @@ package top_darjeeling_pkg;
   /**
    * Peripheral size in bytes for csrng in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_CSRNG_SIZE_BYTES = 32'h80;
+  parameter int unsigned TOP_DARJEELING_CSRNG_SIZE_BYTES = 32'h100;
 
   /**
    * Peripheral base address for entropy_src in top darjeeling.
@@ -500,14 +500,14 @@ package top_darjeeling_pkg;
   parameter int unsigned TOP_DARJEELING_SOC_PROXY_RAM_CTN_SIZE_BYTES = 32'h100000;
 
   /**
-   * Memory base address for ram memory on sram_ctrl_ret_aon in top darjeeling.
+   * Memory base address for ram memory on sram_ctrl_ret in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_AON_RAM_BASE_ADDR = 32'h30600000;
+  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_RAM_BASE_ADDR = 32'h30600000;
 
   /**
-   * Memory size for ram memory on sram_ctrl_ret_aon in top darjeeling.
+   * Memory size for ram memory on sram_ctrl_ret in top darjeeling.
    */
-  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_AON_RAM_SIZE_BYTES = 32'h1000;
+  parameter int unsigned TOP_DARJEELING_SRAM_CTRL_RET_RAM_SIZE_BYTES = 32'h1000;
 
   /**
    * Memory base address for ram memory on sram_ctrl_main in top darjeeling.
@@ -553,20 +553,20 @@ package top_darjeeling_pkg;
   // Enumeration of alert modules
   typedef enum int unsigned {
     TopDarjeelingAlertPeripheralUart0 = 0,
-    TopDarjeelingAlertPeripheralGpio = 1,
+    TopDarjeelingAlertPeripheralGpio0 = 1,
     TopDarjeelingAlertPeripheralSpiDevice = 2,
     TopDarjeelingAlertPeripheralI2c0 = 3,
     TopDarjeelingAlertPeripheralRvTimer = 4,
     TopDarjeelingAlertPeripheralOtpCtrl = 5,
     TopDarjeelingAlertPeripheralLcCtrl = 6,
     TopDarjeelingAlertPeripheralSpiHost0 = 7,
-    TopDarjeelingAlertPeripheralPwrmgrAon = 8,
-    TopDarjeelingAlertPeripheralRstmgrAon = 9,
-    TopDarjeelingAlertPeripheralClkmgrAon = 10,
-    TopDarjeelingAlertPeripheralPinmuxAon = 11,
-    TopDarjeelingAlertPeripheralAonTimerAon = 12,
+    TopDarjeelingAlertPeripheralPwrmgr = 8,
+    TopDarjeelingAlertPeripheralRstmgr = 9,
+    TopDarjeelingAlertPeripheralClkmgr = 10,
+    TopDarjeelingAlertPeripheralPinmux = 11,
+    TopDarjeelingAlertPeripheralAonTimer = 12,
     TopDarjeelingAlertPeripheralSocProxy = 13,
-    TopDarjeelingAlertPeripheralSramCtrlRetAon = 14,
+    TopDarjeelingAlertPeripheralSramCtrlRet = 14,
     TopDarjeelingAlertPeripheralRvDm = 15,
     TopDarjeelingAlertPeripheralRvPlic = 16,
     TopDarjeelingAlertPeripheralAes = 17,
@@ -603,7 +603,7 @@ package top_darjeeling_pkg;
   // Enumeration of alerts
   typedef enum int unsigned {
     TopDarjeelingAlertIdUart0FatalFault = 0,
-    TopDarjeelingAlertIdGpioFatalFault = 1,
+    TopDarjeelingAlertIdGpio0FatalFault = 1,
     TopDarjeelingAlertIdSpiDeviceFatalFault = 2,
     TopDarjeelingAlertIdI2c0FatalFault = 3,
     TopDarjeelingAlertIdRvTimerFatalFault = 4,
@@ -616,15 +616,15 @@ package top_darjeeling_pkg;
     TopDarjeelingAlertIdLcCtrlFatalStateError = 11,
     TopDarjeelingAlertIdLcCtrlFatalBusIntegError = 12,
     TopDarjeelingAlertIdSpiHost0FatalFault = 13,
-    TopDarjeelingAlertIdPwrmgrAonFatalFault = 14,
-    TopDarjeelingAlertIdRstmgrAonFatalFault = 15,
-    TopDarjeelingAlertIdRstmgrAonFatalCnstyFault = 16,
-    TopDarjeelingAlertIdClkmgrAonRecovFault = 17,
-    TopDarjeelingAlertIdClkmgrAonFatalFault = 18,
-    TopDarjeelingAlertIdPinmuxAonFatalFault = 19,
-    TopDarjeelingAlertIdAonTimerAonFatalFault = 20,
+    TopDarjeelingAlertIdPwrmgrFatalFault = 14,
+    TopDarjeelingAlertIdRstmgrFatalFault = 15,
+    TopDarjeelingAlertIdRstmgrFatalCnstyFault = 16,
+    TopDarjeelingAlertIdClkmgrRecovFault = 17,
+    TopDarjeelingAlertIdClkmgrFatalFault = 18,
+    TopDarjeelingAlertIdPinmuxFatalFault = 19,
+    TopDarjeelingAlertIdAonTimerFatalFault = 20,
     TopDarjeelingAlertIdSocProxyFatalAlertIntg = 21,
-    TopDarjeelingAlertIdSramCtrlRetAonFatalError = 22,
+    TopDarjeelingAlertIdSramCtrlRetFatalError = 22,
     TopDarjeelingAlertIdRvDmFatalFault = 23,
     TopDarjeelingAlertIdRvPlicFatalFault = 24,
     TopDarjeelingAlertIdAesRecovCtrlUpdateErr = 25,
@@ -694,38 +694,38 @@ package top_darjeeling_pkg;
     TopDarjeelingPlicIrqIdUart0RxTimeout = 7,
     TopDarjeelingPlicIrqIdUart0RxParityErr = 8,
     TopDarjeelingPlicIrqIdUart0TxEmpty = 9,
-    TopDarjeelingPlicIrqIdGpioGpio0 = 10,
-    TopDarjeelingPlicIrqIdGpioGpio1 = 11,
-    TopDarjeelingPlicIrqIdGpioGpio2 = 12,
-    TopDarjeelingPlicIrqIdGpioGpio3 = 13,
-    TopDarjeelingPlicIrqIdGpioGpio4 = 14,
-    TopDarjeelingPlicIrqIdGpioGpio5 = 15,
-    TopDarjeelingPlicIrqIdGpioGpio6 = 16,
-    TopDarjeelingPlicIrqIdGpioGpio7 = 17,
-    TopDarjeelingPlicIrqIdGpioGpio8 = 18,
-    TopDarjeelingPlicIrqIdGpioGpio9 = 19,
-    TopDarjeelingPlicIrqIdGpioGpio10 = 20,
-    TopDarjeelingPlicIrqIdGpioGpio11 = 21,
-    TopDarjeelingPlicIrqIdGpioGpio12 = 22,
-    TopDarjeelingPlicIrqIdGpioGpio13 = 23,
-    TopDarjeelingPlicIrqIdGpioGpio14 = 24,
-    TopDarjeelingPlicIrqIdGpioGpio15 = 25,
-    TopDarjeelingPlicIrqIdGpioGpio16 = 26,
-    TopDarjeelingPlicIrqIdGpioGpio17 = 27,
-    TopDarjeelingPlicIrqIdGpioGpio18 = 28,
-    TopDarjeelingPlicIrqIdGpioGpio19 = 29,
-    TopDarjeelingPlicIrqIdGpioGpio20 = 30,
-    TopDarjeelingPlicIrqIdGpioGpio21 = 31,
-    TopDarjeelingPlicIrqIdGpioGpio22 = 32,
-    TopDarjeelingPlicIrqIdGpioGpio23 = 33,
-    TopDarjeelingPlicIrqIdGpioGpio24 = 34,
-    TopDarjeelingPlicIrqIdGpioGpio25 = 35,
-    TopDarjeelingPlicIrqIdGpioGpio26 = 36,
-    TopDarjeelingPlicIrqIdGpioGpio27 = 37,
-    TopDarjeelingPlicIrqIdGpioGpio28 = 38,
-    TopDarjeelingPlicIrqIdGpioGpio29 = 39,
-    TopDarjeelingPlicIrqIdGpioGpio30 = 40,
-    TopDarjeelingPlicIrqIdGpioGpio31 = 41,
+    TopDarjeelingPlicIrqIdGpio0Gpio0 = 10,
+    TopDarjeelingPlicIrqIdGpio0Gpio1 = 11,
+    TopDarjeelingPlicIrqIdGpio0Gpio2 = 12,
+    TopDarjeelingPlicIrqIdGpio0Gpio3 = 13,
+    TopDarjeelingPlicIrqIdGpio0Gpio4 = 14,
+    TopDarjeelingPlicIrqIdGpio0Gpio5 = 15,
+    TopDarjeelingPlicIrqIdGpio0Gpio6 = 16,
+    TopDarjeelingPlicIrqIdGpio0Gpio7 = 17,
+    TopDarjeelingPlicIrqIdGpio0Gpio8 = 18,
+    TopDarjeelingPlicIrqIdGpio0Gpio9 = 19,
+    TopDarjeelingPlicIrqIdGpio0Gpio10 = 20,
+    TopDarjeelingPlicIrqIdGpio0Gpio11 = 21,
+    TopDarjeelingPlicIrqIdGpio0Gpio12 = 22,
+    TopDarjeelingPlicIrqIdGpio0Gpio13 = 23,
+    TopDarjeelingPlicIrqIdGpio0Gpio14 = 24,
+    TopDarjeelingPlicIrqIdGpio0Gpio15 = 25,
+    TopDarjeelingPlicIrqIdGpio0Gpio16 = 26,
+    TopDarjeelingPlicIrqIdGpio0Gpio17 = 27,
+    TopDarjeelingPlicIrqIdGpio0Gpio18 = 28,
+    TopDarjeelingPlicIrqIdGpio0Gpio19 = 29,
+    TopDarjeelingPlicIrqIdGpio0Gpio20 = 30,
+    TopDarjeelingPlicIrqIdGpio0Gpio21 = 31,
+    TopDarjeelingPlicIrqIdGpio0Gpio22 = 32,
+    TopDarjeelingPlicIrqIdGpio0Gpio23 = 33,
+    TopDarjeelingPlicIrqIdGpio0Gpio24 = 34,
+    TopDarjeelingPlicIrqIdGpio0Gpio25 = 35,
+    TopDarjeelingPlicIrqIdGpio0Gpio26 = 36,
+    TopDarjeelingPlicIrqIdGpio0Gpio27 = 37,
+    TopDarjeelingPlicIrqIdGpio0Gpio28 = 38,
+    TopDarjeelingPlicIrqIdGpio0Gpio29 = 39,
+    TopDarjeelingPlicIrqIdGpio0Gpio30 = 40,
+    TopDarjeelingPlicIrqIdGpio0Gpio31 = 41,
     TopDarjeelingPlicIrqIdSpiDeviceUploadCmdfifoNotEmpty = 42,
     TopDarjeelingPlicIrqIdSpiDeviceUploadPayloadNotEmpty = 43,
     TopDarjeelingPlicIrqIdSpiDeviceUploadPayloadOverflow = 44,
@@ -758,9 +758,9 @@ package top_darjeeling_pkg;
     TopDarjeelingPlicIrqIdAlertHandlerClassd = 71,
     TopDarjeelingPlicIrqIdSpiHost0Error = 72,
     TopDarjeelingPlicIrqIdSpiHost0SpiEvent = 73,
-    TopDarjeelingPlicIrqIdPwrmgrAonWakeup = 74,
-    TopDarjeelingPlicIrqIdAonTimerAonWkupTimerExpired = 75,
-    TopDarjeelingPlicIrqIdAonTimerAonWdogTimerBark = 76,
+    TopDarjeelingPlicIrqIdPwrmgrWakeup = 74,
+    TopDarjeelingPlicIrqIdAonTimerWkupTimerExpired = 75,
+    TopDarjeelingPlicIrqIdAonTimerWdogTimerBark = 76,
     TopDarjeelingPlicIrqIdHmacHmacDone = 77,
     TopDarjeelingPlicIrqIdHmacFifoEmpty = 78,
     TopDarjeelingPlicIrqIdHmacHmacErr = 79,
@@ -857,38 +857,38 @@ package top_darjeeling_pkg;
     DioSpiDeviceSd3 = 7,
     DioI2c0Scl = 8,
     DioI2c0Sda = 9,
-    DioGpioGpio0 = 10,
-    DioGpioGpio1 = 11,
-    DioGpioGpio2 = 12,
-    DioGpioGpio3 = 13,
-    DioGpioGpio4 = 14,
-    DioGpioGpio5 = 15,
-    DioGpioGpio6 = 16,
-    DioGpioGpio7 = 17,
-    DioGpioGpio8 = 18,
-    DioGpioGpio9 = 19,
-    DioGpioGpio10 = 20,
-    DioGpioGpio11 = 21,
-    DioGpioGpio12 = 22,
-    DioGpioGpio13 = 23,
-    DioGpioGpio14 = 24,
-    DioGpioGpio15 = 25,
-    DioGpioGpio16 = 26,
-    DioGpioGpio17 = 27,
-    DioGpioGpio18 = 28,
-    DioGpioGpio19 = 29,
-    DioGpioGpio20 = 30,
-    DioGpioGpio21 = 31,
-    DioGpioGpio22 = 32,
-    DioGpioGpio23 = 33,
-    DioGpioGpio24 = 34,
-    DioGpioGpio25 = 35,
-    DioGpioGpio26 = 36,
-    DioGpioGpio27 = 37,
-    DioGpioGpio28 = 38,
-    DioGpioGpio29 = 39,
-    DioGpioGpio30 = 40,
-    DioGpioGpio31 = 41,
+    DioGpio0Gpio0 = 10,
+    DioGpio0Gpio1 = 11,
+    DioGpio0Gpio2 = 12,
+    DioGpio0Gpio3 = 13,
+    DioGpio0Gpio4 = 14,
+    DioGpio0Gpio5 = 15,
+    DioGpio0Gpio6 = 16,
+    DioGpio0Gpio7 = 17,
+    DioGpio0Gpio8 = 18,
+    DioGpio0Gpio9 = 19,
+    DioGpio0Gpio10 = 20,
+    DioGpio0Gpio11 = 21,
+    DioGpio0Gpio12 = 22,
+    DioGpio0Gpio13 = 23,
+    DioGpio0Gpio14 = 24,
+    DioGpio0Gpio15 = 25,
+    DioGpio0Gpio16 = 26,
+    DioGpio0Gpio17 = 27,
+    DioGpio0Gpio18 = 28,
+    DioGpio0Gpio19 = 29,
+    DioGpio0Gpio20 = 30,
+    DioGpio0Gpio21 = 31,
+    DioGpio0Gpio22 = 32,
+    DioGpio0Gpio23 = 33,
+    DioGpio0Gpio24 = 34,
+    DioGpio0Gpio25 = 35,
+    DioGpio0Gpio26 = 36,
+    DioGpio0Gpio27 = 37,
+    DioGpio0Gpio28 = 38,
+    DioGpio0Gpio29 = 39,
+    DioGpio0Gpio30 = 40,
+    DioGpio0Gpio31 = 41,
     DioSpiDeviceSck = 42,
     DioSpiDeviceCsb = 43,
     DioSpiDeviceTpmCsb = 44,
@@ -1036,15 +1036,15 @@ package top_darjeeling_pkg;
   typedef enum {
     PeripheralAes,
     PeripheralAlertHandler,
-    PeripheralAonTimerAon,
+    PeripheralAonTimer,
     PeripheralAst,
-    PeripheralClkmgrAon,
+    PeripheralClkmgr,
     PeripheralCsrng,
     PeripheralDma,
     PeripheralEdn0,
     PeripheralEdn1,
     PeripheralEntropySrc,
-    PeripheralGpio,
+    PeripheralGpio0,
     PeripheralHmac,
     PeripheralI2c0,
     PeripheralKeymgrDpe,
@@ -1063,11 +1063,11 @@ package top_darjeeling_pkg;
     PeripheralOtbn,
     PeripheralOtpCtrl,
     PeripheralOtpMacro,
-    PeripheralPinmuxAon,
-    PeripheralPwrmgrAon,
+    PeripheralPinmux,
+    PeripheralPwrmgr,
     PeripheralRomCtrl0,
     PeripheralRomCtrl1,
-    PeripheralRstmgrAon,
+    PeripheralRstmgr,
     PeripheralRvCoreIbex,
     PeripheralRvDm,
     PeripheralRvPlic,
@@ -1078,7 +1078,7 @@ package top_darjeeling_pkg;
     PeripheralSpiHost0,
     PeripheralSramCtrlMain,
     PeripheralSramCtrlMbox,
-    PeripheralSramCtrlRetAon,
+    PeripheralSramCtrlRet,
     PeripheralUart0,
     PeripheralCount
   } peripheral_e;

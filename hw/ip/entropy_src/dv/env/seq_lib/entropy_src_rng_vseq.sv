@@ -103,8 +103,8 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
   constraint dly_to_reenable_dut_c {
     dly_to_reenable_dut dist {
       [1      :10]       :/ 10,
-      [101    :100]      :/ 3,
-      [1001   :1000]     :/ 1
+      [11     :100]      :/ 3,
+      [101    :1000]     :/ 1
     };
   }
 
@@ -138,8 +138,8 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
 
   virtual task try_apply_base_configuration(entropy_src_dut_cfg newcfg,
                                             realtime pause,
+                                            ref bit stop_early,
                                             output bit completed);
-
     int hi_thresh, lo_thresh;
     mubi4_t threshold_scope = newcfg.ht_threshold_scope;
     mubi4_t rng_bit_enable = newcfg.rng_bit_enable;
@@ -165,7 +165,9 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
       ral.adaptp_hi_threshold.set(hi_thresh[15:0]);
       ral.adaptp_lo_threshold.set(lo_thresh[15:0]);
       csr_update(.csr(ral.adaptp_hi_threshold));
+      if (stop_early || cfg.under_reset) return;
       csr_update(.csr(ral.adaptp_lo_threshold));
+      if (stop_early || cfg.under_reset) return;
 
       // Bucket thresholds
       // Disable the bucket health test if rng_bit_enable is not set to MuBi4False.
@@ -178,6 +180,7 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
         ral.bucket_threshold.set(hi_thresh[15:0]);
       end
       csr_update(.csr(ral.bucket_threshold));
+      if (stop_early || cfg.under_reset) return;
 
       // Markov Thresholds
       `uvm_info(`gfn, "Setting MARKOV thresholds", UVM_DEBUG)
@@ -188,14 +191,16 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
       ral.markov_hi_threshold.set(hi_thresh[15:0]);
       ral.markov_lo_threshold.set(lo_thresh[15:0]);
       csr_update(.csr(ral.markov_hi_threshold));
+      if (stop_early || cfg.under_reset) return;
       csr_update(.csr(ral.markov_lo_threshold));
+      if (stop_early || cfg.under_reset) return;
     end
 
     // configure the rest of the variables afterwards so that sw_regupd & module_enable
     // get written last
     // Note there is no need to disable the dut again for the remaining registers
     // it has already been done above.
-    super.try_apply_base_configuration(.newcfg(newcfg), .pause(pause), .completed(completed));
+    super.try_apply_base_configuration(newcfg, pause, stop_early, completed);
   endtask
 
   task pre_start();
@@ -236,7 +241,7 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
     wait_no_outstanding_access();
     if (!do_background_procs) return;
 
-    if (!`gmv(ral.me_regwen.me_regwen) || !`gmv(ral.sw_regupd.sw_regupd)) begin
+    if (!`gmv(ral.sw_regupd.sw_regupd)) begin
       `uvm_info(`gfn, "DUT is permanently locked, reset required", UVM_MEDIUM);
       do_background_procs = 0;
       return;
@@ -440,10 +445,6 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
     end
   endtask
 
-  task post_start();
-    super.post_start();
-  endtask
-
   task start_indefinite_seqs();
 
     // Create a new csrng host sequence
@@ -543,13 +544,33 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
   // 2. Stops background processes
   task main_timer_thread();
     realtime delta = cfg.sim_duration - $realtime();
-    `uvm_info(`gfn, "Starting main timer", UVM_LOW)
+    `uvm_info("timer",
+              $sformatf("Starting main timer. Randomised sim duration is %0dms",
+                        cfg.sim_duration_ms), UVM_LOW)
 
-    // Assumes that continue_sim has already
-    // been set to 1
+    // If delta is positive then we have more expected time to wait. We assume that continue_sim has
+    // already been initialised to 1: a separate thread that wants to end the simulation can set it
+    // to 0.
+    //
+    // Since this might be quite a long wait, send roughly 20 progress messages, giving the amount
+    // of time left to wait.
     if (delta > 0) begin
-      `DV_SPINWAIT_EXIT(#(delta);, wait(~continue_sim))
+      fork : isolation_fork begin
+        fork
+          #(delta);
+          wait(~continue_sim);
+          forever begin
+            `uvm_info("timer",
+                      $sformatf("Waiting in main_timer_thread. %0.1f %% of total.",
+                                (100 * $realtime) / cfg.sim_duration),
+                      UVM_LOW)
+            #(delta / 20);
+          end
+        join_any
+        disable fork;
+      end join
     end
+
     do_background_procs = 0;
     continue_sim = 0;
     `uvm_info(`gfn, "Exiting main timer", UVM_LOW)
@@ -806,6 +827,12 @@ class entropy_src_rng_vseq extends entropy_src_base_vseq;
       // the configuration explicitly says to disable before reconfiguring
       if(!altcfg.preconfig_disable) begin
         enable_dut();
+      end
+
+      // The threshold_oneway CSR is RW1S. Don't set invalid MuBi values to this CSR as they would
+      // be sticky.
+      if (altcfg.which_invalid_mubi == invalid_threshold_oneway) begin
+        altcfg.ht_threshold_oneway = MuBi4False;
       end
 
       entropy_src_init(.newcfg(altcfg),

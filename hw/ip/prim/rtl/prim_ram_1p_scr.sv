@@ -24,7 +24,9 @@
 `include "prim_assert.sv"
 
 module prim_ram_1p_scr import prim_ram_1p_pkg::*; #(
-  parameter  int Depth               = 16*1024, // Needs to be a power of 2 if NumAddrScrRounds > 0.
+  // If NumAddrScrRounds > 0, this needs to be either a power of 2 or divisible by 512, and should
+  // be either a power of 2 or divisible by 4096 (see MinChunkDepth and LintMinChunkDepth below).
+  parameter  int Depth               = 16*1024,
   parameter  int InstDepth           = Depth,
   parameter  int Width               = 32, // Needs to be byte aligned if byte parity is enabled.
   parameter  int DataBitsPerMask     = 8, // Needs to be set to 8 in case of byte parity.
@@ -86,8 +88,8 @@ module prim_ram_1p_scr import prim_ram_1p_pkg::*; #(
   output logic [AddrWidth-1:0]             raddr_o,  // Read address for error reporting.
 
   // config
-  input  ram_1p_cfg_t     [NumRamInst-1:0] cfg_i,
-  output ram_1p_cfg_rsp_t [NumRamInst-1:0] cfg_rsp_o,
+  input  ram_1p_cfg_req_t [NumRamInst-1:0] cfg_i,
+  output ram_1p_cfg_rsp_t [NumRamInst-1:0] cfg_o,
 
 
   // Write currently pending inside this module.
@@ -108,14 +110,25 @@ module prim_ram_1p_scr import prim_ram_1p_pkg::*; #(
   import prim_mubi_pkg::MuBi4False;
   import prim_mubi_pkg::MuBi4Width;
 
+  // If address scrambling is turned on, the depth needs to be a power of 2 or divisible by
+  // MinChunkDepth. Smaller chunks weaken the address scrambling, hence a depth that is not a power
+  // of 2 should be divisible by LintMinChunkDepth.
+  localparam bit DepthPow2 = 2**$clog2(Depth) == Depth;
+  localparam int MinChunkDepth = 512;
+  localparam int LintMinChunkDepth = 4096;
+
   //////////////////////
   // Parameter Checks //
   //////////////////////
 
-  // The depth needs to be a power of 2 in case address scrambling is turned on
-  `ASSERT_INIT(DepthPow2Check_A, NumAddrScrRounds <= '0 || 2**$clog2(Depth) == Depth)
   `ASSERT_INIT(DiffWidthMinimum_A, DiffWidth >= 4)
   `ASSERT_INIT(DiffWidthWithParity_A, EnableParity && (DiffWidth == 8) || !EnableParity)
+
+  // Trigger an SVA below the supported and a lint error below the recommended minimum ChunkDepth.
+  `ASSERT_INIT(DepthPow2OrDivisibleByMinChunkDepthCheck_A,
+      NumAddrScrRounds <= '0 || DepthPow2 || Depth % MinChunkDepth == 0)
+  `ASSERT_STATIC_LINT_ERROR(DepthPow2OrDivisibleByLintMinChunkDepthCheck_L,
+      NumAddrScrRounds <= '0 || DepthPow2 || Depth % LintMinChunkDepth == 0)
 
   /////////////////////////////////////////
   // Pending Write and Address Registers //
@@ -215,21 +228,97 @@ module prim_ram_1p_scr import prim_ram_1p_pkg::*; #(
     logic [AddrWidth-1:0] addr_scr_nonce;
     assign addr_scr_nonce = nonce_i[NonceWidth - AddrWidth +: AddrWidth];
 
+    // Choose the maximum chunk depth. If the depth is power of 2, this is the depth. Otherwise
+    // we choose the maximum power-of-2 number which divides the depth.
+    localparam int unsigned ChunkDepth = DepthPow2 ? Depth : Depth & (-Depth);
+    localparam int unsigned NumChunks = Depth / ChunkDepth;
+    localparam int unsigned ChunkAddrWidth = prim_util_pkg::vbits(ChunkDepth);
+
+    logic [ChunkAddrWidth-1:0] addr_scr_in_data;
+    logic [ChunkAddrWidth-1:0] addr_scr_in_key;
+    logic [ChunkAddrWidth-1:0] addr_scr_out;
+
+    if (DepthPow2) begin : gen_pow_2_addr_scr
+      // The depth is a power of 2 and we have AddrWidth == ChunkAddrWidth. We can use a single
+      // bijective mapping across the full address space for the address scrambling.
+      assign addr_scr_in_data = addr_i;
+      assign addr_scr_in_key  = addr_scr_nonce;
+      assign addr_scr         = addr_scr_out;
+
+      // Tie-off unused parameters.
+      logic unused_params;
+      assign unused_params = ^{MinChunkDepth};
+
+    end else begin : gen_non_pow_2_addr_scr
+      // The depth is NOT a power of 2 and we have AddrWidth > ChunkAddrWidth. We have to split the
+      // address. Only the LSBs are re-mapped with a bijective mapping. For the MSBs, an arbitrary
+      // start offset is used.
+
+      // Take care of the MSBs
+      localparam int unsigned ChunkIdxWidth = AddrWidth - ChunkAddrWidth;
+      logic [ChunkIdxWidth-1:0] chunk_idx_in;
+      logic [ChunkIdxWidth-1:0] chunk_offset_raw;
+      logic [ChunkIdxWidth-1:0] chunk_offset;
+      logic [ChunkIdxWidth-1:0] chunk_idx_out;
+
+      assign chunk_idx_in = addr_i[AddrWidth-1:ChunkAddrWidth];
+
+      // We use the MSBs of the nonce as a static offset. Since NumChunks > 2**(ChunkIdxWidth-1),
+      // the raw offset is less than 2*NumChunks and a conditional subtraction maps it into the
+      // range of chunks actually implemented.
+      assign chunk_offset_raw = addr_scr_nonce[AddrWidth-1:ChunkAddrWidth];
+      assign chunk_offset = (chunk_offset_raw >= NumChunks[ChunkIdxWidth-1:0]) ?
+                            chunk_offset_raw - NumChunks[ChunkIdxWidth-1:0] : chunk_offset_raw;
+
+      // We have to wrap around the computed index to fall back into the range of chunks actually
+      // implemented. Since both chunk_offset and, for an address within the memory, chunk_idx_in
+      // are less than NumChunks, the sum is less than 2*NumChunks and we can do this wrap around
+      // with a conditional subtraction.
+      always_comb begin
+        logic [ChunkIdxWidth:0] chunk_idx;
+        chunk_idx = chunk_offset + chunk_idx_in;
+        if (chunk_idx >= NumChunks[ChunkIdxWidth:0]) begin
+          chunk_idx = chunk_idx - NumChunks[ChunkIdxWidth:0];
+        end
+        chunk_idx_out = chunk_idx[ChunkIdxWidth-1:0];
+      end
+
+      // Assign the LSBs.
+      assign addr_scr_in_data = addr_i[ChunkAddrWidth-1:0];
+      assign addr_scr_in_key  = addr_scr_nonce[ChunkAddrWidth-1:0];
+
+      // Stitch the scrambled address together.
+      assign addr_scr = {chunk_idx_out, addr_scr_out};
+
+      // Callers only issue addresses within the memory, so the scrambled address must fall into
+      // the memory too.
+      `ASSERT(ScrAddrInRange_A, macro_req |-> addr_mux < Depth)
+    end
+
     prim_subst_perm #(
-      .DataWidth ( AddrWidth        ),
+      .DataWidth ( ChunkAddrWidth   ),
       .NumRounds ( NumAddrScrRounds ),
       .Decrypt   ( 0                )
     ) u_prim_subst_perm (
-      .data_i ( addr_i         ),
+      .data_i ( addr_scr_in_data ),
       // Since the counter mode concatenates {nonce_i[NonceWidth-1-AddrWidth:0], addr} to form
       // the IV, the upper AddrWidth bits of the nonce are not used and can be used for address
       // scrambling. In cases where N parallel PRINCE blocks are used due to a data
       // width > 64bit, N*AddrWidth nonce bits are left dangling.
-      .key_i  ( addr_scr_nonce ),
-      .data_o ( addr_scr       )
+      .key_i  ( addr_scr_in_key  ),
+      .data_o ( addr_scr_out     )
     );
+
   end else begin : gen_no_addr_scr
     assign addr_scr = addr_i;
+
+    // Tie-off unused parameters.
+    logic unused_params;
+    assign unused_params = ^{DepthPow2, MinChunkDepth};
+
+    // Address scrambling is disabled, hence the upper nonce bits are unused.
+    logic unused_addr_scr_nonce;
+    assign unused_addr_scr_nonce = ^nonce_i[NonceWidth - AddrWidth +: AddrWidth];
   end
 
   // We latch the non-scrambled address for error reporting.
@@ -505,7 +594,7 @@ module prim_ram_1p_scr import prim_ram_1p_pkg::*; #(
     .rvalid_o ( ),
     .rerror_o,
     .cfg_i,
-    .cfg_rsp_o,
+    .cfg_o,
     .alert_o  ( ram_alert   )
   );
 

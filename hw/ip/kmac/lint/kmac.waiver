@@ -5,7 +5,7 @@
 # waiver file for KMAC
 
 waive -rules {HIER_NET_NOT_READ NOT_READ INPUT_NOT_READ} -location {kmac.sv} -regexp {'reg_state_valid' in module .* is not read} \
-      -comment "state values are guarded by the FSM, so kmac_staterd does not use the valid signal"
+      -comment "state values are guarded by the FSM, so kmac_staterdwr does not use the valid signal"
 
 waive -rules {HIER_NET_NOT_READ NOT_READ INPUT_NOT_READ} -location {kmac.sv} \
     -regexp {'tlram_addr' is not read} \
@@ -27,18 +27,6 @@ waive -rules {INTEGER} -location {kmac_entropy.sv} \
     -regexp {'i' of type int used as a non-constant value} \
     -comment "int i is compared with the storage_idx"
 
-waive -rules {CASE_SEL_EXPR} -location {kmac_app.sv} \
-    -comment "not a problem, just a suggested alternate implementation"
-
-waive -rules TWO_STATE_TYPE -location {kmac_pkg.sv} \
-      -regexp {'PrefixMode' is of two state type} \
-      -comment "Enum bit is used as a generate selection. OK to be two state"
-waive -rules TWO_STATE_TYPE -location {kmac_pkg.sv} \
-      -regexp {'app_mode_e' is of two state type} \
-      -comment "Enum bit is used in ifs only. OK to be two state"
-waive -rules TWO_STATE_TYPE -location {kmac_pkg.sv} \
-      -regexp {'Mode' is of two state type} \
-      -comment "Enum bit is used in ifs only. OK to be two state"
-waive -rules TWO_STATE_TYPE -location {kmac_pkg.sv} \
-      -regexp {'app_config_t' is of type struct which contains two state type field} \
-      -comment "Struct fields waived separately. OK to be two state"
+waive -rules {ONE_BIT_MEM_WIDTH} -location {kmac_app.sv} \
+    -regexp {Memory 'arb_data' has word width which is single bit wide} \
+    -comment "Tie-off of the arbiter's unused, one bit wide data port."

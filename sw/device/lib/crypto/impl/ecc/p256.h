@@ -29,6 +29,14 @@ enum {
    */
   kP256CoordWords = kP256CoordBytes / sizeof(uint32_t),
   /**
+   * Length of an ECDH/P-256 shared secret in bytes.
+   */
+  kP256SharedSecretBytes = 2 * kP256CoordBytes,
+  /**
+   * Length of an ECDH/P-256 shared secret in words.
+   */
+  kP256SharedSecretWords = kP256SharedSecretBytes / sizeof(uint32_t),
+  /**
    * Length of an element in the P-256 scalar field (modulo the curve order n).
    */
   kP256ScalarBits = 256,
@@ -73,6 +81,10 @@ enum {
    */
   kP256MaskedScalarTotalShareWords =
       kP256MaskedScalarNumShares * kP256MaskedScalarShareWords,
+  /**
+   * Maximum length of the attestation seed for the CDI key.
+   */
+  kDiceAttestationMaxSeedLength = 512 / 32,
 };
 
 /**
@@ -128,9 +140,11 @@ typedef struct p256_ecdsa_signature_t {
  * The key is boolean-masked (XOR of the two shares).
  */
 typedef struct p256_ecdh_shared_key {
-  uint32_t share0[kP256CoordWords];
-  uint32_t share1[kP256CoordWords];
-  // Checksum over share0.
+  uint32_t x_share0[kP256CoordWords];
+  uint32_t x_share1[kP256CoordWords];
+  uint32_t y_share0[kP256CoordWords];
+  uint32_t y_share1[kP256CoordWords];
+  // Checksum over x_share0 and y_share0.
   uint32_t checksum;
 } p256_ecdh_shared_key_t;
 
@@ -139,7 +153,7 @@ typedef struct p256_ecdh_shared_key {
  *
  * Call this routine after creating or modifying the p256 scalar structure.
  *
- * @param key p256 masked scalar.
+ * @param scalar p256 masked scalar.
  * @returns Checksum value.
  */
 uint32_t p256_masked_scalar_checksum(const p256_masked_scalar_t *scalar);
@@ -219,6 +233,20 @@ OT_WARN_UNUSED_RESULT
 status_t p256_sideload_keygen_start(void);
 
 /**
+ * Start an async P-256 sideloaded keypair generation operation with the CDI
+ * secret on OTBN.
+ *
+ * Expects a sideloaded key from keymgr to be already loaded on OTBN. Returns
+ * an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
+ *
+ * @param attestation_seed The additional per-chip fixed entropy.
+ * @return Result of the operation (OK or error).
+ */
+OT_WARN_UNUSED_RESULT
+status_t p256_sideload_attestation_keygen_start(
+    const otcrypto_const_word32_buf_t *attestation_seed);
+
+/**
  * Finish an async P-256 sideloaded keypair generation operation on OTBN.
  *
  * This routine will only read back the public key, instead of both public and
@@ -281,6 +309,22 @@ status_t p256_ecdsa_sign_start(const uint32_t digest[kP256ScalarWords],
 OT_WARN_UNUSED_RESULT
 status_t p256_ecdsa_sideload_sign_start(
     const uint32_t digest[kP256ScalarWords]);
+
+/**
+ * Start an async ECDSA/P-256 signature generation operation on OTBN with the
+ * CDI key.
+ *
+ * Expects a sideloaded key from keymgr to be already loaded on OTBN. Returns
+ * an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
+ *
+ * @param digest Digest of the message to sign.
+ * @param attestation_seed The additional per-chip fixed entropy.
+ * @return Result of the operation (OK or error).
+ */
+OT_WARN_UNUSED_RESULT
+status_t p256_sideload_attestation_sign_start(
+    const uint32_t digest[kP256ScalarWords],
+    const otcrypto_const_word32_buf_t *attestation_seed);
 
 /**
  * Finish an async ECDSA/P-256 signature generation operation on OTBN.
@@ -355,7 +399,7 @@ status_t p256_ecdh_start(p256_masked_scalar_t *private_key,
  * Blocks until OTBN is idle. May be used after either `p256_ecdh_start` or
  * `p256_sideload_ecdh_start`; the operation is the same.
  *
- * @param[out] shared_key Shared secret key (x-coordinate of d*Q).
+ * @param[out] shared_key Shared secret key (x- and y-coordinates of d*Q).
  * @return Result of the operation (OK or error).
  */
 OT_WARN_UNUSED_RESULT
@@ -403,6 +447,21 @@ status_t p256_point_on_curve_check(const p256_point_t *point,
 OT_WARN_UNUSED_RESULT
 status_t p256_base_point_mult(p256_masked_scalar_t *private_key,
                               p256_point_t *public_key);
+
+/**
+ * Generate a secret key arithmetic sharing.
+ *
+ * The input can either be an unshared raw key (two 320-bit shares d0, d1 with
+ * the upper 64 bits of d0 being 0 and d1 being 0) or a Boolean-shared key (two
+ * 320 bit shares).
+ *
+ * @param boolean_private_key The key that is being arithmetically shared.
+ * @param arithmetic_private_key The resulting arithmetically shared key.
+ * @return Result of the operation (OK or error).
+ */
+OT_WARN_UNUSED_RESULT
+status_t p256_arith_share_private_key(p256_masked_scalar_t *boolean_private_key,
+                                      p256_masked_scalar_t *arith_private_key);
 
 #ifdef __cplusplus
 }  // extern "C"

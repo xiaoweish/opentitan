@@ -20,9 +20,6 @@ def _host_tools_transition_impl(settings, attr):
         "//command_line_option:platforms": "@local_config_platform//:host",
         "//command_line_option:copt": settings["//command_line_option:copt"],
         "//command_line_option:features": settings["//command_line_option:features"],
-        "//hw/bitstream/universal:rom": "//hw/bitstream/universal:none",
-        "//hw/bitstream/universal:otp": "//hw/bitstream/universal:none",
-        "//hw/bitstream/universal:env": "//hw/bitstream/universal:none",
         # WARNING This is a horrible hack: when we transition to host, we pretend
         # that this is earlgrey so opentitantool can compile...
         "//hw/top": "earlgrey",
@@ -39,9 +36,47 @@ host_tools_transition = transition(
         "//command_line_option:platforms",
         "//command_line_option:copt",
         "//command_line_option:features",
-        "//hw/bitstream/universal:rom",
-        "//hw/bitstream/universal:otp",
-        "//hw/bitstream/universal:env",
         "//hw/top",
     ],
+)
+
+def _host_tool_impl(ctx):
+    default_info = ctx.attr.target[0][DefaultInfo]
+    new_executable = ctx.actions.declare_file(ctx.attr.name)
+
+    # The executable returned by a rule must always be created by that rule so create a symlink to work around it.
+    ctx.actions.symlink(
+        output = new_executable,
+        target_file = default_info.files_to_run.executable,
+        is_executable = True,
+    )
+
+    runfiles = default_info.default_runfiles.merge(ctx.runfiles([new_executable], transitive_files = default_info.files))
+
+    return [
+        DefaultInfo(
+            files = depset(direct = [new_executable]),
+            runfiles = runfiles,
+            executable = new_executable,
+        ),
+    ]
+
+host_tool = rule(
+    implementation = _host_tool_impl,
+    attrs = {
+        "target": attr.label(
+            allow_files = True,
+            executable = True,
+            mandatory = True,
+            cfg = host_tools_transition,
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+    },
+    doc = """Create an alias for a target and apply the host tools transition.
+    This transition is used for building host tools, passing through all build
+    settings specified on the command line.
+    """,
+    executable = True,
 )

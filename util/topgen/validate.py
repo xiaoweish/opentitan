@@ -12,7 +12,9 @@ from reggen.ip_block import IpBlock
 from reggen.validate import check_keys
 from topgen.resets import Resets, UnmanagedResets
 from topgen.typing import IpBlocksT
-from topgen.lib import find_module, find_modules
+from topgen.lib import (PART_PRIMARY, PART_SECONDARY, PART_BOTH, find_module, find_modules,
+                        get_partitions_of, get_conns_for, get_domain_of_partition,
+                        secondary_key)
 
 # For the reference
 # val_types = {
@@ -46,6 +48,7 @@ top_required = {
     'clocks': ['g', 'group of clock properties'],
     'resets': ['l', 'list of resets'],
     'addr_spaces': ['g', 'list of address spaces'],
+    'power': ['g', 'power domains supported by the design'],
     'module': ['l', 'list of modules to instantiate'],
     'xbar': ['l', 'List of the xbar used in the top'],
     'pinout': ['g', 'Pinout configuration'],
@@ -64,17 +67,18 @@ top_optional = {
     'inter_module': ['g', 'define the signal connections between the modules'],
     'interrupts': ['g', 'interrupt controller configuration'],
     'interrupt_module': ['l', 'list of the modules that connects to rv_plic'],
+    'plic_info': ['g', 'info about all PLICs present and number of interrupt sources'],
     'num_cores': ['pn', "number of computing units"],
     'outgoing_alert': ['g', 'the outgoing alert groups'],
     'outgoing_interrupt': ['g', 'the outgoing interrupt groups'],
-    'power': ['g', 'power domains supported by the design'],
     'port': ['g', 'assign special attributes to specific ports'],
     'racl_config': ['s', 'Path to a RACL configuration HJSON file'],
     'reset_requests': ['g', 'define reset requests grouped by type'],
     'seed': ['g', "Seed information for topgen and subsequent flows"],
     'unmanaged_resets': ['l', 'List of unmanaged external resets'],
     'default_alert_handler': ['s', 'Modules not defining alert_handler have alerts sent here'],
-    'default_plic': ['s', 'Modules not defining plic have interrupts sent here']
+    'default_plic': ['s', 'Modules not defining plic have interrupts sent here'],
+    'inter_pd': ['g', 'auto-generated struct containing multi-pd data objects'],
 }
 
 top_added = {
@@ -106,9 +110,12 @@ pinmux_required = {
     ['pb', 'Enable hardware strap sampling of pinmux']
 }
 pinmux_optional = {
+    'enable_rram_tap':
+    ['pb', 'Enable the RRAM TAP on the TAP strap value 0 through a pinmux register'],
     'num_wkup_detect': ['d', 'Number of wakeup detectors'],
     'wkup_cnt_width': ['d', 'Number of bits in wakeup detector counters'],
     'signals': ['l', 'List of Dedicated IOs.'],
+    'inter_pd': ['g', 'Info about inter-PD pinmux related signals.'],
 }
 pinmux_added = {
     'ios': ['l', 'Full list of IO'],
@@ -121,10 +128,11 @@ pinmux_sig_required = {
         's', 'Specification of connection type, can be direct, manual or '
         'muxed'
     ],
+    'pads': ['l', 'List of pad names, depends on the connection type'],
 }
 pinmux_sig_optional = {
     'port': ['s', 'Port name of module'],
-    'pad': ['s', 'Pad name for direct connections'],
+    'default': ['s', 'Default signal or/and pad connection'],
     'desc': ['s', 'Signal description'],
     'attr': ['s', 'Pad type for generating the correct attribute CSR']
 }
@@ -172,7 +180,8 @@ pad_required = {
 }
 pad_optional = {
     'desc': ['s', 'Pad description'],
-    'port_type': ['s', 'Special port type other than `inout wire`']
+    'port_type': ['s', 'Special port type other than `inout wire`'],
+    'attrs': ['g', 'Reset values of pad attribute fields']
 }
 pad_added = {
     'idx': ['d', 'the index of the pad'],
@@ -183,8 +192,19 @@ target_required = {
     'pinout': ['g', 'Target-specific pinout configuration'],
     'pinmux': ['g', 'Target-specific pinmux configuration']
 }
-target_optional = {}
+target_optional = {
+    'chiplevel': ['g', 'Target-specific chiplevel configuration']
+}
 target_added = {}
+
+target_chiplevel_required = {
+    'port_overrides': [
+        'l', 'List of ports to manually assign a connected signal or '
+        'leave unconnected (or stub for inputs).'
+    ],
+}
+target_chiplevel_optional = {}
+target_chiplevel_added = {}
 
 target_pinmux_required = {
     'special_signals':
@@ -242,6 +262,9 @@ eflash_optional = {}
 
 eflash_added = {}
 
+# The keys describe the primary partition. A split IP has a 2nd set of such keys suffixed with
+# PART_SECONDARY for the secondary partition.
+# normalize_partition_connections() generates this 2nd set. See also below.
 module_required = {
     'name': ['s', 'name of the instance'],
     'type': ['s', 'comportable IP type'],
@@ -251,7 +274,27 @@ module_required = {
 }
 
 module_optional = {
-    'domain': ['l', 'optional list of power domains, defaults to Domain0'],
+    'domain': [
+        's', 'power domain of the module (of its primary partition), defaults '
+        'to the domain specified in top["power"]["default"]'
+    ],
+    'domain_secondary': [
+        's', 'power domain of the secondary partition. Required for a split '
+        'IP. It may name the same domain as "domain", in which case both '
+        'partitions are emitted into one domain.'
+    ],
+    'clock_srcs_secondary': [
+        'g', 'dict with clock sources of the secondary partition'
+    ],
+    'clock_group_secondary': [
+        's', 'clock group of the secondary partition'
+    ],
+    'reset_connections_secondary': [
+        'g', 'dict with reset sources of the secondary partition'
+    ],
+    'is_split_ip': [
+        'pb', 'whether this IP is split into a primary and secondary partition'
+    ],
     'clock_reset_export': [
         'l', 'optional list with prefixes for exported '
         'clocks and resets at the chip level'
@@ -310,6 +353,9 @@ module_optional = {
 
 module_added = {
     'clock_connections': ['g', 'generated clock connections'],
+    'clock_connections_secondary': [
+        'g', 'generated clock connections of the secondary partition'
+    ],
     'incoming_interrupt': ['g', 'Parsed incoming interrupts'],
     'inter_signal_list': ['l', 'generated signal information'],
     'param_list': ['l', 'list of parameters'],
@@ -396,6 +442,7 @@ alert_optional = {
     'lpg_name': ['s', 'the low power group of the alert'],
     'lpg_idx': ['d', 'the index in the lpg group'],
     'type': ['s', 'should contain "alert"'],
+    'partition': ['s', 'for a split IP, the owning partition of this alert'],
 }
 alert_added = {}
 
@@ -407,11 +454,13 @@ interrupt_required = {
     'default_val': ['s', 'a string interpreted as boolean'],
     'incoming': ['s', 'a string interpreted as boolean'],
     'outgoing': ['s', 'boolean (as string) whether interrupt leaves toplevel'],
+    'domain': ['s', 'string that identifies the originating power domain'],
 }
 interrupt_optional = {
     'desc': ['s', 'the description of the interrupt'],
     'type': ['s', 'should contain "interrupt"'],
     'plic': ['s', 'controller for this interrupt'],
+    'partition': ['s', 'for a split IP, the owning partition of this interrupt'],
 }
 interrupt_added = {}
 
@@ -429,6 +478,10 @@ param_optional = {
     'randtype': ['s', 'whether it is for "data" or "perm"issions'],
     'randwidth': ['d', 'the number of bits'],
     'unpacked_dimensions': ['s', 'the unpacked dimensions for arrays'],
+    'partition': [
+        's', 'defines for a split IP, to which the parameter belongs to.'
+        f'Can be {PART_PRIMARY}, {PART_SECONDARY} or {PART_BOTH}.'
+    ],
 }
 param_added = {}
 
@@ -451,6 +504,9 @@ inter_sig_optional = {
     'default': ['s', 'TODO'],
     'end_idx': ['d', 'TODO'],
     'top_signame': ['s', 'TODO'],
+    'partition': [
+        's', 'for a split IP, the partition that owns this inter-module signal'
+    ],
 }
 inter_sig_added = {}
 
@@ -460,6 +516,7 @@ inter_sig_added = {}
 class PadType(Enum):
     INPUT_STD = 'InputStd'
     BIDIR_STD = 'BidirStd'
+    BIDIR_STR = 'BidirStr'
     BIDIR_TOL = 'BidirTol'
     BIDIR_OD = 'BidirOd'
     ANALOG_IN0 = 'AnalogIn0'
@@ -603,6 +660,11 @@ def check_pad(top: ConfigT, pad: Dict, known_pad_names: Dict,
             pad['connection'], pad['name']))
         error += 1
 
+    if 'attrs' in pad and pad['connection'] not in ['direct', 'muxed']:
+        log.warning(f"topgen does not support attrs for manual pad {pad['name']} because it is "
+                    "not clear if a manual pad has a DIO_PAD_ATTR CSR.")
+        error += 1
+
     pad.setdefault('port_type', 'inout')
 
     return error
@@ -698,14 +760,24 @@ def check_pinmux(top: ConfigT, prefix: str) -> int:
     error = check_keys(top['pinmux'], pinmux_required, pinmux_optional,
                        pinmux_added, prefix + ' Pinmux')
 
+    # The RRAM TAP is part of the TAP strap sampling.
+    if (top['pinmux'].get('enable_rram_tap', False) and
+            not top['pinmux'].get('enable_strap_sampling', False)):
+        log.error(f'{prefix} Pinmux enable_rram_tap requires '
+                  'enable_strap_sampling')
+        error += 1
+
     # This is used for the direct connection accounting below,
     # where we tick off already connected direct pads.
     known_direct_pads = {}
     direct_pad_attr = {}
+    known_muxed_pads = set()
     for pad in top['pinout']['pads']:
         if pad['connection'] == 'direct':
             known_direct_pads[pad['name']] = 1
             direct_pad_attr[pad['name']] = pad['type']
+        elif pad['connection'] == 'muxed':
+            known_muxed_pads.add(pad['name'])
 
     # Note: the actual signal crosscheck is deferred until the merge stage,
     # since we have no idea at this point which IOs comportable IPs expose.
@@ -717,23 +789,17 @@ def check_pinmux(top: ConfigT, prefix: str) -> int:
             log.warning(f'Invalid connection type {sig["connection"]}')
             error += 1
 
-        # The pad needs to refer to a valid pad name in the pinout that is of
-        # connection type "direct". We tick off all direct pads that have been
-        # referenced in order to make sure there are no double connections
-        # and unconnected direct pads.
-        padname = sig.setdefault('pad', '')
-        if padname != '':
-            if padname in known_direct_pads:
-                if known_direct_pads[padname] == 1:
-                    known_direct_pads[padname] = 0
-                    padattr = direct_pad_attr[padname]
-                else:
-                    log.warning(
-                        f'Warning, direct pad {padname} is already connected')
-                    error += 1
-            else:
-                log.warning('Unknown direct pad {}'.format(padname))
-                error += 1
+        # A missing pads key is already reported by check_keys.
+        if 'pads' not in sig:
+            sig['pads'] = []
+            continue
+        pads = sig['pads']
+        if not isinstance(pads, list) or not all(isinstance(pad, str) for pad in pads):
+            log.warning("Pinmux signal of instance {} port '{}' must define pads as a list of "
+                        "pad names".format(sig.get('instance'), sig.get('port', '')))
+            error += 1
+            sig['pads'] = []
+            continue
 
         # Check port naming scheme.
         port = sig.setdefault('port', '')
@@ -743,8 +809,43 @@ def check_pinmux(top: ConfigT, prefix: str) -> int:
             log.warning(f'Port name {port} has wrong format')
             error += 1
 
-        # Check that only direct connections have pad keys
+        # Only muxed signals have a reset muxing.
+        if 'default' in sig and sig['connection'] != 'muxed':
+            log.warning(f"{sig['connection'].capitalize()} connection of instance "
+                        f"{sig['instance']} port '{port}' must not have a default")
+            error += 1
+
+        # Connection type specific checks of the pads list
         if sig['connection'] == 'direct':
+            if port == '':
+                log.warning(
+                    'Instance {} port {} connection is of direct type and '
+                    'therefore must have an associated port name.'.format(
+                        sig['instance'], sig['port']))
+                error += 1
+
+            # The pad of a direct signal needs to refer to a valid pad name in the
+            # pinout that is of connection type "direct". We tick off all direct
+            # pads that have been referenced in order to make sure there are no
+            # double connections and unconnected direct pads.
+            if len(pads) != 1:
+                log.warning(
+                    'Instance {} port {} connection is of direct type and '
+                    'therefore must have exactly one associated pad.'.format(
+                        sig['instance'], sig['port']))
+                error += 1
+                continue
+            padname = pads[0]
+            if padname not in known_direct_pads:
+                log.warning('Unknown direct pad {}'.format(padname))
+                error += 1
+                continue
+            if known_direct_pads[padname] == 0:
+                log.warning(f'Warning, direct pad {padname} is already connected')
+                error += 1
+            known_direct_pads[padname] = 0
+
+            padattr = direct_pad_attr[padname]
             if 'attr' in sig and sig['attr'] != padattr:
                 log.warning(
                     'Direct connection of instance {} port {} pad attribute '
@@ -755,19 +856,6 @@ def check_pinmux(top: ConfigT, prefix: str) -> int:
             # infer the pad type needed to instantiate the correct attribute
             # CSR WARL module inside the pinmux.
             sig['attr'] = padattr
-
-            if padname == '':
-                log.warning(
-                    'Instance {} port {} connection is of direct type and '
-                    'therefore must have an associated pad name.'.format(
-                        sig['instance'], sig['port']))
-                error += 1
-            if port == '':
-                log.warning(
-                    'Instance {} port {} connection is of direct type and '
-                    'therefore must have an associated port name.'.format(
-                        sig['instance'], sig['port']))
-                error += 1
         elif sig['connection'] == 'muxed':
             # Muxed signals do not have a corresponding pad and attribute CSR,
             # since they first go through the pinmux matrix.
@@ -777,18 +865,28 @@ def check_pinmux(top: ConfigT, prefix: str) -> int:
                     'an associated pad attribute field'.format(
                         sig['instance'], sig['port']))
                 error += 1
-            if padname != '':
-                log.warning('Muxed connection of instance {} port {} '
-                            'must not have an associated pad'.format(
-                                sig['instance'], sig['port']))
+            # An empty pads list means that the signal can be muxed to all
+            # pads. Otherwise, the list restricts the muxing to muxed pads.
+            for padname in pads:
+                if padname not in known_muxed_pads:
+                    log.warning("Muxed connection of instance {} port '{}' "
+                                "refers to pad '{}' which is not a muxed pad".format(
+                                    sig['instance'], sig['port'], padname))
+                    error += 1
+            # A default pad must be a known muxed pad. The pinmux template checks the pads and
+            # default values themselves.
+            default = sig.get('default')
+            if isinstance(default, str) and default not in known_muxed_pads:
+                log.warning(f"Muxed connection of instance {sig['instance']} port "
+                            f"'{sig['port']}' has default '{default}' which is not a muxed pad")
                 error += 1
         elif sig['connection'] == 'manual':
             # This pad attr key is only allowed in the manual case,
             # as there is no way to infer the pad type automatically.
             sig.setdefault('attr', 'BidirStd')
-            if padname != '':
+            if pads:
                 log.warning('Manual connection of instance {} port {} '
-                            'must not have an associated pad'.format(
+                            'must not have associated pads'.format(
                                 sig['instance'], sig['port']))
                 error += 1
 
@@ -829,6 +927,11 @@ def check_implementation_targets(top: ConfigT, prefix: str) -> int:
             error += 1
         known_names[target['name']] = 1
 
+        if 'chiplevel' in target:
+            error += check_keys(target['chiplevel'], target_chiplevel_required,
+                                target_chiplevel_optional, target_chiplevel_added,
+                                prefix + ' Target chiplevel')
+
         error += check_keys(target['pinmux'], target_pinmux_required,
                             target_pinmux_optional, target_pinmux_added,
                             prefix + ' Target pinmux')
@@ -865,7 +968,7 @@ def check_implementation_targets(top: ConfigT, prefix: str) -> int:
                 # If this is not a muxed pad, we need to make sure this refers
                 # to DIO that is NOT a manual pad.
                 for sig in top['pinmux']['signals']:
-                    if entry['pad'] == sig['pad']:
+                    if entry['pad'] in sig['pads']:
                         break
                 else:
                     log.warning(
@@ -905,16 +1008,56 @@ def check_implementation_targets(top: ConfigT, prefix: str) -> int:
     return error
 
 
+def check_module_sourced_clocks(top: ConfigT, ip_name_to_block: IpBlocksT) -> int:
+    '''Check that top-internally sourced clocks resolve to a real inter-signal.'''
+    error = 0
+    for src in top['clocks'].all_srcs.values():
+        if src.module is None:
+            # This is a clock sourced from external, so no need to check it.
+            continue
+
+        prefix = f"Clock source {src.name!r}"
+        module = find_module(top['module'], src.module)
+        if module is None:
+            log.error(f"{prefix} references unknown module {src.module!r}.")
+            error += 1
+            continue
+
+        block = ip_name_to_block.get(module['type'])
+        if block is None:
+            log.error(f"{prefix} references module {src.module!r}, which does not exist in the "
+                      "configuration.")
+            error += 1
+            continue
+
+        partition = src.partition if src.partition is not None else PART_PRIMARY
+        matches = [
+            sig for sig in block.inter_signals if sig.name == src.signal and
+            (sig.partition if sig.partition is not None else PART_PRIMARY) == partition
+        ]
+        if len(matches) != 1:
+            log.error(f"{prefix} references {src.module}.{src.signal} (partition {partition}), "
+                      "which does not resolve to exactly one inter-signal.")
+            error += 1
+            continue
+
+        sig = matches[0]
+        if sig.signal_type != 'uni' or sig.act != 'req' or sig.struct != 'logic':
+            log.error(f"{prefix}'s referenced signal {src.module}.{src.signal} must be a "
+                      "uni/req/logic inter-signal, but is "
+                      f"{sig.signal_type}/{sig.act}/{sig.struct}.")
+            error += 1
+
+    return error
+
+
 def check_clocks_resets(top: ConfigT, ip_name_to_block: IpBlocksT,
                         xbar_name_to_block: IpBlocksT) -> int:
 
     error = 0
 
-    # all defined clock/reset nets
-    if isinstance(top['resets'], Resets):
-        reset_nets = [reset.name for reset in top['resets'].nodes.values()]
-    else:
-        reset_nets = [reset['name'] for reset in top['resets']['nodes']]
+    error += check_module_sourced_clocks(top, ip_name_to_block)
+
     clock_srcs = list(top['clocks'].all_srcs.keys())
     unmanaged_clock_srcs = list(top['unmanaged_clocks'].clks.keys())
     unmanaged_resets = top.get('unmanaged_resets')
@@ -932,8 +1075,8 @@ def check_clocks_resets(top: ConfigT, ip_name_to_block: IpBlocksT,
     for ipcfg in top['module']:
         ipcfg_name = ipcfg['type']
         log.info("Checking clock/resets for %s" % ipcfg_name)
-        error += validate_reset(ipcfg, ip_name_to_block[ipcfg_name],
-                                reset_nets, unmanaged_reset_nets)
+        error += validate_reset(top, ipcfg, ip_name_to_block[ipcfg_name],
+                                unmanaged_reset_nets)
         error += validate_clock(ipcfg, ip_name_to_block[ipcfg_name],
                                 clock_srcs, unmanaged_clock_srcs)
 
@@ -945,8 +1088,8 @@ def check_clocks_resets(top: ConfigT, ip_name_to_block: IpBlocksT,
     for xbarcfg in top['xbar']:
         xbarcfg_name = xbarcfg['name'].lower()
         log.info("Checking clock/resets for xbar %s" % xbarcfg_name)
-        error += validate_reset(xbarcfg, xbar_name_to_block[xbarcfg_name],
-                                reset_nets, unmanaged_reset_nets, "xbar")
+        error += validate_reset(top, xbarcfg, xbar_name_to_block[xbarcfg_name],
+                                unmanaged_reset_nets, "xbar")
         error += validate_clock(xbarcfg, xbar_name_to_block[xbarcfg_name],
                                 clock_srcs, unmanaged_clock_srcs, "xbar")
 
@@ -992,30 +1135,17 @@ def check_wakeups(top: ConfigT, component: str) -> int:
     return error
 
 
-# Checks the following
-# - For each defined reset connection in top*.hjson, there exists a defined
-#   port at the destination and defined reset net
-# - There are the same number of defined connections as there are ports
-def validate_reset(top: ConfigT,
-                   inst: Union[IpBlock, ConfigT],
-                   reset_nets: List[str],
-                   unmanaged_reset_nets: List[str],
-                   prefix="") -> int:
-    # Gather inst port list
+def _check_reset_connections(top: ConfigT,
+                             module: ConfigT,
+                             reset_connections: ConfigT,
+                             reset_signals: List[str],
+                             domain: str,
+                             reset_nets: List[str],
+                             unmanaged_reset_nets: List[str],
+                             name: str,
+                             prefix: str) -> int:
+    '''Check the reset connections of one partition of a module instance.'''
     error = 0
-
-    # Handle either an IpBlock (generated by reggen) or an OrderedDict
-    # (generated by topgen for a crossbar)
-    if isinstance(inst, IpBlock):
-        name = inst.name
-        reset_signals = inst.clocking.reset_signals()
-    else:
-        name = inst['name']
-        reset_signals = ([inst.get('reset_primary', 'rst_ni')] +
-                         inst.get('other_reset_list', []))
-
-    log.info(f"{prefix} {name} resets are {reset_signals}")
-
     # Check if reset connections are properly formatted
     # There are two options
     # The reset connection for a particular port must be a str
@@ -1023,35 +1153,35 @@ def validate_reset(top: ConfigT,
     # If value is a string, the module can only have ONE domain
     # If value is a dict, it must have the keys name / domain, and the
     # value of domain must match that defined for the module.
-    for port, reset in top["reset_connections"].items():
+    for port, reset in reset_connections.items():
         if isinstance(reset, str):
-            top["reset_connections"][port] = {}
-            top["reset_connections"][port]['name'] = reset
+            reset_connections[port] = {}
+            reset_connections[port]['name'] = reset
+            reset_connections[port]['domain'] = domain
 
-            if len(top["domain"]) > 1:
-                raise ValueError(f"{top['name']} reset connection {reset} "
-                                 "has no assigned domain")
-            else:
-                top["reset_connections"][port]['domain'] = top["domain"][0]
-
-        if isinstance(reset, dict):
+        elif isinstance(reset, dict):
             error += check_keys(reset, reset_connection_required,
                                 reset_connection_optional,
                                 reset_connection_added,
                                 'dict structure for reset connections')
 
-            if reset['domain'] not in top["domain"]:
+            if reset['domain'] not in top['power']['domains']:
                 error += 1
                 log.error(f"domain {reset['domain']} defined for reset "
                           f"{reset['name']} is not a domain of {top['name']}")
 
+        else:
+            log.error(f"specified connection for reset port {port} of module "
+                      f"{module['name']} is of type {type(reset)}, but must be "
+                      f"of type string or dict")
+
     # Check if the reset connections are fully populated
-    if len(top['reset_connections']) != len(reset_signals):
+    if len(reset_connections) != len(reset_signals):
         error += 1
         log.error(f"{prefix} {name} mismatched number of reset ports and nets")
 
     missing_port = [
-        port for port in top['reset_connections'].keys()
+        port for port in reset_connections.keys()
         if port not in reset_signals
     ]
 
@@ -1061,7 +1191,7 @@ def validate_reset(top: ConfigT,
         [log.error(f"{port}") for port in missing_port]
 
     missing_net = [
-        net['name'] for net in top['reset_connections'].values()
+        net['name'] for net in reset_connections.values()
         if net['name'] not in reset_nets + unmanaged_reset_nets
     ]
 
@@ -1074,33 +1204,81 @@ def validate_reset(top: ConfigT,
 
 
 # Checks the following
-# - For each defined clock_src in top*.hjson, there exists a defined port at
-#   the destination and defined clock source
+# - For each defined reset connection in top*.hjson, there exists a defined
+#   port at the destination and defined reset net
 # - There are the same number of defined connections as there are ports
-def validate_clock(top: ConfigT,
+def validate_reset(top: ConfigT,
+                   module: ConfigT,
                    inst: Union[IpBlock, ConfigT],
-                   clock_srcs: List[str],
-                   unmanaged_clock_srcs: List[str],
+                   unmanaged_reset_nets: List[str],
                    prefix="") -> int:
     # Gather inst port list
     error = 0
 
-    # Handle either an IpBlock (generated by reggen) or an OrderedDict
-    # (generated by topgen for a crossbar)
+    # all defined clock/reset nets
+    if isinstance(top['resets'], Resets):
+        reset_nets = [reset.name for reset in top['resets'].nodes.values()]
+    else:
+        reset_nets = [reset['name'] for reset in top['resets']['nodes']]
+
+    # Handle either an IpBlock or an OrderedDict representing a crossbar.
+    # A crossbar can never be split, so it has a single primary partition whose
+    # signals come from its own dict.
     if isinstance(inst, IpBlock):
         name = inst.name
-        clock_signals = inst.clocking.clock_signals(False)
+        partition_resets = {p: inst.clocking.reset_signals(p)
+                            for p in inst.clocking.partitions}
     else:
         name = inst['name']
-        clock_signals = ([inst.get('clock_primary', 'rst_ni')] +
-                         inst.get('other_clock_list', []))
+        partition_resets = {
+            PART_PRIMARY: ([inst.get('reset_primary', 'rst_ni')] +
+                           inst.get('other_reset_list', []))
+        }
 
-    if len(top['clock_srcs']) != len(clock_signals):
+    # Flatten the reset signals for logging purposes.
+    reset_signals = [s for signals in partition_resets.values()
+                     for s in signals]
+    log.info(f"{prefix} {name} resets are {reset_signals}")
+
+    default_domain = top['power']['default']
+
+    # Validate each partition's connections against the reset signals of that
+    # same partition. The instance and the IP must agree the partitions.
+    described = set()
+    for partition, reset_connections in get_conns_for(module,
+                                                      'reset_connections'):
+        described.add(partition)
+        if partition not in partition_resets:
+            error += 1
+            log.error(f"{prefix} {name} connects resets for its {partition} "
+                      "partition, but the IP declares no clocking for it")
+            continue
+        error += _check_reset_connections(
+            top, module, reset_connections, partition_resets[partition],
+            get_domain_of_partition(module, partition, default_domain),
+            reset_nets, unmanaged_reset_nets, name, prefix)
+
+    for partition in sorted(set(partition_resets) - described):
+        error += 1
+        log.error(f"{prefix} {name} defines no reset connections for its "
+                  f"{partition} partition, which the IP resets")
+
+    return error
+
+
+def _check_clock_srcs(clock_srcs_map: ConfigT,
+                      clock_signals: List[str],
+                      clock_srcs: List[str],
+                      unmanaged_clock_srcs: List[str],
+                      name: str,
+                      prefix: str) -> int:
+    error = 0
+    if len(clock_srcs_map) != len(clock_signals):
         error += 1
         log.error(f"{prefix} {name} mismatched number of clock ports and nets")
 
     missing_port = [
-        port for port in top['clock_srcs'].keys() if port not in clock_signals
+        port for port in clock_srcs_map.keys() if port not in clock_signals
     ]
 
     if missing_port:
@@ -1109,7 +1287,7 @@ def validate_clock(top: ConfigT,
         [log.error(f"{port}") for port in missing_port]
 
     missing_net = []
-    for port, net in top['clock_srcs'].items():
+    for _, net in clock_srcs_map.items():
         net_name = net['clock'] if isinstance(net, Dict) else net
 
         if net_name not in clock_srcs and net_name not in unmanaged_clock_srcs:
@@ -1119,6 +1297,54 @@ def validate_clock(top: ConfigT,
         error += 1
         log.error(f"{prefix} {name} Following clock nets do not exist:")
         [log.error(f"{net}") for net in missing_net]
+
+    return error
+
+
+# Checks the following
+# - For each defined clock_src in top*.hjson, there exists a defined port at
+#   the destination and defined clock source
+# - There are the same number of defined connections as there are ports
+def validate_clock(module: ConfigT,
+                   inst: Union[IpBlock, ConfigT],
+                   clock_srcs: List[str],
+                   unmanaged_clock_srcs: List[str],
+                   prefix="") -> int:
+    error = 0
+
+    # Handle either an IpBlock or an OrderedDict representing a crossbar.
+    # A crossbar can never be split, so it has a single primary partition whose
+    # clocks come from its own dict.
+    if isinstance(inst, IpBlock):
+        name = inst.name
+        partition_clocks = {p: inst.clocking.clock_signals(False, p)
+                            for p in inst.clocking.partitions}
+    else:
+        name = inst['name']
+        partition_clocks = {
+            PART_PRIMARY: ([inst.get('clock_primary', 'rst_ni')] +
+                           inst.get('other_clock_list', []))
+        }
+
+    # Validate each partition's connections against the clock signals of that
+    # same partition. The instance and the IP must agree on the partitions.
+    described = set()
+    for partition, clock_srcs_map in get_conns_for(module, 'clock_srcs'):
+        described.add(partition)
+        if partition not in partition_clocks:
+            error += 1
+            log.error(f"{prefix} {name} defines clock sources for its "
+                      f"{partition} partition, but the IP declares no "
+                      "clocking for it")
+            continue
+        error += _check_clock_srcs(clock_srcs_map, partition_clocks[partition],
+                                   clock_srcs, unmanaged_clock_srcs, name,
+                                   prefix)
+
+    for partition in sorted(set(partition_clocks) - described):
+        error += 1
+        log.error(f"{prefix} {name} defines no clock sources for its "
+                  f"{partition} partition, which the IP clocks")
 
     return error
 
@@ -1157,7 +1383,27 @@ def validate_alert(top, module, block, handlers, default_handler=None):
     return errors
 
 
+def check_split_config(top: ConfigT):
+    '''Check that the split IP configuration matches the IP's definition.'''
+    for end_point in top['module']:
+        # Check that the instance is actually a split IP by comparing the
+        # is_split_ip flag with the presence of a secondary domain.
+        is_split = end_point.get('is_split_ip')
+        has_secondary_domain = secondary_key('domain') in end_point
+        if is_split and not has_secondary_domain:
+            raise ValueError(
+                f"{end_point['name']} is a split IP, but does not define "
+                f"{secondary_key('domain')}.")
+        if not is_split and has_secondary_domain:
+            raise ValueError(
+                f"{end_point['name']} names a {secondary_key('domain')}, but is not "
+                "marked is_split_ip.")
+
+
 def check_power_domains(top: ConfigT):
+    # check that a default power domain is specified
+    if 'default' not in top['power']:
+        raise ValueError("No default power domain specified")
 
     # check that the default domain is valid
     if top['power']['default'] not in top['power']['domains']:
@@ -1166,15 +1412,17 @@ def check_power_domains(top: ConfigT):
 
     # Check that each module, xbar, memory has a power domain defined.
     # If not, give it a default.
-    # If there is one defined, check that it is a valid definition
     for end_point in top['module'] + top['xbar']:
         if 'domain' not in end_point:
-            end_point['domain'] = [top['power']['default']]
+            end_point['domain'] = top['power']['default']
 
-        for d in end_point['domain']:
-            if d not in top['power']['domains']:
+        # Check that the domains defined for each partition are valid.
+        for partition in get_partitions_of(end_point):
+            domain = get_domain_of_partition(end_point, partition)
+            if domain not in top['power']['domains']:
                 raise ValueError(
-                    f"{end_point['name']} defined invalid domain {d}")
+                    f"{end_point['name']} defines invalid domain {domain} for "
+                    f"its {partition} partition")
 
 
 def check_modules(top: ConfigT, prefix: str) -> int:
@@ -1284,8 +1532,8 @@ def validate_top(top: ConfigT, ip_name_to_block: IpBlocksT,
     # XBAR check
     error += check_target(top, xbar_name_to_block, Target(TargetType.XBAR))
 
-    # Power domain check
-    check_power_domains(top)
+    # Check the split configuration
+    check_split_config(top)
 
     error += check_reset_requests(top, component)
     error += check_exported_resets(top, component)

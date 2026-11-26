@@ -17,7 +17,8 @@
  * f = lcm(p - 1, q- 1) is always an even integer.
  *
  * @param[in] x24: f, DMEM pointer to the first limb of f.
- * @param[in] x25: e^-1, DMEM pointer to the first limb of the result.
+ * @param[in] x25: e^-1, DMEM pointer to the first limb of the result buffer
+ *                 (must have space for n + 1 limbs, i.e., up to 544 bytes).
  * @param[in] x26: DMEM pointer to a temporary slot (>= 32 bytes).
  * @param[in] x27: n, number of limbs of f.
  * @param[in] w31: all-zero.
@@ -83,7 +84,8 @@ modinv_f4:
   bn.addi w21, w21, 1
 
   addi x16, x25, 0
-  addi x31, x27, 1
+  addi x30, x27, 1
   jal x1, div_word
+  addi x30, x27, 0
 
   ret

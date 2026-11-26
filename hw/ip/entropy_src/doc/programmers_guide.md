@@ -16,9 +16,8 @@ Once the FIFO is empty, subsequent entropy seed requests will have to wait the w
 ## Entropy Source Module Disable
 
 A useful feature for the ENTROPY_SRC block is the ability to disable it in a graceful matter.
-Since there exists another feature to avoid power spikes between ENTROPY_SRC and CSRNG, software needs to monitor the disabling process.
 Bit 16 in the [`DEBUG_STATUS`](registers.md#debug_status) should be polled after the ENTROPY_SRC enable bits are cleared in the [`CONF`](registers.md#conf) register.
-After the handshakes with CSRNG are finished, the above bit should be set and the ENTROPY_SRC block can be safely enabled again.
+Once the above bit is set, the ENTROPY_SRC block can be safely enabled again.
 
 Disabling Entropy Source does not clear the bits in `RECOV_ALERT_STS` (see [*Handling a Recoverable Alert*](#handling-a-recoverable-alert)).
 
@@ -33,16 +32,14 @@ For more details on the individual modes, refer to [Theory of Operations](theory
 ### Firmware Override - Observe
 
 Using the firmware override function, firmware can observe post-health test entropy bits (including entropy bits used for startup health testing) by reading from the [`FW_OV_RD_DATA`](registers.md#fw_ov_rd_data) register (observe FIFO), e.g., for validation testing.
-To this end, the `otp_en_entropy_src_fw_over` input needs to be set to `kMultiBitBool8True`.
-In addition, firmware has to set the `FW_OV_MODE` field in the [`FW_OV_CONTROL`](registers.md#fw_ov_control) register to `kMultiBitBool4True`.
+To this end, firmware has to set the `FW_OV_MODE` field in the [`FW_OV_CONTROL`](registers.md#fw_ov_control) register to `kMultiBitBool4True`.
 
 Note that the post-health test entropy bits collected in the observe FIFO continue to flow through the hardware pipeline and may eventually reach the block hardware interface.
 
 ### Firmware Override - Extract & Insert
 
 Using the firmware override function, firmware can extract entropy bits by reading from the [`FW_OV_RD_DATA`](registers.md#fw_ov_rd_data) register (observe FIFO), e.g., for performing additional health tests and/or firmware-based conditioning, and then insert entropy bits back into the entropy flow by writing the [`FW_OV_WR_DATA`](registers.md#fw_ov_wr_data) register.
-To this end, the `otp_en_entropy_src_fw_over` input needs to be set to `kMultiBitBool8True`.
-In addition, firmware has to:
+To this end, firmware has to:
 1. Set the `FW_OV_MODE` field in the [`FW_OV_CONTROL`](registers.md#fw_ov_control) register to `kMultiBitBool4True`.
 1. Set the `FW_OV_ENTROPY_INSERT` field in the [`FW_OV_CONTROL`](registers.md#fw_ov_control) register to `kMultiBitBool4True`.
 
@@ -79,8 +76,7 @@ Note that in bypass or boot-time mode, health test window sizes other than 384 b
 ### Reading Entropy Output
 
 Firmware can read the entropy output of the ENTROPY_SRC block from the [`ENTROPY_DATA`](registers.md#entropy_data) register.
-To this end, the `otp_en_entropy_src_fw_read` input needs to be set to `kMultiBitBool8True`.
-In addition, firmware has to:
+To this end, firmware has to:
 1. Set the `ENTROPY_DATA_REG_ENABLE` field in the [`CONF`](registers.md#conf) register to `kMultiBitBool4True`.
 1. Set the `ES_ROUTE` field in the [`ENTROPY_CONTROL`](registers.md#entropy_control) register to `kMultiBitBool4True`.
 
@@ -101,7 +97,7 @@ When ENTROPY_SRC is configured in RNG bit mode, only a subset of the health test
 The Repetition Count Test, Markov test and Adaptive Proportion Test can all still be performed on a single lane.
 However, to get the same number of entropy bits, we now must collect four times as many individual symbols from the PTRNG.
 This should be considered when choosing the health test thresholds, whereas the health test window size is adjusted internally.
-In contrast, the Repetition Count Symbol Test and the bucket test are not applicable to a single lane.
+In contrast, the Repetition Count Symbol and Adaptive Proportion Symbol tests as well as the bucket test are not applicable to a single lane.
 They need to be disabled by setting the corresponding thresholds to the maximum value.
 The `THRESHOLD_SCOPE` field in the [`CONF`](registers.md#conf) register is also not applicable to the single lane mode and must be set to `kMultiBitBool4False`.
 

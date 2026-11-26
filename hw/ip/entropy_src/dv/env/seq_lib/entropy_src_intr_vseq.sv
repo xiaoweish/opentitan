@@ -99,6 +99,7 @@ class entropy_src_intr_vseq extends entropy_src_base_vseq;
     int num_valid_rng_trans = 0;
     int num_invalid_rng_trans = 0;
     int bundles_found = 0;
+    int window_size;
     // The actual RNG symbols are generated based on this array. For configurations with a symbol
     // size greater than 4 bits, every 4 consecutive lanes of the symbols are chosen from multiple,
     // shuffled versions of this array.
@@ -243,10 +244,27 @@ class entropy_src_intr_vseq extends entropy_src_base_vseq;
         end
         adaptp_ht_fail_seq(m_rng_push_seq, lo_thresh, hi_thresh, num_invalid_rng_trans);
       end
+      adaptps_ht_fail: begin // Adaptive proportion symbol test
+        `uvm_info(`gfn, $sformatf("adaptps_ht_fail"), UVM_MEDIUM)
+        // We know that the numbers 0-15 are evenly distributed. So we get our Adaptive Proportion
+        // Symbol threshold by calculating window size / number of symbols.
+        fips_thresh = cfg.dut_cfg.fips_window_size / 2**`RNG_BUS_WIDTH;
+        bypass_thresh = cfg.dut_cfg.bypass_window_size / `RNG_BUS_WIDTH / 2**`RNG_BUS_WIDTH;
+        fips_thresh = fips_thresh + 1;
+        bypass_thresh = bypass_thresh + 3;
+        if (`gmv(ral.conf.fips_enable) == prim_mubi_pkg::MuBi4True) begin
+          thresh = fips_thresh;
+          window_size = cfg.dut_cfg.fips_window_size;
+        end else begin
+          thresh = bypass_thresh;
+          window_size = cfg.dut_cfg.bypass_window_size / `RNG_BUS_WIDTH;
+        end
+        adaptps_ht_fail_seq(m_rng_push_seq, thresh, window_size, num_invalid_rng_trans);
+      end
       bucket_ht_fail: begin // Bucket test
         `uvm_info(`gfn, $sformatf("bucket_ht_fail"), UVM_MEDIUM)
         // We know that the numbers 0-15 are evenly distributed. So we get our bucket threshold
-        // by calculating window size in bits / bucket size * number of buckets * number of
+        // by calculating window size in bits / (bucket size * number of buckets * number of
         // bucket groups).
         fips_thresh = cfg.dut_cfg.fips_window_size * `RNG_BUS_WIDTH /
             (BucketHtDataWidth * NumBuckets * NumBucketHtInst) + 1;
@@ -315,8 +333,9 @@ class entropy_src_intr_vseq extends entropy_src_base_vseq;
                  .compare_value(alert_state));
     // Check if we can consume entropy via the entropy_data register.
     if (cfg.es_route_sw == MuBi4True) begin
+      // The scoreboard ensures we can only read 0.
       do_entropy_data_read(.max_bundles(1), .bundles_found(bundles_found));
-      `DV_CHECK(!bundles_found)
+      `DV_CHECK(bundles_found == 1)
     // Check if we can consume entropy via the CSRNG interface.
     end else begin
       // There should be 1 transaction left for m_csrng_pull_seq.
@@ -330,9 +349,13 @@ class entropy_src_intr_vseq extends entropy_src_base_vseq;
       cfg.m_rng_agent_cfg.clear_h_user_data();
       // Provide two windows worth of entropy to make sure m_csrng_pull_seq can finish no
       // matter what the configuration is.
-      m_rng_push_seq.num_trans = 3*cfg.dut_cfg.fips_window_size;
+      if (`gmv(ral.conf.fips_enable) == prim_mubi_pkg::MuBi4True) begin
+        m_rng_push_seq.num_trans = 3*cfg.dut_cfg.fips_window_size;
+      end else begin
+        m_rng_push_seq.num_trans = 3*entropy_src_pkg::CSRNG_BUS_WIDTH/`RNG_BUS_WIDTH;
+      end
       for (int i = 0; i < m_rng_push_seq.num_trans; i++) begin
-        rng_val = rng_arr[i%16];
+        rng_val = rng_arr[(i+8)%16];
         cfg.m_rng_agent_cfg.add_h_user_data(rng_val);
       end
       m_rng_push_seq.start(p_sequencer.rng_sequencer_h);

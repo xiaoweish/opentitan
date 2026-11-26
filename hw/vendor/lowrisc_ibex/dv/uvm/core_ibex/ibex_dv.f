@@ -40,6 +40,8 @@ ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_28_22_enc.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_28_22_dec.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_39_32_enc.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_39_32_dec.sv
+${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_64_57_enc.sv
+${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_64_57_dec.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_72_64_enc.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_inv_72_64_dec.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_prince.sv
@@ -50,10 +52,18 @@ ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_39_32_enc.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_39_32_dec.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_72_64_enc.sv
 ${LOWRISC_IP_DIR}/ip/prim/rtl/prim_secded_72_64_dec.sv
+${LOWRISC_IP_DIR}/ip/prim/rtl/prim_fifo_sync_cnt.sv
+${LOWRISC_IP_DIR}/ip/prim/rtl/prim_fifo_sync.sv
+
+// Vendored PULP common cells (used by the TRVK filter).
+${PRJ_DIR}/vendor/pulp_common_cells/rtl/stream_fork.sv
+${PRJ_DIR}/vendor/pulp_common_cells/rtl/stream_join_dynamic.sv
 
 // ibex CORE RTL files
 +incdir+${PRJ_DIR}/rtl
 ${PRJ_DIR}/rtl/ibex_pkg.sv
+${PRJ_DIR}/rtl/ibex_cheriot_pkg.sv
+${PRJ_DIR}/rtl/ibex_cheriot_ex.sv
 ${PRJ_DIR}/rtl/ibex_tracer_pkg.sv
 ${PRJ_DIR}/rtl/ibex_tracer.sv
 ${PRJ_DIR}/rtl/ibex_alu.sv
@@ -81,6 +91,7 @@ ${PRJ_DIR}/rtl/ibex_register_file_fpga.sv
 ${PRJ_DIR}/rtl/ibex_register_file_latch.sv
 ${PRJ_DIR}/rtl/ibex_pmp.sv
 ${PRJ_DIR}/rtl/ibex_core.sv
+${PRJ_DIR}/rtl/ibex_trvk.sv
 ${PRJ_DIR}/rtl/ibex_top.sv
 ${PRJ_DIR}/rtl/ibex_top_tracing.sv
 
@@ -91,6 +102,7 @@ ${PRJ_DIR}/vendor/google_riscv-dv/src/riscv_signature_pkg.sv
 +incdir+${LOWRISC_IP_DIR}/dv/sv/dv_utils
 +incdir+${LOWRISC_IP_DIR}/dv/sv/dv_base_reg
 +incdir+${LOWRISC_IP_DIR}/dv/sv/csr_utils
++incdir+${LOWRISC_IP_DIR}/dv/sv/dv_base_agent
 +incdir+${LOWRISC_IP_DIR}/dv/sv/dv_lib
 +incdir+${LOWRISC_IP_DIR}/dv/sv/mem_model
 +incdir+${LOWRISC_IP_DIR}/dv/sv/push_pull_agent
@@ -112,6 +124,7 @@ ${LOWRISC_IP_DIR}/dv/sv/dv_utils/dv_test_status_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/dv_utils/dv_utils_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/dv_base_reg/dv_base_reg_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/csr_utils/csr_utils_pkg.sv
+${LOWRISC_IP_DIR}/dv/sv/dv_base_agent/dv_base_agent_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/dv_lib/dv_lib_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/mem_model/mem_model_pkg.sv
 ${LOWRISC_IP_DIR}/dv/sv/push_pull_agent/push_pull_if.sv

@@ -99,9 +99,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
     meas_ctrl_regs[ClkMesrIo] = '{"io", ral.io_meas_ctrl_en,
                                    ral.io_meas_ctrl_shadowed.hi,
                                    ral.io_meas_ctrl_shadowed.lo};
-    meas_ctrl_regs[ClkMesrIoDiv2] = '{"io_div2", ral.io_div2_meas_ctrl_en,
-                                       ral.io_div2_meas_ctrl_shadowed.hi,
-                                       ral.io_div2_meas_ctrl_shadowed.lo};
     meas_ctrl_regs[ClkMesrIoDiv4] = '{"io_div4", ral.io_div4_meas_ctrl_en,
                                        ral.io_div4_meas_ctrl_shadowed.hi,
                                        ral.io_div4_meas_ctrl_shadowed.lo};
@@ -112,7 +109,7 @@ class clkmgr_base_vseq extends cip_base_vseq #(
                                     ral.usb_meas_ctrl_shadowed.hi,
                                     ral.usb_meas_ctrl_shadowed.lo};
     mubi_mode = ClkmgrMubiNone;
-    `DV_GET_ENUM_PLUSARG(clkmgr_mubi_e, mubi_mode, clkmgr_mubi_mode)
+    `DV_GET_ENUM_PLUSARG(clkmgr_mubi_e, mubi_mode, "clkmgr_mubi_mode")
     `uvm_info(`gfn, $sformatf("mubi_mode = %s", mubi_mode.name), UVM_MEDIUM)
     cfg.clkmgr_vif.init(.idle({NUM_TRANS{MuBi4True}}), .scanmode(scanmode), .lc_debug_en(Off));
     cfg.clkmgr_vif.update_io_ip_clk_en(1'b1);
@@ -308,10 +305,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
         if (enable) $asserton(0, "tb.dut.u_io_meas.u_meas.MaxWidth_A");
         else $assertoff(0, "tb.dut.u_io_meas.u_meas.MaxWidth_A");
       end
-      ClkMesrIoDiv2: begin
-        if (enable) $asserton(0, "tb.dut.u_io_div2_meas.u_meas.MaxWidth_A");
-        else $assertoff(0, "tb.dut.u_io_div2_meas.u_meas.MaxWidth_A");
-      end
       ClkMesrIoDiv4: begin
         if (enable) $asserton(0, "tb.dut.u_io_div4_meas.u_meas.MaxWidth_A");
         else $assertoff(0, "tb.dut.u_io_div4_meas.u_meas.MaxWidth_A");
@@ -333,10 +326,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
       ClkMesrIo: begin
         if (enable) $asserton(0, "tb.dut.u_io_meas.u_meas.u_sync_ref.SrcPulseCheck_M");
         else $assertoff(0, "tb.dut.u_io_meas.u_meas.u_sync_ref.SrcPulseCheck_M");
-      end
-      ClkMesrIoDiv2: begin
-        if (enable) $asserton(0, "tb.dut.u_io_div2_meas.u_meas.u_sync_ref.SrcPulseCheck_M");
-        else $assertoff(0, "tb.dut.u_io_div2_meas.u_meas.u_sync_ref.SrcPulseCheck_M");
       end
       ClkMesrIoDiv4: begin
         if (enable) $asserton(0, "tb.dut.u_io_div4_meas.u_meas.u_sync_ref.SrcPulseCheck_M");
@@ -364,13 +353,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
         if (enable) cfg.io_clk_rst_vif.start_clk();
         else cfg.io_clk_rst_vif.stop_clk();
         control_sync_pulse_assert(.clk(ClkMesrIo), .enable(enable));
-      end
-      ClkMesrIoDiv2: begin
-        `uvm_info(`gfn, $sformatf("%sabling %s clk", enable ? "En" : "Dis", "io"),
-                  UVM_MEDIUM)
-        if (enable) cfg.io_clk_rst_vif.start_clk();
-        else cfg.io_clk_rst_vif.stop_clk();
-        control_sync_pulse_assert(.clk(ClkMesrIoDiv2), .enable(enable));
       end
       ClkMesrIoDiv4: begin
         `uvm_info(`gfn, $sformatf("%sabling %s clk", enable ? "En" : "Dis", "io"),
@@ -430,7 +412,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
       reset_duration_ps,
       cfg.aon_clk_rst_vif.clk_period_ps,
       cfg.io_clk_rst_vif.clk_period_ps,
-      cfg.io_div2_clk_rst_vif.clk_period_ps,
       cfg.io_div4_clk_rst_vif.clk_period_ps,
       cfg.main_clk_rst_vif.clk_period_ps,
       cfg.usb_clk_rst_vif.clk_period_ps
@@ -441,12 +422,10 @@ class clkmgr_base_vseq extends cip_base_vseq #(
     cfg.clk_rst_vif.drive_rst_pin(0);
     cfg.root_main_clk_rst_vif.drive_rst_pin(0);
     cfg.root_io_clk_rst_vif.drive_rst_pin(0);
-    cfg.root_io_div2_clk_rst_vif.drive_rst_pin(0);
     cfg.root_io_div4_clk_rst_vif.drive_rst_pin(0);
     cfg.root_usb_clk_rst_vif.drive_rst_pin(0);
     cfg.aon_clk_rst_vif.drive_rst_pin(0);
     cfg.io_clk_rst_vif.drive_rst_pin(0);
-    cfg.io_div2_clk_rst_vif.drive_rst_pin(0);
     cfg.io_div4_clk_rst_vif.drive_rst_pin(0);
     cfg.main_clk_rst_vif.drive_rst_pin(0);
     cfg.usb_clk_rst_vif.drive_rst_pin(0);
@@ -454,7 +433,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
     #(reset_duration_ps * $urandom_range(2, 10) * 1ps);
     cfg.root_main_clk_rst_vif.drive_rst_pin(1);
     cfg.root_io_clk_rst_vif.drive_rst_pin(1);
-    cfg.root_io_div2_clk_rst_vif.drive_rst_pin(1);
     cfg.root_io_div4_clk_rst_vif.drive_rst_pin(1);
     cfg.root_usb_clk_rst_vif.drive_rst_pin(1);
     `uvm_info(`gfn, "apply_resets_concurrently releases POR", UVM_MEDIUM)
@@ -463,7 +441,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
     cfg.clk_rst_vif.drive_rst_pin(1);
     cfg.aon_clk_rst_vif.drive_rst_pin(1);
     cfg.io_clk_rst_vif.drive_rst_pin(1);
-    cfg.io_div2_clk_rst_vif.drive_rst_pin(1);
     cfg.io_div4_clk_rst_vif.drive_rst_pin(1);
     cfg.main_clk_rst_vif.drive_rst_pin(1);
     cfg.usb_clk_rst_vif.drive_rst_pin(1);
@@ -477,7 +454,6 @@ class clkmgr_base_vseq extends cip_base_vseq #(
         cfg.clk_rst_vif.apply_reset();
         cfg.aon_clk_rst_vif.apply_reset();
         cfg.io_clk_rst_vif.apply_reset();
-        cfg.io_div2_clk_rst_vif.apply_reset();
         cfg.io_div4_clk_rst_vif.apply_reset();
         cfg.main_clk_rst_vif.apply_reset();
         cfg.usb_clk_rst_vif.apply_reset();

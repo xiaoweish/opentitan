@@ -22,6 +22,8 @@ class chip_env extends cip_base_env #(
   `uvm_component_new
 
   function void build_phase(uvm_phase phase);
+    bit use_tl_agent_dmi;
+
     super.build_phase(phase);
     // configure the cpu d tl agent
     // get the vifs from config db
@@ -32,11 +34,15 @@ class chip_env extends cip_base_env #(
     // Set tl_agent's is_active bit based on the stub_cpu value.
     cfg.m_tl_agent_cfg.is_active = cfg.chip_vif.stub_cpu;
 
-    // Set DMI tl_agent's is_active bit only when in stub_cpu mode *and* the
-    // JTAG DMI agent is not in use.
-    cfg.m_tl_agent_cfgs["chip_soc_dbg_reg_block"].is_active =
-      !cfg.use_jtag_dmi && cfg.chip_vif.stub_cpu;
-    cfg.chip_vif.configure_jtag_dmi(cfg.use_jtag_dmi || !cfg.chip_vif.stub_cpu);
+    // Set DMI tl_agent's is_active bit only when in stub_cpu mode *and* neither the JTAG DMI
+    // agent nor the JTAG RISC-V agent (jtag_riscv_map) is in use: both drive the chip through the
+    // JTAG DTM, which must stay connected to the debug TL port.
+    use_tl_agent_dmi = cfg.chip_vif.stub_cpu &&
+                       !cfg.m_jtag_riscv_agent_cfg.use_jtag_dmi &&
+                       cfg.jtag_riscv_map == null;
+
+    cfg.m_tl_agent_cfgs["chip_soc_dbg_reg_block"].is_active = use_tl_agent_dmi;
+    cfg.chip_vif.configure_jtag_dmi(!use_tl_agent_dmi);
 
     if (cfg.use_mbx_if || !cfg.chip_vif.stub_cpu) cfg.chip_vif.connect_mbx_if();
 
@@ -119,7 +125,7 @@ class chip_env extends cip_base_env #(
     m_spi_host_agent = spi_agent::type_id::create("m_spi_host_agent", this);
     uvm_config_db#(spi_agent_cfg)::set(this, "m_spi_host_agent*", "cfg", cfg.m_spi_host_agent_cfg);
 
-    // disable alert_esc_agent's driver and only use its monitor
+    // disable alert_agent's driver and only use its monitor
     foreach (LIST_OF_ALERTS[i]) begin
       cfg.m_alert_agent_cfgs[LIST_OF_ALERTS[i]].is_active = 0;
     end
@@ -155,6 +161,12 @@ class chip_env extends cip_base_env #(
       virtual_sequencer.jtag_sequencer_h = m_jtag_riscv_agent.sequencer;
     end
 
+    // If we are using JTAG DMI, cfg.m_jtag_dtm_ral will have been constructed (when the build_phase
+    // for the next level up called cfg.set_use_jtag_dmi). If not, it will be null.
+    if (cfg.m_jtag_dtm_ral != null) begin
+      m_jtag_riscv_agent.set_dtm_reg_map(cfg.m_jtag_dtm_ral.get_default_map());
+    end
+
     if (cfg.is_active && cfg.m_spi_host_agent_cfg.is_active) begin
       virtual_sequencer.spi_host_sequencer_h = m_spi_host_agent.sequencer;
     end
@@ -177,10 +189,8 @@ class chip_env extends cip_base_env #(
       cfg.jtag_riscv_map.set_sequencer(m_jtag_riscv_agent.sequencer, m_jtag_riscv_reg_adapter);
 
       `uvm_info(`gfn, "Setting jtag_riscv_map as default map", UVM_MEDIUM)
-      foreach (cfg.ral_models[i]) begin
-        cfg.ral_models[i].set_default_map_w_subblks_by_name("jtag_riscv_map");
-        `uvm_info(`gfn, cfg.ral_models[i].sprint(), UVM_HIGH)
-      end
+      cfg.ral.set_default_map_w_subblks_by_name("jtag_riscv_map");
+      `uvm_info(`gfn, cfg.ral.sprint(), UVM_HIGH)
     end
   endfunction
 

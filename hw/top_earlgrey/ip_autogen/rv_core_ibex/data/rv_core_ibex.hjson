@@ -30,9 +30,9 @@
           notes:              ""
       },
       {
-          version:            "2.2.0",
+          version:            "3.0.0",
           life_stage:         "L1",
-          design_stage:       "D0",
+          design_stage:       "D1",
           verification_stage: "V0",
           dif_stage:          "S0",
           notes:              ""
@@ -46,7 +46,6 @@
             ],
   bus_interfaces: [
     { protocol: "tlul", direction: "host",   name: "corei" }
-    { protocol: "tlul", direction: "host",   name: "cored" }
     { protocol: "tlul", direction: "device", name: "cfg" }
   ],
   scan: "true",       // Enable `scanmode_i` port
@@ -66,6 +65,8 @@
           - Ibex raises `alert_major_bus_o`
           - A double fault is seen (Ibex raises `double_fault_seen_o`)
           - A bus integrity error is seen
+          - A data response carries an invalid encoding of the capability tag
+          - The ePMP/CHERIoT execution mode switch enters its error state
       '''
     },
     { name: "recov_hw_err",
@@ -81,33 +82,62 @@
       package: "",
     },
 
-    { struct:  "ram_1p_cfg",
+    { struct:  "mubi4",
       type:    "uni",
+      name:    "cheriot_ena",
+      act:     "req",
+      package: "prim_mubi_pkg",
+      default: "prim_mubi_pkg::MuBi4False",
+      desc:    "CHERIoT mode enable."
+    },
+
+    { struct:  "tl",
+      type:    "req_rsp",
+      name:    "cored_tl_h",
+      act:     "req",
+      package: "tlul_pkg",
+      desc:    "Core data host port to the CHERIoT memory subsystem."
+    },
+
+    { struct:  "mubi4",
+      type:    "uni",
+      name:    "cored_tag_h2d",
+      act:     "req",
+      package: "prim_mubi_pkg",
+      default: "prim_mubi_pkg::MuBi4False",
+      desc:    "CHERIoT capability tag carried with the A-channel of cored_tl_h."
+    },
+
+    { struct:  "mubi4",
+      type:    "uni",
+      name:    "cored_tag_d2h",
+      act:     "rcv",
+      package: "prim_mubi_pkg",
+      default: "prim_mubi_pkg::MuBi4False",
+      desc:    "Capability tag returned on the D-channel of cored_tl_h."
+    },
+
+    { struct:  "tl",
+      type:    "req_rsp",
+      name:    "corerevbm_tl",
+      act:     "req",
+      package: "tlul_pkg",
+      desc:    "Core revocation bitmap host port."
+    },
+
+    { struct:  "ram_1p_cfg",
+      type:    "req_rsp",
       name:    "ram_cfg_icache_tag",
-      act:     "rcv",
-      package: "prim_ram_1p_pkg",
-    },
-
-    { struct:  "ram_1p_cfg_rsp",
-      type:    "uni",
-      name:    "ram_cfg_rsp_icache_tag",
       width:   "ICacheNWays",
-      act:     "req",
+      act:     "rsp",
       package: "prim_ram_1p_pkg",
     },
 
     { struct:  "ram_1p_cfg",
-      type:    "uni",
+      type:    "req_rsp",
       name:    "ram_cfg_icache_data",
-      act:     "rcv",
-      package: "prim_ram_1p_pkg",
-    },
-
-    { struct:  "ram_1p_cfg_rsp",
-      type:    "uni",
-      name:    "ram_cfg_rsp_icache_data",
       width:   "ICacheNWays",
-      act:     "req",
+      act:     "rsp",
       package: "prim_ram_1p_pkg",
     },
 
@@ -219,14 +249,6 @@
       package: "otp_ctrl_pkg",
     },
 
-    { struct:  "logic",
-      type:    "uni",
-      name:    "fpga_info",
-      act:     "rcv",
-      width:   "32",
-      package: "",
-    },
-
   ],
   param_list: [
     # Random netlist constants
@@ -242,13 +264,13 @@
       randcount: "32",
       randtype:  "perm"
     },
-    { name:    "RndCnstIbexKeyDefault",
+    { name:    "RndCnstIbexKey",
       type:    "logic [ibex_pkg::SCRAMBLE_KEY_W-1:0]",
       desc:    "Default icache scrambling key"
       randcount: "128",
       randtype:  "data"
     },
-    { name:    "RndCnstIbexNonceDefault",
+    { name:    "RndCnstIbexNonce",
       type:    "logic [ibex_pkg::SCRAMBLE_NONCE_W-1:0]",
       desc:    "Default icache scrambling nonce"
       randcount: "64",
@@ -330,6 +352,27 @@
       desc:          "Reset value of MSECCFG CSR"
       local:         "false"
       expose:        "true"
+    },
+    { name:    "CheriotRevBitmapAddrWidth"
+      type:    "int unsigned"
+      default: "11"
+      desc:    "Address width of the TRVK revocation bitmap."
+      local:   "false"
+      expose:  "true"
+    },
+    { name:    "CheriotRevBitmapBaseAddr"
+      type:    "int unsigned"
+      default: "0"
+      desc:    "Base address of the TRVK revocation bitmap."
+      local:   "false"
+      expose:  "true"
+    },
+    { name:    "CheriotTrvkHeapBaseAddr"
+      type:    "int unsigned"
+      default: "0"
+      desc:    "Base address of the heap."
+      local:   "false"
+      expose:  "true"
     },
     { name:    "RV32E"
       type:    "bit"
@@ -550,8 +593,27 @@
     {
       name: "RV_CORE_IBEX.CPU.ISA",
       desc: '''
-        Implements a RISC-V core capable of executing RV32ICMB instructions (a subset of bitmanip is
-        implemented, see the Ibex core documentation for details).
+        Implements a RISC-V core capable of executing RV32IMC instructions, including the Zca, Zcb
+        and Zcmp compressed extensions. With `RV32B` set to `RV32BFull`, the core also implements
+        the ratified bitmanip extensions Zba, Zbb, Zbc and Zbs, plus Zbkb and Zbkx. The core
+        supports machine and user mode.
+      '''
+    },
+    {
+      name: "RV_CORE_IBEX.CPU.CHERIOT",
+      desc: '''
+        The RISC-V core implements the CHERIoT capability extension. A write-once execution mode
+        switch in the core wrapper selects between ePMP mode and CHERIoT mode at runtime. In
+        CHERIoT mode, the core has 16 general-purpose registers that each hold a capability,
+        capability tags are carried with the data bus transactions, and Zcmp is not supported.
+      '''
+    },
+    {
+      name: "RV_CORE_IBEX.CPU.TRVK",
+      desc: '''
+        In CHERIoT mode, the RISC-V core checks capability loads against a revocation bitmap
+        (TRVK). The core wrapper exposes the revocation bitmap interface as a TL-UL host port. The
+        heap base address for these checks is set by the `CheriotTrvkHeapBaseAddr` parameter.
       '''
     },
     {
@@ -586,6 +648,16 @@
       '''
     }
     {
+      name: "RV_CORE_IBEX.CPU.PERF_COUNTERS"
+      desc: '''
+        The RISC-V core implements the `mcycle` and `minstret` counters and `MHPMCounterNum`
+        hardware performance counters with hardwired events. User mode can read them through the
+        Zicntr and Zihpm aliases if `mcounteren` allows it. The core wrapper controls through
+        `MCOUNTEREN_WRITABLE` whether software can change `mcounteren`, and this setting can be
+        locked until reset.
+      '''
+    }
+    {
       name: "RV_CORE_IBEX.RND"
       desc: '''
         The core wrapper has a connection to the EDN that provides 32-bit random numbers via a
@@ -608,6 +680,15 @@
         well as the crash dump at reset.
       '''
     }
+    {
+      name: "RV_CORE_IBEX.ALERTS"
+      desc: '''
+        The core wrapper raises fatal and recoverable alerts for errors of the RISC-V core, bus
+        integrity errors and configuration register errors, and records them in `ERR_STATUS`.
+        Software can trigger a fatal or a recoverable alert through `SW_FATAL_ERR` and
+        `SW_RECOV_ERR`.
+      '''
+    }
   ],
 
   countermeasures: [
@@ -628,16 +709,17 @@
     }
     { name: "DATA_REG_SW.INTEGRITY"
       desc: '''
-        Register file integrity checking. Note that whilst the core itself is
-        duplicated (see LOGIC.SHADOW) the register file is not. Protection is
-        provided by an ECC.
+        Register file integrity checking via ECC. The register file is split across two instances:
+        the main core's register file stores data bits only, while the shadow core's register file
+        (see LOGIC.SHADOW) stores the corresponding ECC bits only. ECC checking is performed inside
+        the shadow core.
       '''
     }
     { name: "DATA_REG_SW.GLITCH_DETECT"
       desc: '''
-        This countermeasure augments DATA_REG_SW.INTEGRITY and checks for spurious
-        write-enable signals on the register file by monitoring the one-hot0 property
-        of the individual write-enable strobes.
+        The split register file architecture provides implicit glitch detection. A physical fault
+        that modifies data in the main register file through a glitch will be caught in the shadow
+        core's ECC check.
       '''
     }
     { name: "LOGIC.SHADOW"
@@ -666,6 +748,44 @@
     }
     { name: "ICACHE.MEM.INTEGRITY"
       desc: "ICache memory integrity checking."
+    }
+    { name: "ICACHE.MEM.ADDR_INFECTION"
+      desc: '''
+        ICache data and tag words are XORed with a tweak derived from their cache-line address. A
+        fault causing data to land in the wrong cache index produces a tweak mismatch on read-back.
+      '''
+    }
+    { name: "CORED_TLUL.BUS.LC_GATED"
+      desc: '''
+        Outstanding data-bus TL-UL requests are gated when the CPU is disabled via the life-cycle
+        controller.
+      '''
+    }
+    { name: "TLUL_ADAPTER.LOGIC.SHADOW"
+      desc: '''
+        Address translation and TL-UL adapters (data and instruction interface) run in lockstep with
+        shadow logic protecting both interfaces against faults.
+      '''
+    }
+    { name: "MCOUNTEREN_WRITABLE.CTRL.MUBI"
+      desc: '''
+        Use MuBI signals for critical control signals such as `mcounteren_writable`.
+      '''
+    }
+    { name: "CHERIOT_SWITCH.FSM.SPARSE",
+      desc: "The write-once ePMP/CHERIoT execution mode switch FSM is sparsely encoded."
+    }
+    { name: "CHERIOT_ENABLE.CTRL.MUBI"
+      desc: '''
+        The cheriot_enable input is MuBi and checked for a valid MuBi encoding in Ibex.
+      '''
+    }
+    { name: "CORED_TAG.INTERSIG.MUBI"
+      desc: '''
+        The capability tags of the data interface are multi-bit encoded between Ibex and the
+        CHERIoT memory subsystem, including inside the data FIFO. Only MuBi4True reads as tagged,
+        and a data response with an invalid encoding raises the fatal_hw_err alert.
+      '''
     }
   ]
 
@@ -1007,7 +1127,8 @@
             name: "FATAL_INTG_ERR",
             resval: "0x0"
             desc: '''
-              rv_core_ibex detected a response integrity error
+              rv_core_ibex detected a response integrity error, or a data response with an invalid
+              encoding of the capability tag
             '''
           },
           { bits: "9",
@@ -1079,23 +1200,89 @@
         ]
       },
 
-      { name: "FPGA_INFO",
+      { name: "CHERIOT_ENA",
         desc: '''
-          FPGA build timestamp info.
-          This register only contains valid data for fpga, for all other variants it is simply 0.
+          Whether to enable (MuBi4True) CHERIoT mode or remain in ePMP mode (MuBi4False).
+          This field is only sampled when !!CHERIOT_LOCK is written; changing it afterwards has
+          no effect.
         ''',
-        swaccess: "ro",
-        hwaccess: "hwo",
-        hwext: "true"
+        swaccess: "rw",
+        hwaccess: "hro",
         fields: [
-          { bits: "31:0",
+          { bits: "3:0",
             name: "VAL",
-            resval: "0x0"
+            mubi: true,
+            resval: false,
             desc: '''
-              FPGA build timestamp information.
+              Mode selector value, MuBi4 encoded.
             '''
           },
         ]
+      },
+
+      { name: "CHERIOT_LOCK",
+        desc: '''
+          Locks the CHERIoT/ePMP mode.
+          If !!CHERIOT_ENA is set to MuBi4True, CHERIoT mode is enabled on write to this register.
+        ''',
+        swaccess: "wo",
+        hwaccess: "hro",
+        hwext: "true",
+        hwqe: "true",
+        fields: [
+          { bits: "3:0",
+            name: "VAL",
+            desc: '''
+              Write MuBi4True to lock the mode selected by !!CHERIOT_ENA.
+              Any other value moves the switch into a terminal error state, in which CHERIoT mode
+              stays unavailable until reset and the fatal alert is raised.
+            '''
+          },
+        ]
+        tags: [// Write-only, and any write permanently locks the execution mode. A random write
+               // would also park the switch FSM in its terminal error state and raise fatal_hw_err.
+        "excl:CsrAllTests:CsrExclAll"],
+      },
+
+      { name: "MCOUNTEREN_WRITABLE_REGWEN",
+        desc: "Register write-enable for !!MCOUNTEREN_WRITABLE.",
+        swaccess: "rw0c",
+        hwaccess: "none",
+        fields: [
+          { bits: "0",
+            name: "EN",
+            resval: "1",
+            desc: "Write enable for !!MCOUNTEREN_WRITABLE. Once set to 0, it can no longer be configured to 1.",
+            enum: [
+              { value: "0",
+                name: "locked",
+                desc: "MCOUNTEREN_WRITABLE can no longer be configured until next reset."
+              },
+              { value: "1",
+                name: "enabled",
+                desc: "MCOUNTEREN_WRITABLE can still be configured."
+              },
+            ]
+          },
+        ],
+      },
+
+      { name: "MCOUNTEREN_WRITABLE",
+        desc: "Controls whether Ibex mcounteren CSR is writable by software.",
+        swaccess: "rw",
+        hwaccess: "hro",
+        regwen: "MCOUNTEREN_WRITABLE_REGWEN",
+        fields: [
+          { bits: "3:0",
+            mubi: true,
+            name: "EN",
+            resval: true,
+            desc: '''
+              When set to kMultiBitBool4True, the mcounteren CSR is writable by software.
+              Drives the mcounteren_writable_i input on ibex_top.
+            '''
+          },
+        ],
       },
 
       // dv simulation window

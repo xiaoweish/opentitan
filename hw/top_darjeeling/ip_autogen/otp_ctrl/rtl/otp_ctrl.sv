@@ -72,8 +72,10 @@ module otp_ctrl
   input                               lc_ctrl_pkg::lc_tx_t lc_rma_state_i,
   // OTP broadcast outputs
   // SEC_CM: TOKEN_VALID.CTRL.MUBI
-  output otp_lc_data_t                               otp_lc_data_o,
-  output otp_keymgr_key_t                            otp_keymgr_key_o,
+  output otp_lc_data_t                                 otp_lc_data_o,
+  output keymgr_dpe_pkg::keymgr_dpe_creator_root_key_t keymgr_creator_root_key_o,
+  output keymgr_dpe_pkg::keymgr_dpe_creator_seed_t     keymgr_creator_seed_o,
+  output keymgr_dpe_pkg::keymgr_dpe_owner_seed_t       keymgr_owner_seed_o,
   // Scrambling key requests
   input  sram_otp_key_req_t [NumSramKeyReqSlots-1:0] sram_otp_key_i,
   output sram_otp_key_rsp_t [NumSramKeyReqSlots-1:0] sram_otp_key_o,
@@ -281,11 +283,16 @@ module otp_ctrl
     .write_pending_i            ( 1'b0               )
   );
 
+  // Only the unbuffered partitions are reachable through the window.
+  // An address in any other partition selects no partition, and the read gets an error response
+  // like an address past the last partition.
   logic [NumPart-1:0] tlul_part_sel_oh;
   for (genvar k = 0; k < NumPart; k++) begin : gen_part_sel
     localparam logic [OtpByteAddrWidth:0] PartEnd = (OtpByteAddrWidth+1)'(PartInfo[k].offset) +
                                                     (OtpByteAddrWidth+1)'(PartInfo[k].size);
-    if (PartInfo[k].offset == 0) begin : gen_zero_offset
+    if (PartInfo[k].variant != Unbuffered) begin : gen_not_mapped
+      assign tlul_part_sel_oh[k] = 1'b0;
+    end else if (PartInfo[k].offset == 0) begin : gen_zero_offset
       assign tlul_part_sel_oh[k] = ({1'b0, {tlul_addr, 2'b00}} < PartEnd);
     end else begin : gen_nonzero_offset
       assign tlul_part_sel_oh[k] = ({tlul_addr, 2'b00} >= PartInfo[k].offset) &
@@ -296,19 +303,22 @@ module otp_ctrl
   `ASSERT(PartSelMustBeOnehot_A, $onehot0(tlul_part_sel_oh))
 
   logic [NumPartWidth-1:0] tlul_part_idx;
+  // Some tools reject assignment patterns in port connections.
+  logic [31:0] tlul_part_sel_data [NumPart]; // prim_arbiter_fixed's default DW
+  assign tlul_part_sel_data = '{default: '0};
   prim_arbiter_fixed #(
     .N(NumPart),
     .EnDataPort(0)
   ) u_part_sel_idx (
     .clk_i,
     .rst_ni,
-    .req_i   ( tlul_part_sel_oh  ),
-    .data_i  ( '{default: '0}    ),
-    .gnt_o   (                   ), // unused
-    .idx_o   ( tlul_part_idx     ),
-    .valid_o (                   ), // unused
-    .data_o  (                   ), // unused
-    .ready_i ( 1'b0              )
+    .req_i   ( tlul_part_sel_oh   ),
+    .data_i  ( tlul_part_sel_data ),
+    .gnt_o   (                    ), // unused
+    .idx_o   ( tlul_part_idx      ),
+    .valid_o (                    ), // unused
+    .data_o  (                    ), // unused
+    .ready_i ( 1'b0               )
   );
 
   logic tlul_oob_err_d, tlul_oob_err_q;
@@ -326,15 +336,19 @@ module otp_ctrl
       if (tlul_part_sel_oh != '0) begin
         part_tlul_req[tlul_part_idx] = 1'b1;
       end else begin
-        // Error out in the next cycle if address was out of bounds.
+        // Grant a request that maps to no partition right away and return a bus error in the next
+        // cycle, as an unbuffered partition does for a request it rejects.
         tlul_oob_err_d = 1'b1;
       end
     end
 
     // aggregate TL-UL responses
-    tlul_gnt         = |part_tlul_gnt    | tlul_oob_err_q;
+    // Grant an out-of-bounds request immediately and respond one cycle later.
+    // tlul_adapter_sram only accepts rvalid for an already granted request.
+    tlul_gnt         = |part_tlul_gnt    | tlul_oob_err_d;
     tlul_rvalid      = |part_tlul_rvalid | tlul_oob_err_q;
-    tlul_rerror      = '0;
+    // This causes the TL-UL adapter to return a bus error.
+    tlul_rerror      = tlul_oob_err_q ? 2'b11 : '0;
     tlul_rdata       = '0;
     for (int k = 0; k < NumPart; k++) begin
       tlul_rerror |= part_tlul_rerror[k];
@@ -801,6 +815,9 @@ end
   // hence they can share the same EDN interface.
   logic edn_req, edn_ack;
   logic key_edn_req, key_edn_ack;
+  // Some tools reject assignment patterns in port connections.
+  logic [31:0] edn_arb_data [2]; // prim_arbiter_tree's default DW
+  assign edn_arb_data = '{default: '0};
   prim_arbiter_tree #(
     .N(2),
     .EnDataPort(0)
@@ -809,7 +826,7 @@ end
     .rst_ni,
     .req_chk_i ( ~lc_escalate_en_any         ),
     .req_i     ( {lfsr_edn_req, key_edn_req} ),
-    .data_i    ( '{default: '0}              ),
+    .data_i    ( edn_arb_data                ),
     .gnt_o     ( {lfsr_edn_ack, key_edn_ack} ),
     .idx_o     (                             ), // unused
     .valid_o   ( edn_req                     ),
@@ -1453,19 +1470,26 @@ end
            owner_seed_valid_q})
   );
 
-  always_comb begin : p_otp_keymgr_key_valid
-    // Valid reg inputs
-    creator_root_key_share0_valid_d = otp_keymgr_key.creator_root_key_share0_valid;
-    creator_root_key_share1_valid_d = otp_keymgr_key.creator_root_key_share1_valid;
-    creator_seed_valid_d            = otp_keymgr_key.creator_seed_valid;
-    owner_seed_valid_d              = otp_keymgr_key.owner_seed_valid;
-    // Output to keymgr
-    otp_keymgr_key_o                               = otp_keymgr_key;
-    otp_keymgr_key_o.creator_root_key_share0_valid = creator_root_key_share0_valid_q;
-    otp_keymgr_key_o.creator_root_key_share1_valid = creator_root_key_share1_valid_q;
-    otp_keymgr_key_o.creator_seed_valid            = creator_seed_valid_q;
-    otp_keymgr_key_o.owner_seed_valid              = owner_seed_valid_q;
-  end
+  assign creator_root_key_share0_valid_d = otp_keymgr_key.creator_root_key_share0_valid;
+  assign creator_root_key_share1_valid_d = otp_keymgr_key.creator_root_key_share1_valid;
+  assign keymgr_creator_root_key_o = '{
+    share0:       otp_keymgr_key.creator_root_key_share0,
+    share0_valid: creator_root_key_share0_valid_q,
+    share1:       otp_keymgr_key.creator_root_key_share1,
+    share1_valid: creator_root_key_share1_valid_q
+  };
+
+  assign creator_seed_valid_d = otp_keymgr_key.creator_seed_valid;
+  assign keymgr_creator_seed_o = '{
+    seed:         otp_keymgr_key.creator_seed,
+    seed_valid:   creator_seed_valid_q
+  };
+
+  assign owner_seed_valid_d = otp_keymgr_key.owner_seed_valid;
+  assign keymgr_owner_seed_o = '{
+    seed:         otp_keymgr_key.owner_seed,
+    seed_valid:   owner_seed_valid_q
+  };
 
   // Check that the lc_seed_hw_rd_en remains stable, once the key material is valid.
   `ASSERT(LcSeedHwRdEnStable0_A,
@@ -1556,8 +1580,14 @@ end
   // Assertions //
   ////////////////
 
-  `ASSERT_INIT(CreatorRootKeyShare0Size_A, KeyMgrKeyWidth == CreatorRootKeyShare0Size * 8)
-  `ASSERT_INIT(CreatorRootKeyShare1Size_A, KeyMgrKeyWidth == CreatorRootKeyShare1Size * 8)
+  `ASSERT_INIT(CreatorRootKeyShare0Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == CreatorRootKeyShare0Size * 8)
+  `ASSERT_INIT(CreatorRootKeyShare1Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == CreatorRootKeyShare1Size * 8)
+  `ASSERT_INIT(CreatorSeedSize_A,
+               keymgr_dpe_pkg::SeedWidth == CreatorSeedSize * 8)
+  `ASSERT_INIT(OwnerSeedSize_A,
+               keymgr_dpe_pkg::SeedWidth == OwnerSeedSize * 8)
   `ASSERT_INIT(SramDataKeySeedSize_A,      SramKeySeedWidth == SramDataKeySeedSize * 8)
 
   `ASSERT_INIT(RmaTokenSize_A,        lc_ctrl_state_pkg::LcTokenWidth == RmaTokenSize * 8)
@@ -1573,7 +1603,9 @@ end
   `ASSERT_KNOWN(PwrOtpInitRspKnown_A,        pwr_otp_o)
   `ASSERT_KNOWN(LcOtpProgramRspKnown_A,      lc_otp_program_o)
   `ASSERT_KNOWN(OtpLcDataKnown_A,            otp_lc_data_o)
-  `ASSERT_KNOWN(OtpKeymgrKeyKnown_A,         otp_keymgr_key_o)
+  `ASSERT_KNOWN(KeymgrCreatorRootKey_A,      keymgr_creator_root_key_o)
+  `ASSERT_KNOWN(KeymgrCreatorSeed_A,         keymgr_creator_seed_o)
+  `ASSERT_KNOWN(KeymgrOwnerSeed_A,           keymgr_owner_seed_o)
   `ASSERT_KNOWN(OtpSramKeyKnown_A,           sram_otp_key_o)
   `ASSERT_KNOWN(OtpOtgnKeyKnown_A,           otbn_otp_key_o)
   `ASSERT_KNOWN(OtpBroadcastKnown_A,         otp_broadcast_o)

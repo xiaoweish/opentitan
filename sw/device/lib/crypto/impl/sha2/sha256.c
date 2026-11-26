@@ -17,12 +17,12 @@
 
 enum {
   /**
-   * Maximum number of message chunks that the OTBN app can accept.
+   * Maximum number of message chunks that the OTBN app can accept per run.
    *
-   * This number is based on the DMEM size limit and usage by the SHA-256 app
-   * itself; see `run_sha256.s` for the detailed calculation.
+   * This number is based on the DMEM size limit and usage by the masked SHA-256
+   * app itself; see `run_sha256.s` for the detailed calculation.
    */
-  kSha256MaxMessageChunksPerOtbnRun = 41,
+  kSha256MaxMessageChunksPerOtbnRun = 16,
 };
 
 /**
@@ -52,18 +52,13 @@ static const uint32_t kSha256InitialState[kSha256StateWords] = {
 static_assert(sizeof(kSha256InitialState) == kSha256StateBytes,
               "Initial state for SHA-256 has an unexpected size.");
 
-OTBN_DECLARE_APP_SYMBOLS(run_sha256);         // The OTBN SHA-256 app.
-OTBN_DECLARE_SYMBOL_ADDR(run_sha256, state);  // Hash state.
-OTBN_DECLARE_SYMBOL_ADDR(run_sha256, msg);    // Input message.
+OTBN_DECLARE_APP_SYMBOLS(run_sha256);            // The OTBN SHA-256 app.
+OTBN_DECLARE_SYMBOL_ADDR(run_sha256, state_s0);  // Hash state share 0.
+OTBN_DECLARE_SYMBOL_ADDR(run_sha256, state_s1);  // Hash state share 1.
+OTBN_DECLARE_SYMBOL_ADDR(run_sha256, msg_s0);    // Input message share 0.
+OTBN_DECLARE_SYMBOL_ADDR(run_sha256, msg_s1);    // Input message share 1.
 OTBN_DECLARE_SYMBOL_ADDR(run_sha256,
                          num_msg_chunks);  // Message length in blocks.
-
-static const otbn_app_t kOtbnAppSha256 = OTBN_APP_T_INIT(run_sha256);
-static const otbn_addr_t kOtbnVarSha256State =
-    OTBN_ADDR_T_INIT(run_sha256, state);
-static const otbn_addr_t kOtbnVarSha256Msg = OTBN_ADDR_T_INIT(run_sha256, msg);
-static const otbn_addr_t kOtbnVarSha256NumMsgChunks =
-    OTBN_ADDR_T_INIT(run_sha256, num_msg_chunks);
 
 status_t sha256_init(sha256_state_t *state) {
   // Set the initial state.
@@ -85,12 +80,13 @@ status_t sha256_init(sha256_state_t *state) {
  */
 static status_t process_message_buffer(sha256_otbn_ctx_t *ctx) {
   // Write the number of blocks to DMEM.
+  const otbn_addr_t kOtbnVarSha256NumMsgChunks =
+      OTBN_ADDR_T_INIT(run_sha256, num_msg_chunks);
   HARDENED_TRY(
       otbn_dmem_write(1, &ctx->num_blocks, kOtbnVarSha256NumMsgChunks));
 
-  // Run the OTBN program.
-  HARDENED_TRY(otbn_execute());
-  HARDENED_TRY_WIPE_DMEM(otbn_busy_wait_for_done());
+  // Run the OTBN program synchronously.
+  HARDENED_TRY_WIPE_DMEM(otbn_execute_sync());
 
   // Reset the message buffer counter.
   ctx->num_blocks = 0;
@@ -100,7 +96,9 @@ static status_t process_message_buffer(sha256_otbn_ctx_t *ctx) {
 /**
  * Add a single message block to the processing buffer.
  *
- * Runs OTBN if the maximum number of message blocks has been reached.
+ * Splits the block into two boolean shares using fresh Ibex randomness and
+ * writes them to OTBN DMEM. Runs OTBN if the maximum number of message blocks
+ * has been reached.
  *
  * @param ctx OTBN message buffer context information (updated in place).
  * @param block Block to write.
@@ -108,18 +106,28 @@ static status_t process_message_buffer(sha256_otbn_ctx_t *ctx) {
  */
 static status_t process_block(sha256_otbn_ctx_t *ctx,
                               const sha256_message_block_t *block) {
-  // Calculate the offset within the message buffer.
+  // Calculate the offset within the message buffers.
   size_t offset = ctx->num_blocks * kSha256MessageBlockBytes;
-  otbn_addr_t dst = kOtbnVarSha256Msg + offset;
+  const otbn_addr_t kOtbnVarSha256MsgS0 = OTBN_ADDR_T_INIT(run_sha256, msg_s0);
+  const otbn_addr_t kOtbnVarSha256MsgS1 = OTBN_ADDR_T_INIT(run_sha256, msg_s1);
 
-  // Copy the message block into DMEM.
-  otbn_dmem_write(kSha256MessageBlockWords, block->data, dst);
+  // Split the message block into two boolean shares.
+  uint32_t block_s0[kSha256MessageBlockWords];
+  uint32_t block_s1[kSha256MessageBlockWords];
+  for (size_t i = 0; i < kSha256MessageBlockWords; i++) {
+    block_s1[i] = ibex_rnd32_read();
+    block_s0[i] = block->data[i] ^ block_s1[i];
+  }
+
+  // Copy the boolean-shared message block into DMEM.
+  HARDENED_TRY(otbn_dmem_write(kSha256MessageBlockWords, block_s0,
+                               kOtbnVarSha256MsgS0 + offset));
+  HARDENED_TRY(otbn_dmem_write(kSha256MessageBlockWords, block_s1,
+                               kOtbnVarSha256MsgS1 + offset));
   ctx->num_blocks += 1;
 
   // If we've reached the maximum number of message chunks for a single run,
-  // then run the OTBN program to update the state in-place. Note that there
-  // is no need to read back and then re-write the state; it'll stay updated
-  // in DMEM for the next run.
+  // then run the OTBN program to update the state shares in-place in DMEM.
   if (ctx->num_blocks == kSha256MaxMessageChunksPerOtbnRun) {
     HARDENED_TRY(process_message_buffer(ctx));
   }
@@ -189,6 +197,7 @@ static status_t process_message(sha256_state_t *state, const uint8_t *msg,
                                 size_t msg_len,
                                 hardened_bool_t padding_needed) {
   // Load the SHA-256 app. Fails if OTBN is non-idle.
+  const otbn_app_t kOtbnAppSha256 = OTBN_APP_T_INIT(run_sha256);
   HARDENED_TRY(otbn_load_app(kOtbnAppSha256));
 
   // Check the message length. SHA-256 messages must be less than 2^64 bits
@@ -204,11 +213,22 @@ static status_t process_message(sha256_state_t *state, const uint8_t *msg,
   sha256_state_t new_state;
   new_state.total_len = state->total_len + msg_bits;
 
-  // Set the initial state if at least one block has been received before now.
-  if (state->total_len >= kSha256MessageBlockBytes) {
-    HARDENED_TRY(
-        otbn_dmem_write(kSha256StateWords, state->H, kOtbnVarSha256State));
+  // Split the current hash state into two fresh boolean shares and write them
+  // to OTBN DMEM.
+  const otbn_addr_t kOtbnVarSha256StateS0 =
+      OTBN_ADDR_T_INIT(run_sha256, state_s0);
+  const otbn_addr_t kOtbnVarSha256StateS1 =
+      OTBN_ADDR_T_INIT(run_sha256, state_s1);
+  uint32_t state_s0[kSha256StateWords];
+  uint32_t state_s1[kSha256StateWords];
+  for (size_t i = 0; i < kSha256StateWords; i++) {
+    state_s1[i] = ibex_rnd32_read();
+    state_s0[i] = state->H[i] ^ state_s1[i];
   }
+  HARDENED_TRY(
+      otbn_dmem_write(kSha256StateWords, state_s0, kOtbnVarSha256StateS0));
+  HARDENED_TRY(
+      otbn_dmem_write(kSha256StateWords, state_s1, kOtbnVarSha256StateS1));
 
   // Start computing the first block for the hash computation by simply copying
   // the partial block. We won't use the partial block directly to avoid
@@ -247,9 +267,14 @@ static status_t process_message(sha256_state_t *state, const uint8_t *msg,
     HARDENED_TRY(process_message_buffer(&ctx));
   }
 
-  // Read the final state from OTBN dmem.
+  // Read the final state shares from OTBN dmem and unmask.
   HARDENED_TRY_WIPE_DMEM(
-      otbn_dmem_read(kSha256StateWords, kOtbnVarSha256State, new_state.H));
+      otbn_dmem_read(kSha256StateWords, kOtbnVarSha256StateS0, state_s0));
+  HARDENED_TRY_WIPE_DMEM(
+      otbn_dmem_read(kSha256StateWords, kOtbnVarSha256StateS1, state_s1));
+  for (size_t i = 0; i < kSha256StateWords; i++) {
+    new_state.H[i] = state_s0[i] ^ state_s1[i];
+  }
 
   // Clear OTBN's memory.
   HARDENED_TRY(otbn_dmem_sec_wipe());
@@ -278,9 +303,8 @@ status_t sha256_update(sha256_state_t *state, const uint8_t *msg,
  * @return OK or error.
  */
 static status_t state_shred(sha256_state_t *state) {
-  HARDENED_TRY(hardened_memshred(state->H, kSha256StateWords));
-  HARDENED_TRY(
-      hardened_memshred(state->partial_block, kSha256MessageBlockWords));
+  hardened_memshred(state->H, kSha256StateWords);
+  hardened_memshred(state->partial_block, kSha256MessageBlockWords);
   state->total_len = 0;
 
   return OTCRYPTO_OK;
@@ -312,9 +336,6 @@ static status_t digest_get(sha256_state_t *state, uint32_t *digest) {
 }
 
 status_t sha256_final(sha256_state_t *state, uint32_t *digest) {
-  // Entropy complex needs to be initialized for `state_shred`.
-  HARDENED_TRY(entropy_complex_check());
-
   // Construct padding.
   HARDENED_TRY(process_message(state, NULL, 0, kHardenedBoolTrue));
 
@@ -325,9 +346,6 @@ status_t sha256_final(sha256_state_t *state, uint32_t *digest) {
 }
 
 status_t sha256(const uint8_t *msg, const size_t msg_len, uint32_t *digest) {
-  // Entropy complex needs to be initialized for `state_shred`.
-  HARDENED_TRY(entropy_complex_check());
-
   sha256_state_t state;
   HARDENED_TRY(sha256_init(&state));
 

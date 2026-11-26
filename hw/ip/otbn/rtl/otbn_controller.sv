@@ -136,12 +136,19 @@ module otbn_controller
   input  logic [ExtWLEN-1:0]          ispr_rdata_intg_i,
   output logic                        ispr_rd_en_o,
 
+  // MAI
+  input logic mai_software_error_i,
+
   // RND interface
   output logic rnd_req_o,
   output logic rnd_prefetch_req_o,
   input  logic rnd_valid_i,
 
   input  logic urnd_reseed_err_i,
+
+  // WFI
+  output logic wfi_pending_o,
+  input  logic wfi_resume_i,
 
   // Secure Wipe
   output logic secure_wipe_req_o,
@@ -206,6 +213,8 @@ module otbn_controller
   logic mem_stall;
   logic rf_indirect_stall;
   logic mac_bignum_stall;
+  logic wfi_stall;
+  logic wfi_pending_d, wfi_pending_q;
   logic jump_or_branch;
   logic branch_taken;
   logic insn_executing;
@@ -302,6 +311,7 @@ module otbn_controller
   logic dmem_addr_unaligned_base, dmem_addr_unaligned_bignum, dmem_addr_overflow;
   logic illegal_insn_static;
   logic key_invalid;
+  logic wsr_addr_high;
 
   logic rf_a_indirect_err, rf_b_indirect_err, rf_d_indirect_err, rf_indirect_err;
 
@@ -385,7 +395,24 @@ module otbn_controller
                             insn_dec_bignum_i.mac_en &
                             (~mac_bignum_operation_valid_i);
 
-  assign stall = mem_stall | ispr_stall | rf_indirect_stall | mac_bignum_stall;
+  // Stall until the resume command arrives.
+  assign wfi_stall     = insn_valid_i && insn_dec_shared_i.wfi_insn && !wfi_resume_i;
+  assign wfi_pending_d = wfi_stall;
+
+  // The resume command should only be issued when we are already waiting.
+  `ASSERT(WfiResumeOnlyIfStalling, !wfi_pending_q |-> !wfi_resume_i)
+
+  // The wfi_pending is registered to avoid long paths into the IMEM/DMEM core/bus mux.
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      wfi_pending_q <= 1'b0;
+    end else begin
+      wfi_pending_q <= wfi_pending_d;
+    end
+  end
+  assign wfi_pending_o = wfi_pending_q;
+
+  assign stall = mem_stall | ispr_stall | rf_indirect_stall | mac_bignum_stall | wfi_stall;
 
   // OTBN is done when it was executing something (in state OtbnStateRun or OtbnStateStall)
   // and either it executes an ecall or an error occurs. A pulse on the done signal raises the
@@ -627,7 +654,8 @@ module otbn_controller
                                         loop_sw_err,
                                         illegal_insn_err,
                                         call_stack_sw_err,
-                                        bad_data_addr_err};
+                                        bad_data_addr_err,
+                                        mai_software_error_i};
 
   assign bad_insn_addr_err = imem_addr_err & ~non_insn_addr_software_err;
 
@@ -640,7 +668,8 @@ module otbn_controller
     illegal_insn:       illegal_insn_err,
     call_stack:         call_stack_sw_err,
     bad_data_addr:      bad_data_addr_err,
-    bad_insn_addr:      bad_insn_addr_err
+    bad_insn_addr:      bad_insn_addr_err,
+    mai_error:          mai_software_error_i
   };
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -1308,6 +1337,50 @@ module otbn_controller
         ispr_addr_base      = IsprUrnd;
         ispr_word_addr_base = '0;
       end
+      CsrUrndCtrl: begin
+        ispr_addr_base      = IsprUrndCtrl;
+        ispr_word_addr_base = '0;
+      end
+      CsrUrndStatus: begin
+        ispr_addr_base      = IsprUrndStatus;
+        ispr_word_addr_base = '0;
+      end
+      CsrKmacStatus: begin
+        ispr_addr_base      = IsprKmacStatus;
+        ispr_word_addr_base = '0;
+      end
+      CsrKmacCtrl: begin
+        ispr_addr_base      = IsprKmacCtrl;
+        ispr_word_addr_base = '0;
+      end
+      CsrKmacCfg: begin
+        ispr_addr_base      = IsprKmacCfg;
+        ispr_word_addr_base = '0;
+      end
+      CsrKmacStrb: begin
+        ispr_addr_base      = IsprKmacStrb;
+        ispr_word_addr_base = '0;
+      end
+      CsrMaiCtrl: begin
+        ispr_addr_base      = IsprMaiCtrl;
+        ispr_word_addr_base = '0;
+      end
+      CsrMaiStatus: begin
+        ispr_addr_base      = IsprMaiStatus;
+        ispr_word_addr_base = '0;
+      end
+      CsrInsnCnt: begin
+        ispr_addr_base      = IsprInsnCnt;
+        ispr_word_addr_base = '0;
+      end
+      CsrKeymgrStatus: begin
+        ispr_addr_base      = IsprKeymgrStatus;
+        ispr_word_addr_base = '0;
+      end
+      CsrKeymgrCtrl: begin
+        ispr_addr_base      = IsprKeymgrCtrl;
+        ispr_word_addr_base = '0;
+      end
       default: csr_illegal_addr = 1'b1;
     endcase
   end
@@ -1426,6 +1499,8 @@ module otbn_controller
 
 
   assign wsr_addr = wsr_e'(insn_dec_bignum_i.i[WsrNumWidth-1:0]);
+  // WSR indices are 8 bits wide. An index with a bit set above the decoded ones is not a valid WSR.
+  assign wsr_addr_high = |insn_dec_bignum_i.i[7:WsrNumWidth];
 
   always_comb begin
     ispr_addr_bignum = IsprMod;
@@ -1453,8 +1528,28 @@ module otbn_controller
         ispr_addr_bignum = IsprKeyS1H;
         key_invalid = ~sideload_key_shares_valid_i[1];
       end
+      WsrMaiResS0:     ispr_addr_bignum = IsprMaiResS0;
+      WsrMaiResS1:     ispr_addr_bignum = IsprMaiResS1;
+      WsrMaiIn0S0:     ispr_addr_bignum = IsprMaiIn0S0;
+      WsrMaiIn0S1:     ispr_addr_bignum = IsprMaiIn0S1;
+      WsrMaiIn1S0:     ispr_addr_bignum = IsprMaiIn1S0;
+      WsrMaiIn1S1:     ispr_addr_bignum = IsprMaiIn1S1;
+      WsrKmacDataS0:   ispr_addr_bignum = IsprKmacDataS0;
+      WsrKmacDataS1:   ispr_addr_bignum = IsprKmacDataS1;
+      WsrUrndState:    ispr_addr_bignum = IsprUrndState;
+      WsrKeymgrMsgS0L: ispr_addr_bignum = IsprKeymgrMsgS0L;
+      WsrKeymgrMsgS0H: ispr_addr_bignum = IsprKeymgrMsgS0H;
+      WsrKeymgrMsgS1L: ispr_addr_bignum = IsprKeymgrMsgS1L;
+      WsrKeymgrMsgS1H: ispr_addr_bignum = IsprKeymgrMsgS1H;
       default: wsr_illegal_addr = 1'b1;
     endcase
+
+    // Treat an index with high bits set like the default case above.
+    if (wsr_addr_high) begin
+      ispr_addr_bignum = IsprMod;
+      wsr_illegal_addr = 1'b1;
+      key_invalid      = 1'b0;
+    end
   end
 
   assign wsr_wdata = insn_dec_shared_i.ispr_rs_insn ? ispr_rdata | rf_bignum_rd_data_a_no_intg :

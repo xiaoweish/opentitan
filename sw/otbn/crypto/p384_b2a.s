@@ -44,10 +44,19 @@
  * @param[out] [w21, w20]: result x0 (385 bits)
  * @param[out] [w11, w10]: result x1 (384 bits)
  *
- * clobbered registers: w1 to w4, w20 to w23
+ * clobbered registers: w1 to w4, w11, w20, w21, w28, w29
  * clobbered flag groups: FG0
  */
 p384_boolean_to_arithmetic:
+  /* Mask out excess bits from seed shares.
+       [w21, w20] <= s0 mod 2^384
+       [w11, w10] <= s1 mod 2^384 = x1 */
+  bn.rshi   w21, w21, w31 >> 128
+  bn.rshi   w21, w31, w21 >> 128
+  bn.rshi   w31, w31, w31 >> 128  /* dummy instruction to flush ALU datapath */
+  bn.rshi   w11, w11, w31 >> 128
+  bn.rshi   w11, w31, w11 >> 128
+
   /* Fetch 385 bits of randomness from URND.
        [w2, w1] <= gamma */
   bn.wsrr   w1, URND
@@ -92,8 +101,8 @@ p384_boolean_to_arithmetic:
   bn.rshi   w21, w31, w21 >> 127
 
   /* apply fresh mask to w20 and w21 before xoring with w3 and w4 */
-  bn.wsrr   w28, RND
-  bn.wsrr   w29, RND
+  bn.wsrr   w28, URND
+  bn.wsrr   w29, URND
   bn.xor    w20, w28, w20
   bn.xor    w21, w29, w21
 

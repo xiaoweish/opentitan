@@ -16,7 +16,7 @@ from basegen.lib import Name
 from basegen.typing import ConfigT, ParamsT
 from mako.template import Template
 from reggen.ip_block import IpBlock
-from reggen.lib import check_bool
+from reggen.lib import PART_BOTH, PART_PRIMARY, PART_SECONDARY, check_bool
 from version_file import VersionInformation
 
 # Ignore flake8 warning as the function is used in the template
@@ -300,34 +300,44 @@ class MemoryRegion(object):
             addr_space_suffix = addr_space_suffix[1:]
             addr_space_name = Name.from_snake_case(addr_space_suffix)
             self.name = top_name + addr_space_name + name
+            self._top_agnostic_name = Name(["top"]) + addr_space_name + name
         else:
             self.name = top_name + name
+            self._top_agnostic_name = Name(["top"]) + name
         self.short_name = name
         self.base_addr = base_addr
         self.size_bytes = size_bytes
         self.size_words = (size_bytes + 3) // 4
 
-    def base_addr_name(self, short=False) -> str:
+    def base_addr_name(self, short=False, top_agnostic=False) -> Name:
         if short:
             return self.short_name + Name(["base", "addr"])
+        elif top_agnostic:
+            return self._top_agnostic_name + Name(["base", "addr"])
         else:
             return self.name + Name(["base", "addr"])
 
-    def offset_name(self, short=False) -> str:
+    def offset_name(self, short=False, top_agnostic=False) -> Name:
         if short:
             return self.short_name + Name(["offset"])
+        elif top_agnostic:
+            return self._top_agnostic_name + Name(["offset"])
         else:
             return self.name + Name(["offset"])
 
-    def size_bytes_name(self, short=False) -> str:
+    def size_bytes_name(self, short=False, top_agnostic=False) -> Name:
         if short:
             return self.short_name + Name(["size", "bytes"])
+        elif top_agnostic:
+            return self._top_agnostic_name + Name(["size", "bytes"])
         else:
             return self.name + Name(["size", "bytes"])
 
-    def size_words_name(self, short=False) -> str:
+    def size_words_name(self, short=False, top_agnostic=False) -> Name:
         if short:
             return self.short_name + Name(["size", "words"])
+        elif top_agnostic:
+            return self._top_agnostic_name + Name(["size", "words"])
         else:
             return self.name + Name(["size", "words"])
 
@@ -415,7 +425,8 @@ def get_hjsonobj_xbars(xbar_path: Path) -> Dict[str, ConfigT]:
     return xbar_objs
 
 
-def get_module_by_name(top: ConfigT, name: str) -> Optional[ConfigT]:
+def get_module_by_name(top: ConfigT, name: str,
+                       search_xbars: bool = False) -> Optional[ConfigT]:
     """Search in top["module"] by name
     """
     module = None
@@ -424,7 +435,21 @@ def get_module_by_name(top: ConfigT, name: str) -> Optional[ConfigT]:
             module = m
             break
 
+    if module or not search_xbars:
+        return module
+
+    for x in top["xbar"]:
+        if x["name"] == name:
+            module = x
+            break
+
     return module
+
+
+def has_module_type(top: ConfigT, module_type: str) -> bool:
+    """Check whether top["module"] contains an instance of `module_type`.
+    """
+    return any(m["type"] == module_type for m in top["module"])
 
 
 def intersignal_to_signalname(top, m_name: str, s_name: str) -> str:
@@ -433,6 +458,25 @@ def intersignal_to_signalname(top, m_name: str, s_name: str) -> str:
     # signal name
 
     return "{m_name}_{s_name}".format(m_name=m_name, s_name=s_name)
+
+
+def get_intermodule_list(top: ConfigT, domain: str = None):
+    if domain is not None:
+        return [x for x in top["inter_signal"]["definitions"] if x["domain"] == domain]
+    else:
+        return top["inter_signal"]["definitions"]
+
+
+def get_intermodule_ports(top: ConfigT, domain: str = "", inter_pd: bool = None):
+    if inter_pd is not None:
+        inter_pd_list = [x for x in top["inter_signal"]["external"] if x["inter_pd"] == inter_pd]
+    else:
+        inter_pd_list = top["inter_signal"]["external"]
+
+    if domain != "":
+        return [x for x in inter_pd_list if x["domain"] == domain]
+    else:
+        return inter_pd_list
 
 
 def get_package_name_by_intermodule_signal(top: ConfigT, struct: str) -> str:
@@ -480,6 +524,19 @@ def add_module_prefix_to_signal(signal, module: str) -> str:
     return result
 
 
+def invert_signal_act(signal) -> str:
+    if signal['type'] == "req_rsp":
+        if signal['act'] == "rsp":
+            return "req"
+        else:
+            return "rsp"
+    elif signal['type'] == "uni":
+        if signal['act'] == "rcv":
+            return "req"
+        else:
+            return "rcv"
+
+
 def get_ms_name(name: str) -> Tuple[str, Optional[str]]:
     """Split module_name.signal_name to module_name , signal_name
     """
@@ -523,12 +580,129 @@ def get_pad_list(padstr: str) -> List[Dict[str, Union[str, int]]]:
     return pads
 
 
-def idx_of_last_module_with_params(top: ConfigT) -> int:
+def exposed_params_for_domain(module: ConfigT, domain: str = "",
+                              local: str = "false") -> List[ConfigT]:
+    '''Returns a list of exposed parameters of module for a domain.
+
+    Set local="true" to select localparams instead of module parameters.
+    domain="" (the top module) returns all exposed parameters. For a domain
+    specific list, pass the domain name.
+    '''
+    partitions = None if domain == "" else get_module_partitions(module, domain)
+    result = []
+    for param in module["param_list"]:
+        if param.get("local") != local or param.get("expose") != "true":
+            continue
+        if partitions is not None:
+            partition = param.get("partition", PART_PRIMARY)
+            if partition != PART_BOTH and partition not in partitions:
+                continue
+        result.append(param)
+    return result
+
+
+def idx_of_last_module_with_params(top: ConfigT, domain: str = "") -> int:
     last = -1
-    for idx, module in enumerate(top["module"]):
-        if len(module["param_list"]):
+    for idx, module in enumerate(get_all_modules(top, domain)):
+        if is_inst(module) and exposed_params_for_domain(module, domain):
             last = idx
     return last
+
+
+def get_all_modules(top: ConfigT, domain: str = ""):
+    if domain != "":
+        # A split IP has a partition in each of the power domains it names, so
+        # it is returned for both passes.
+        return [
+            m for m in top["module"]
+            if m.get("domain") == domain or m.get(secondary_key("domain")) == domain
+        ]
+    else:
+        return top["module"]
+
+
+def get_domain_of_partition(module: ConfigT, partition: str = PART_PRIMARY,
+                            default: Optional[str] = None) -> Optional[str]:
+    '''Return the power domain of the given partition of a module instance.'''
+    if partition == PART_SECONDARY:
+        return module.get(secondary_key('domain'), default)
+    return module.get('domain', default)
+
+
+def get_domain_of_signal(module: Dict, sig: OrderedDict):
+    '''Power domain of a inter-module signal endpoint.'''
+    return get_domain_of_partition(module, sig.get('partition', PART_PRIMARY))
+
+
+# The instance keys a split IP describes per partition. The canonical key
+# always holds the primary partition's value and '<key>_secondary' the
+# secondary partition's value.
+PARTITIONED_KEYS = ('clock_srcs', 'clock_group', 'reset_connections')
+
+
+def secondary_key(key: str) -> str:
+    '''Name of the key holding a split instance's secondary partition value.'''
+    return f'{key}_secondary'
+
+
+def get_partitions_of(module: ConfigT) -> List[str]:
+    if 'domain_secondary' in module:
+        return [PART_PRIMARY, PART_SECONDARY]
+    return [PART_PRIMARY]
+
+
+def get_conns_for(end_point: ConfigT, key: str) -> List[Tuple[str, ConfigT]]:
+    '''Return (partition, connections) for every partition a `key` describes.
+
+    The canonical key holds the primary partition's connections and
+    '<key>_secondary' the secondary partition's.
+    '''
+    result = []
+    for partition, name in ((PART_PRIMARY, key),
+                            (PART_SECONDARY, secondary_key(key))):
+        conns = end_point.get(name)
+        if conns is not None:
+            result.append((partition, conns))
+    return result
+
+
+def partition_key(key: str, partition: str = PART_PRIMARY) -> str:
+    '''Name of the key holding the given partition's value for `key`.'''
+    return secondary_key(key) if partition == PART_SECONDARY else key
+
+
+def get_primary_clock_port(name_to_block: IpBlocksT, module: ConfigT,
+                           partition: str = PART_PRIMARY) -> str:
+    '''Return the RTL port name of a module partition's primary clock.'''
+    block = name_to_block[module['type']]
+    return block.get_primary_clock(partition).clock
+
+
+def alert_conn_key(module_name: str, partition: str = PART_PRIMARY) -> str:
+    '''Key of a module's entry in top['alert_connections'].'''
+    return partition_key('module_' + module_name, partition)
+
+
+# Infix of the module type and instance name of a split IP's partitions.
+PARTITION_INFIX = '_part_'
+
+
+def instance_name_for_partition(name: str, module: ConfigT,
+                                partition: str = PART_PRIMARY) -> str:
+    '''Suffix `name` with the partition infix if `module` is a split IP.'''
+    if not module.get('is_split_ip'):
+        return name
+    return name + PARTITION_INFIX + partition
+
+
+def get_module_partitions(module: ConfigT, domain: str) -> List[str]:
+    '''Return the partitions of a module that are in the given power domain.'''
+    partitions = []
+    if module.get('domain') == domain:
+        partitions.append(PART_PRIMARY)
+    if module.get(secondary_key('domain')) == domain:
+        partitions.append(PART_SECONDARY)
+    return partitions
 
 
 # Template functions
@@ -571,10 +745,14 @@ def parameterize(text: str) -> str:
     return text
 
 
-def index(i: int) -> str:
-    """Return index if it is not -1
+def index(sig: Dict) -> str:
+    """Return index if it is not -1 and signal does not connect to
+    an intermediate net.
     """
-    return "[{}]".format(i) if i != -1 else ""
+    if sig.get("conn_type", False):
+        return ""
+    else:
+        return "[{}]".format(sig["index"]) if sig["index"] != -1 else ""
 
 
 def get_clk_name(clk: str) -> str:
@@ -605,47 +783,107 @@ def shadow_name(name: str) -> str:
         return 'rst_shadowed_ni'
 
 
+def get_clock_prefixes(top, domain_mod: str = None) -> dict:
+    clkmgr = find_module(top['module'], 'clkmgr')
+    domain_clkmgr = clkmgr.get('domain')
+
+    if domain_clkmgr == domain_mod or domain_mod is None:
+        prefixes = {
+            'top': f"{clkmgr['name']}_clocks.",
+            'ext': '',
+            'lpg': f"{clkmgr['name']}_cg_en.",
+        }
+    else:
+        prefixes = {
+            'top': f"{clkmgr['name']}_clocks_i.",
+            'ext': '',
+            'lpg': f"{clkmgr['name']}_cg_en_i.",
+        }
+
+    return prefixes
+
+
+def get_clock_path(top: object,
+                   clk_name: str,
+                   domain_mod: str = None,
+                   unmanaged_clock: bool = False) -> str:
+    """Return the appropriate clock path given the clock name
+    """
+    prefixes = get_clock_prefixes(top, domain_mod)
+    if unmanaged_clock:
+        return top['unmanaged_clocks'].get_clock_by_signal_name(
+            clk_name).signal_name
+    else:
+        return prefixes['top'] + clk_name
+
+
 def get_clock_lpg_path(top: object,
                        clk_name: str,
+                       domain_mod: str = None,
                        unmanaged_clock: bool = False) -> str:
     """Return the appropriate LPG clock path given name
     """
+    prefixes = get_clock_prefixes(top, domain_mod)
     if unmanaged_clock:
         return top['unmanaged_clocks'].get_clock_by_signal_name(
             clk_name).cg_en_signal
     else:
         clk_name = clk_name.split('clk_')[-1]
-        return top['clocks'].hier_paths['lpg'] + clk_name
+        return prefixes['lpg'] + clk_name
+
+
+def get_reset_prefixes(top, domain_mod) -> dict:
+    rstmgr = find_module(top['module'], 'rstmgr')
+    domain_rstmgr = rstmgr.get('domain')
+
+    if domain_rstmgr == domain_mod or domain_mod is None:
+        prefixes = {
+            'top': f"{rstmgr['name']}_resets.",
+            'ext': '',
+            'lpg': f"{rstmgr['name']}_rst_en.",
+        }
+    else:
+        prefixes = {
+            'top': f"{rstmgr['name']}_resets_i.",
+            'ext': '',
+            'lpg': f"{rstmgr['name']}_rst_en_i.",
+        }
+
+    return prefixes
 
 
 def get_reset_path(top: object,
                    reset: Union[str, object],
+                   domain_mod: str = None,
                    shadow_sel: bool = False,
                    unmanaged_reset: bool = False) -> str:
     """Return the appropriate reset path given name
     """
+    prefixes = get_reset_prefixes(top, domain_mod)
     if unmanaged_reset:
         return top['unmanaged_resets'].get(reset['name']).signal_name
     else:
-        return top['resets'].get_path(reset['name'], reset['domain'],
+        return top['resets'].get_path(reset['name'], prefixes, reset['domain'],
                                       shadow_sel)
 
 
 def get_reset_lpg_path(top: object,
                        reset: Union[str, object],
+                       domain_mod: str = None,
                        shadow_sel: bool = False,
-                       domain: bool = None,
+                       reset_domain: str = None,
                        unmanaged_reset: bool = False) -> str:
     """Return the appropriate LPG reset path given name
     """
+    prefixes = get_reset_prefixes(top, domain_mod)
     if unmanaged_reset:
         return top['unmanaged_resets'].get(reset['name']).rst_en_signal_name
     else:
-        if domain is not None:
-            return top['resets'].get_lpg_path(reset['name'], domain,
+        if reset_domain is not None:
+            return top['resets'].get_lpg_path(reset['name'], prefixes, reset_domain,
                                               shadow_sel)
         else:
-            return top['resets'].get_lpg_path(reset['name'], reset['domain'],
+            return top['resets'].get_lpg_path(reset['name'], prefixes, reset['domain'],
                                               shadow_sel)
 
 
@@ -721,11 +959,29 @@ def is_inst(module: ConfigT) -> bool:
     return top_level_mem or top_level_module
 
 
-def get_base_and_size(name_to_block: IpBlocksT, inst: ConfigT,
-                      ifname: Optional[str]) -> Tuple[int, int]:
+def get_base_and_size(block: IpBlock,
+                      inst: ConfigT,
+                      ifname: Optional[str]
+                      ) -> Tuple[Dict[str, int], int] | None:
+    '''Return (base_addrs, size) to describe addresses inst uses on ifname.
 
-    block = name_to_block.get(inst['type'])
-    assert block, f"No module named {inst['type']} (coming from instance {inst['name']})"
+    It may be that this instance doesn't actually use the interface at all in
+    the top-level (perhaps because its support for the interface is disabled by
+    a parameter). If so, return None.
+
+    If the instance *does* use the interface, base_addrs is a map from address
+    space ID to the base address of the block in that address space.
+
+    size is the size in bytes that the block uses on the interface named
+    ifname.
+    '''
+
+    # Check whether the top-level connects up this interface. If not, return
+    # None.
+    base_addrs = inst['base_addrs'].get(ifname)
+    if base_addrs is None:
+        return None
+
     # If inst is the instantiation of some block, find the register block
     # that corresponds to ifname
     if rb := block.reg_blocks.get(ifname):
@@ -739,7 +995,7 @@ def get_base_and_size(name_to_block: IpBlocksT, inst: ConfigT,
                 'default' if ifname is None else repr(ifname),
                 inst['name'], block.name))
 
-    base_addrs = deepcopy(inst['base_addrs'][ifname])
+    base_addrs = deepcopy(base_addrs)
 
     for (asid, base_addr) in base_addrs.items():
         if isinstance(base_addr, str):
@@ -761,18 +1017,30 @@ def get_io_enum_literal(sig: Dict, prefix: str) -> str:
     return name.as_camel_case()
 
 
-def get_params(top: ConfigT, module: ConfigT) -> List[str]:
+def get_params(top: ConfigT, module: ConfigT,
+               partition: str = PART_PRIMARY
+               ) -> Tuple[bool, List[Tuple[str, str]]]:
     """Return the parameters for a given module including implicit parameters
        but excluding RACL parameters, which are handled in a separate template.
+
+    For split IPs, `partition` selects which partition's parameters and alert
+    async configuration are emitted. A parameter is included when its own
+    'partition' is 'both' or matches `partition`. The alert async_expr is
+    taken from that partition's alert connection.
     """
     param_items = []
-    alert_info = top["alert_connections"].get("module_" + module["name"], {})
-    has_racl_params = bool(module.get("racl_mappings"))
+    alert_info = top["alert_connections"].get(
+        alert_conn_key(module["name"], partition), {})
+    has_racl_params = (bool(module.get("racl_mappings")) and
+                       partition == PART_PRIMARY)
     if alert_info:
         param_items.append((".AlertAsyncOn", alert_info["async_expr"]))
     if alert_info or module.get("template_type") == "alert_handler":
         param_items.append((".AlertSkewCycles", "top_pkg::AlertSkewCycles"))
     for param in module["param_list"]:
+        # 'both' parameters are emitted into every partition.
+        if param.get("partition", PART_PRIMARY) not in (PART_BOTH, partition):
+            continue
         is_exposed = check_bool(param.get("expose", False), f"expose field of {param['name']}")
         has_random_type = param.get("randtype")
         param_key = "name_top" if (is_exposed or has_random_type) else "default"
@@ -845,12 +1113,14 @@ def make_bit_concatenation(sig_name: str, indices: List[int],
     return ''.join(acc)
 
 
-def num_rom_ctrl(modules: List[ConfigT]) -> int:
+def num_rom_ctrl(modules: List[ConfigT], domain: str = None) -> int:
     '''Return number of rom_ctrl's instantiated in the design
     '''
     num = 0
+
     for m in modules:
-        if m['type'] == 'rom_ctrl':
+        if m['type'] == 'rom_ctrl' and \
+           (domain is None or m.get('domain') == domain):
             num += 1
 
     return num
@@ -858,7 +1128,8 @@ def num_rom_ctrl(modules: List[ConfigT]) -> int:
 
 def find_modules(modules: List[Dict[str, object]],
                  type: str,
-                 use_base_template_type=True) -> List[Dict[str, object]]:
+                 use_base_template_type=True,
+                 domain: str = None) -> List[Dict[str, object]]:
     '''Returns the modules of a given type
 
     If use_base_template_type is set to True, ipgen-based modules are
@@ -868,10 +1139,12 @@ def find_modules(modules: List[Dict[str, object]],
     modules_found = []
     for m in modules:
         if m.get('attr') == 'ipgen' and use_base_template_type:
-            if m['template_type'] == type:
+            if m['template_type'] == type and \
+               (domain is None or m.get('domain') == domain):
                 modules_found.append(m)
         else:
-            if m['type'] == type:
+            if m['type'] == type and \
+               (domain is None or m.get('domain') == domain):
                 modules_found.append(m)
 
     return modules_found
@@ -880,14 +1153,15 @@ def find_modules(modules: List[Dict[str, object]],
 def find_module(
         modules: List[Dict[str, object]],
         type: str,
-        use_base_template_type=True) -> Optional[Dict[str, object]]:
+        use_base_template_type=True,
+        domain: str = None) -> Optional[Dict[str, object]]:
     '''Returns the first module of a given type
 
     If use_base_template_type is set to True, ipgen-based modules are
     searched using the "template_type" attribute. If set to False,
     the search uses the "type" attribute instead.
     '''
-    mods = find_modules(modules, type, use_base_template_type)
+    mods = find_modules(modules, type, use_base_template_type, domain)
     return mods[0] if mods else None
 
 
@@ -981,19 +1255,28 @@ class TopGen:
         for inst in self.top['module']:
             block = self._name_to_block[inst['type']]
             for if_name in block.reg_blocks.keys():
+                bases_size = get_base_and_size(block, inst, if_name)
+                if bases_size is None:
+                    # Nothing to do for this interface: it is not used in this
+                    # instance.
+                    continue
+
+                bases, size = bases_size
+                base = bases.get(addr_space)
+                if base is None:
+                    # Again, nothing to do for this interface: it does not
+                    # define anything mapped into addr_space.
+                    continue
+
                 full_if = (inst['name'], if_name)
                 full_if_name = Name.from_snake_case(full_if[0])
                 if if_name is not None:
                     full_if_name += Name.from_snake_case(if_name)
 
                 name = full_if_name
-                base, size = get_base_and_size(self._name_to_block, inst,
-                                               if_name)
-                if addr_space not in base:
-                    continue
 
                 region = MemoryRegion(self._top_name, name, addr_space,
-                                      base[addr_space], size)
+                                      base, size)
                 device_region[inst['name']].update({if_name: region})
 
         self.device_regions[addr_space] = device_region
@@ -1039,19 +1322,36 @@ class TopGen:
         device_memories = defaultdict(dict)
 
         for inst in self.top['module']:
-            if "memory" in inst:
-                for if_name, val in inst["memory"].items():
-                    base, size = get_base_and_size(self._name_to_block, inst,
-                                                   if_name)
-                    if addr_space not in base:
-                        continue
+            block = self._name_to_block.get(inst['type'])
+            if block is None:
+                raise RuntimeError(f"No block defined for instance "
+                                   f"type {inst['type']} (with name "
+                                   f"{inst['name']})")
 
-                    full_if_name = Name.from_snake_case(inst['name']) + \
-                        Name.from_snake_case(if_name)
-                    region = MemoryRegion(self._top_name, full_if_name, addr_space,
-                                          base[addr_space], size)
+            for if_name, val in inst.get("memory", {}).items():
+                bases_size = get_base_and_size(block, inst, if_name)
 
-                    device_memories[inst['name']].update({if_name: region})
+                # We expect bases_size not to be None. If it is None, then the
+                # instance defines the memory but doesn't give it a base
+                # address (which seems unlikely to be right).
+                if bases_size is None:
+                    raise RuntimeError(f"The instance named {inst['name']} "
+                                       f"defines a memory for interface "
+                                       f"{if_name}, but doesn't give it a "
+                                       f"base address.")
+
+                bases, size = bases_size
+                base = bases.get(addr_space)
+
+                if base is None:
+                    continue
+
+                full_if_name = Name.from_snake_case(inst['name']) + \
+                    Name.from_snake_case(if_name)
+                region = MemoryRegion(self._top_name, full_if_name, addr_space,
+                                      base, size)
+
+                device_memories[inst['name']].update({if_name: region})
 
         self.device_memories[addr_space] = device_memories
 
@@ -1345,7 +1645,7 @@ class TopGen:
         i = 0
         for pad in pinout_info['pads']:
             if pad['connection'] == 'muxed':
-                insel.add_constant(Name([pad['name']]),
+                insel.add_constant(Name.from_snake_case(pad['name']),
                                    docstring='MIO Pad {}'.format(i))
                 i += 1
         if isinstance(insel, RustEnum):

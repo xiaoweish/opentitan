@@ -136,6 +136,8 @@ module clkmgr_reg_top (
   logic alert_test_we;
   logic alert_test_recov_fault_wd;
   logic alert_test_fatal_fault_wd;
+  logic alert_test_regwen_qs;
+  logic alert_test_regwen_wd;
   logic extclk_ctrl_regwen_we;
   logic extclk_ctrl_regwen_qs;
   logic extclk_ctrl_regwen_wd;
@@ -155,8 +157,6 @@ module clkmgr_reg_top (
   logic clk_enables_we;
   logic clk_enables_clk_io_div4_peri_en_qs;
   logic clk_enables_clk_io_div4_peri_en_wd;
-  logic clk_enables_clk_io_div2_peri_en_qs;
-  logic clk_enables_clk_io_div2_peri_en_wd;
   logic clk_enables_clk_io_peri_en_qs;
   logic clk_enables_clk_io_peri_en_wd;
   logic clk_enables_clk_usb_peri_en_qs;
@@ -584,14 +584,17 @@ module clkmgr_reg_top (
   // Register instances
   // R[alert_test]: V(True)
   logic alert_test_qe;
-  logic [1:0] alert_test_flds_we;
+  logic [2:0] alert_test_flds_we;
   assign alert_test_qe = &alert_test_flds_we;
+  // Create REGWEN-gated WE signal
+  logic alert_test_gated_we;
+  assign alert_test_gated_we = alert_test_we && alert_test_regwen_qs;
   //   F[recov_fault]: 0:0
   prim_subreg_ext #(
     .DW    (1)
   ) u_alert_test_recov_fault (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_recov_fault_wd),
     .d      ('0),
     .qre    (),
@@ -607,7 +610,7 @@ module clkmgr_reg_top (
     .DW    (1)
   ) u_alert_test_fatal_fault (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_fatal_fault_wd),
     .d      ('0),
     .qre    (),
@@ -617,6 +620,34 @@ module clkmgr_reg_top (
     .qs     ()
   );
   assign reg2hw.alert_test.fatal_fault.qe = alert_test_qe;
+
+  //   F[regwen]: 31:31
+  prim_subreg #(
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessW0C),
+    .RESVAL  (1'h1),
+    .Mubi    (1'b0)
+  ) u_alert_test_regwen (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
+
+    // from register interface
+    .we     (alert_test_we),
+    .wd     (alert_test_regwen_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (alert_test_flds_we[2]),
+    .q      (),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (alert_test_regwen_qs)
+  );
 
 
   // R[extclk_ctrl_regwen]: V(False)
@@ -628,6 +659,7 @@ module clkmgr_reg_top (
   ) u_extclk_ctrl_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (extclk_ctrl_regwen_we),
@@ -660,6 +692,7 @@ module clkmgr_reg_top (
   ) u_extclk_ctrl_sel (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (extclk_ctrl_gated_we),
@@ -687,6 +720,7 @@ module clkmgr_reg_top (
   ) u_extclk_ctrl_hi_speed_sel (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (extclk_ctrl_gated_we),
@@ -731,6 +765,7 @@ module clkmgr_reg_top (
   ) u_jitter_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (jitter_regwen_we),
@@ -762,6 +797,7 @@ module clkmgr_reg_top (
   ) u_jitter_enable (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (jitter_enable_gated_we),
@@ -791,6 +827,7 @@ module clkmgr_reg_top (
   ) u_clk_enables_clk_io_div4_peri_en (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (clk_enables_we),
@@ -809,34 +846,7 @@ module clkmgr_reg_top (
     .qs     (clk_enables_clk_io_div4_peri_en_qs)
   );
 
-  //   F[clk_io_div2_peri_en]: 1:1
-  prim_subreg #(
-    .DW      (1),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (1'h1),
-    .Mubi    (1'b0)
-  ) u_clk_enables_clk_io_div2_peri_en (
-    .clk_i   (clk_i),
-    .rst_ni  (rst_ni),
-
-    // from register interface
-    .we     (clk_enables_we),
-    .wd     (clk_enables_clk_io_div2_peri_en_wd),
-
-    // from internal hardware
-    .de     (1'b0),
-    .d      ('0),
-
-    // to internal hardware
-    .qe     (),
-    .q      (reg2hw.clk_enables.clk_io_div2_peri_en.q),
-    .ds     (),
-
-    // to register interface (read)
-    .qs     (clk_enables_clk_io_div2_peri_en_qs)
-  );
-
-  //   F[clk_io_peri_en]: 2:2
+  //   F[clk_io_peri_en]: 1:1
   prim_subreg #(
     .DW      (1),
     .SwAccess(prim_subreg_pkg::SwAccessRW),
@@ -845,6 +855,7 @@ module clkmgr_reg_top (
   ) u_clk_enables_clk_io_peri_en (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (clk_enables_we),
@@ -863,7 +874,7 @@ module clkmgr_reg_top (
     .qs     (clk_enables_clk_io_peri_en_qs)
   );
 
-  //   F[clk_usb_peri_en]: 3:3
+  //   F[clk_usb_peri_en]: 2:2
   prim_subreg #(
     .DW      (1),
     .SwAccess(prim_subreg_pkg::SwAccessRW),
@@ -872,6 +883,7 @@ module clkmgr_reg_top (
   ) u_clk_enables_clk_usb_peri_en (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (clk_enables_we),
@@ -900,6 +912,7 @@ module clkmgr_reg_top (
   ) u_clk_hints (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (clk_hints_we),
@@ -928,6 +941,7 @@ module clkmgr_reg_top (
   ) u_clk_hints_status (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -956,6 +970,7 @@ module clkmgr_reg_top (
   ) u_measure_ctrl_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (measure_ctrl_regwen_we),
@@ -989,6 +1004,7 @@ module clkmgr_reg_top (
   ) u_io_meas_ctrl_en (
     .clk_i   (clk_io_i),
     .rst_ni  (rst_io_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (io_io_meas_ctrl_en_gated_we),
@@ -1016,6 +1032,18 @@ module clkmgr_reg_top (
   //   F[hi]: 9:0
   logic async_io_meas_ctrl_shadowed_hi_err_update;
   logic async_io_meas_ctrl_shadowed_hi_err_storage;
+  logic deglitched_io_meas_ctrl_shadowed_hi_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_io_meas_ctrl_shadowed_hi_err_storage_deglitch (
+    .clk_i (clk_io_i),
+    .rst_ni(rst_io_ni),
+    .d_i   (async_io_meas_ctrl_shadowed_hi_err_storage),
+    .q_o   (deglitched_io_meas_ctrl_shadowed_hi_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1024,7 +1052,7 @@ module clkmgr_reg_top (
   ) u_io_meas_ctrl_shadowed_hi_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_io_meas_ctrl_shadowed_hi_err_storage),
+    .d_i(deglitched_io_meas_ctrl_shadowed_hi_err_storage),
     .q_o(io_meas_ctrl_shadowed_hi_storage_err)
   );
 
@@ -1075,6 +1103,18 @@ module clkmgr_reg_top (
   //   F[lo]: 19:10
   logic async_io_meas_ctrl_shadowed_lo_err_update;
   logic async_io_meas_ctrl_shadowed_lo_err_storage;
+  logic deglitched_io_meas_ctrl_shadowed_lo_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_io_meas_ctrl_shadowed_lo_err_storage_deglitch (
+    .clk_i (clk_io_i),
+    .rst_ni(rst_io_ni),
+    .d_i   (async_io_meas_ctrl_shadowed_lo_err_storage),
+    .q_o   (deglitched_io_meas_ctrl_shadowed_lo_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1083,7 +1123,7 @@ module clkmgr_reg_top (
   ) u_io_meas_ctrl_shadowed_lo_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_io_meas_ctrl_shadowed_lo_err_storage),
+    .d_i(deglitched_io_meas_ctrl_shadowed_lo_err_storage),
     .q_o(io_meas_ctrl_shadowed_lo_storage_err)
   );
 
@@ -1147,6 +1187,7 @@ module clkmgr_reg_top (
   ) u_io_div4_meas_ctrl_en (
     .clk_i   (clk_io_div4_i),
     .rst_ni  (rst_io_div4_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (io_div4_io_div4_meas_ctrl_en_gated_we),
@@ -1174,6 +1215,18 @@ module clkmgr_reg_top (
   //   F[hi]: 7:0
   logic async_io_div4_meas_ctrl_shadowed_hi_err_update;
   logic async_io_div4_meas_ctrl_shadowed_hi_err_storage;
+  logic deglitched_io_div4_meas_ctrl_shadowed_hi_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_io_div4_meas_ctrl_shadowed_hi_err_storage_deglitch (
+    .clk_i (clk_io_div4_i),
+    .rst_ni(rst_io_div4_ni),
+    .d_i   (async_io_div4_meas_ctrl_shadowed_hi_err_storage),
+    .q_o   (deglitched_io_div4_meas_ctrl_shadowed_hi_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1182,7 +1235,7 @@ module clkmgr_reg_top (
   ) u_io_div4_meas_ctrl_shadowed_hi_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_io_div4_meas_ctrl_shadowed_hi_err_storage),
+    .d_i(deglitched_io_div4_meas_ctrl_shadowed_hi_err_storage),
     .q_o(io_div4_meas_ctrl_shadowed_hi_storage_err)
   );
 
@@ -1233,6 +1286,18 @@ module clkmgr_reg_top (
   //   F[lo]: 15:8
   logic async_io_div4_meas_ctrl_shadowed_lo_err_update;
   logic async_io_div4_meas_ctrl_shadowed_lo_err_storage;
+  logic deglitched_io_div4_meas_ctrl_shadowed_lo_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_io_div4_meas_ctrl_shadowed_lo_err_storage_deglitch (
+    .clk_i (clk_io_div4_i),
+    .rst_ni(rst_io_div4_ni),
+    .d_i   (async_io_div4_meas_ctrl_shadowed_lo_err_storage),
+    .q_o   (deglitched_io_div4_meas_ctrl_shadowed_lo_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1241,7 +1306,7 @@ module clkmgr_reg_top (
   ) u_io_div4_meas_ctrl_shadowed_lo_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_io_div4_meas_ctrl_shadowed_lo_err_storage),
+    .d_i(deglitched_io_div4_meas_ctrl_shadowed_lo_err_storage),
     .q_o(io_div4_meas_ctrl_shadowed_lo_storage_err)
   );
 
@@ -1305,6 +1370,7 @@ module clkmgr_reg_top (
   ) u_main_meas_ctrl_en (
     .clk_i   (clk_main_i),
     .rst_ni  (rst_main_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (main_main_meas_ctrl_en_gated_we),
@@ -1332,6 +1398,18 @@ module clkmgr_reg_top (
   //   F[hi]: 9:0
   logic async_main_meas_ctrl_shadowed_hi_err_update;
   logic async_main_meas_ctrl_shadowed_hi_err_storage;
+  logic deglitched_main_meas_ctrl_shadowed_hi_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_main_meas_ctrl_shadowed_hi_err_storage_deglitch (
+    .clk_i (clk_main_i),
+    .rst_ni(rst_main_ni),
+    .d_i   (async_main_meas_ctrl_shadowed_hi_err_storage),
+    .q_o   (deglitched_main_meas_ctrl_shadowed_hi_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1340,7 +1418,7 @@ module clkmgr_reg_top (
   ) u_main_meas_ctrl_shadowed_hi_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_main_meas_ctrl_shadowed_hi_err_storage),
+    .d_i(deglitched_main_meas_ctrl_shadowed_hi_err_storage),
     .q_o(main_meas_ctrl_shadowed_hi_storage_err)
   );
 
@@ -1391,6 +1469,18 @@ module clkmgr_reg_top (
   //   F[lo]: 19:10
   logic async_main_meas_ctrl_shadowed_lo_err_update;
   logic async_main_meas_ctrl_shadowed_lo_err_storage;
+  logic deglitched_main_meas_ctrl_shadowed_lo_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_main_meas_ctrl_shadowed_lo_err_storage_deglitch (
+    .clk_i (clk_main_i),
+    .rst_ni(rst_main_ni),
+    .d_i   (async_main_meas_ctrl_shadowed_lo_err_storage),
+    .q_o   (deglitched_main_meas_ctrl_shadowed_lo_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1399,7 +1489,7 @@ module clkmgr_reg_top (
   ) u_main_meas_ctrl_shadowed_lo_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_main_meas_ctrl_shadowed_lo_err_storage),
+    .d_i(deglitched_main_meas_ctrl_shadowed_lo_err_storage),
     .q_o(main_meas_ctrl_shadowed_lo_storage_err)
   );
 
@@ -1462,6 +1552,7 @@ module clkmgr_reg_top (
   ) u_usb_meas_ctrl_en (
     .clk_i   (clk_usb_i),
     .rst_ni  (rst_usb_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (usb_usb_meas_ctrl_en_gated_we),
@@ -1489,6 +1580,18 @@ module clkmgr_reg_top (
   //   F[hi]: 8:0
   logic async_usb_meas_ctrl_shadowed_hi_err_update;
   logic async_usb_meas_ctrl_shadowed_hi_err_storage;
+  logic deglitched_usb_meas_ctrl_shadowed_hi_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_usb_meas_ctrl_shadowed_hi_err_storage_deglitch (
+    .clk_i (clk_usb_i),
+    .rst_ni(rst_usb_ni),
+    .d_i   (async_usb_meas_ctrl_shadowed_hi_err_storage),
+    .q_o   (deglitched_usb_meas_ctrl_shadowed_hi_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1497,7 +1600,7 @@ module clkmgr_reg_top (
   ) u_usb_meas_ctrl_shadowed_hi_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_usb_meas_ctrl_shadowed_hi_err_storage),
+    .d_i(deglitched_usb_meas_ctrl_shadowed_hi_err_storage),
     .q_o(usb_meas_ctrl_shadowed_hi_storage_err)
   );
 
@@ -1548,6 +1651,18 @@ module clkmgr_reg_top (
   //   F[lo]: 17:9
   logic async_usb_meas_ctrl_shadowed_lo_err_update;
   logic async_usb_meas_ctrl_shadowed_lo_err_storage;
+  logic deglitched_usb_meas_ctrl_shadowed_lo_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_usb_meas_ctrl_shadowed_lo_err_storage_deglitch (
+    .clk_i (clk_usb_i),
+    .rst_ni(rst_usb_ni),
+    .d_i   (async_usb_meas_ctrl_shadowed_lo_err_storage),
+    .q_o   (deglitched_usb_meas_ctrl_shadowed_lo_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1556,7 +1671,7 @@ module clkmgr_reg_top (
   ) u_usb_meas_ctrl_shadowed_lo_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_usb_meas_ctrl_shadowed_lo_err_storage),
+    .d_i(deglitched_usb_meas_ctrl_shadowed_lo_err_storage),
     .q_o(usb_meas_ctrl_shadowed_lo_storage_err)
   );
 
@@ -1615,6 +1730,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_shadow_update_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1642,6 +1758,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_io_measure_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1669,6 +1786,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_io_div4_measure_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1696,6 +1814,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_main_measure_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1723,6 +1842,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_usb_measure_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1750,6 +1870,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_io_timeout_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1777,6 +1898,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_io_div4_timeout_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1804,6 +1926,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_main_timeout_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1831,6 +1954,7 @@ module clkmgr_reg_top (
   ) u_recov_err_code_usb_timeout_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_err_code_we),
@@ -1860,6 +1984,7 @@ module clkmgr_reg_top (
   ) u_fatal_err_code_reg_intg (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -1887,6 +2012,7 @@ module clkmgr_reg_top (
   ) u_fatal_err_code_idle_cnt (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -1914,6 +2040,7 @@ module clkmgr_reg_top (
   ) u_fatal_err_code_shadow_storage_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -1991,6 +2118,8 @@ module clkmgr_reg_top (
   assign alert_test_recov_fault_wd = reg_wdata[0];
 
   assign alert_test_fatal_fault_wd = reg_wdata[1];
+
+  assign alert_test_regwen_wd = reg_wdata[31];
   assign extclk_ctrl_regwen_we = addr_hit[1] & reg_we & !reg_error;
 
   assign extclk_ctrl_regwen_wd = reg_wdata[0];
@@ -2010,11 +2139,9 @@ module clkmgr_reg_top (
 
   assign clk_enables_clk_io_div4_peri_en_wd = reg_wdata[0];
 
-  assign clk_enables_clk_io_div2_peri_en_wd = reg_wdata[1];
+  assign clk_enables_clk_io_peri_en_wd = reg_wdata[1];
 
-  assign clk_enables_clk_io_peri_en_wd = reg_wdata[2];
-
-  assign clk_enables_clk_usb_peri_en_wd = reg_wdata[3];
+  assign clk_enables_clk_usb_peri_en_wd = reg_wdata[2];
   assign clk_hints_we = addr_hit[7] & reg_we & !reg_error;
 
   assign clk_hints_wd = reg_wdata[0];
@@ -2096,6 +2223,7 @@ module clkmgr_reg_top (
       addr_hit[0]: begin
         reg_rdata_next[0] = '0;
         reg_rdata_next[1] = '0;
+        reg_rdata_next[31] = alert_test_regwen_qs;
       end
 
       addr_hit[1]: begin
@@ -2121,9 +2249,8 @@ module clkmgr_reg_top (
 
       addr_hit[6]: begin
         reg_rdata_next[0] = clk_enables_clk_io_div4_peri_en_qs;
-        reg_rdata_next[1] = clk_enables_clk_io_div2_peri_en_qs;
-        reg_rdata_next[2] = clk_enables_clk_io_peri_en_qs;
-        reg_rdata_next[3] = clk_enables_clk_usb_peri_en_qs;
+        reg_rdata_next[1] = clk_enables_clk_io_peri_en_qs;
+        reg_rdata_next[2] = clk_enables_clk_usb_peri_en_qs;
       end
 
       addr_hit[7]: begin

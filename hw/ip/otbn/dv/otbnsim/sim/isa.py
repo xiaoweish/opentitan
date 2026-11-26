@@ -69,6 +69,10 @@ class OTBNInsn:
     # after the instruction executes.
     has_fetch_stall = False
 
+    # A class variable that is true if this instruction reads needs the URND
+    # permutation to be resampled for it ahead of time.
+    samples_urnd = False
+
     def __init__(self, raw: int, op_vals: Dict[str, int]):
         self.raw = raw
         self.op_vals = op_vals
@@ -97,6 +101,16 @@ class OTBNInsn:
         disasm = self.insn.disassemble(pc, self.op_vals)
         self._disasm = (pc, disasm)
         return disasm
+
+    def reads_urnd_first_cycle(self) -> bool:
+        '''Whether insn reads URND on its first execute cycle.
+
+        Required to control the PRNG advance logic. If the PRNG is stopped and this instruction
+        uses URND, the predecoder issues an advance one cycle before the instruction executes.
+        Required as URND is the flopped PRNG output.
+
+        Most instructions do not read URND, so this is false by default.'''
+        return False
 
     @staticmethod
     def to_2s_complement(value: int) -> int:
@@ -168,6 +182,7 @@ class BnVecVecTrn(OTBNInsn):
 class BnVecVecMul(OTBNInsn):
     '''A general class for vector-vector multiplication insns from the vectorized BN ISA'''
     supported_elens = [32]
+    samples_urnd = True
 
     def __init__(self, raw: int, op_vals: Dict[str, int]):
         super().__init__(raw, op_vals)
@@ -254,8 +269,14 @@ def element_length_in_bits(elen: int) -> int:
     0        | .8s  |  32
     1        | .4d  |  64
     2        | .2q  | 128
+    3        | -    |   0 (reserved)
+
+    No instruction supports the reserved encoding, so the caller stops with an
+    illegal instruction error for it, as for any other unsupported ELEN.
     '''
-    assert 0 <= elen <= 2
+    assert 0 <= elen <= 3
+    if elen == 3:
+        return 0
     return 32 * (1 << elen)
 
 

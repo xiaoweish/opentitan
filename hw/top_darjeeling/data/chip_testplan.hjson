@@ -325,7 +325,8 @@
             In this test, passthrough feature is not tested.
             '''
       stage: V2
-      tests: ["chip_sw_sleep_pin_mio_dio_val"]
+      // TODO(#501): map to chip_sw_sleep_pin_mio_dio_val once it runs on Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_sleep_pin_wake
@@ -376,7 +377,7 @@
             - Repeat process for all mailboxes in the system
             '''
       stage: V2
-      tests: ["chip_sw_mbx_smoke"]
+      tests: ["chip_sw_mbx_smoketest"]
     }
 
     //////////////////////////////////////////////////////////////////////////////////////
@@ -589,7 +590,8 @@
               not be reset.
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_smoketest"]
+      // TODO: map to chip_sw_pwrmgr_smoketest once pwrmgr_smoketest is ported to Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_aon_timer_wdog_bark_irq
@@ -677,7 +679,7 @@
             high value.
             '''
       stage: V2
-      tests: ["chip_plic_all_irqs"]
+      tests: ["chip_plic_all_irqs_0", "chip_plic_all_irqs_10"]
     }
     {
       name: chip_sw_plic_sw_irq
@@ -742,7 +744,8 @@
             watchdog event results, and verify the rstmgr crash dump info records the CSR address.
             '''
       stage: V2
-      tests: ["chip_sw_clkmgr_off_peri"]
+      // TODO: map to chip_sw_clkmgr_off_peri once the test no longer depends on flash.
+      tests: []
     }
     {
       name: chip_sw_clkmgr_jitter
@@ -759,10 +762,11 @@
               "chip_sw_otbn_ecdsa_op_irq_jitter_en",
               "chip_sw_aes_enc_jitter_en",
               "chip_sw_hmac_enc_jitter_en",
-              "chip_sw_keymgr_dpe_key_derivation_jitter_en",
+              // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation_jitter_en",
               "chip_sw_kmac_mode_kmac_jitter_en",
               "chip_sw_sram_ctrl_scrambled_access_jitter_en",
-              "chip_sw_edn_entropy_reqs_jitter"]
+              // TODO: "chip_sw_edn_entropy_reqs_jitter" once edn_entropy_reqs_test is ported.
+             ]
     }
     {
       name: chip_sw_clkmgr_extended_range
@@ -789,7 +793,7 @@
               "chip_sw_otbn_ecdsa_op_irq_jitter_en_reduced_freq",
               "chip_sw_aes_enc_jitter_en_reduced_freq",
               "chip_sw_hmac_enc_jitter_en_reduced_freq",
-              "chip_sw_keymgr_dpe_key_derivation_jitter_en_reduced_freq",
+              // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation_jitter_en_reduced_freq",
               "chip_sw_kmac_mode_kmac_jitter_en_reduced_freq",
               "chip_sw_sram_ctrl_scrambled_access_jitter_en_reduced_freq",
               "chip_sw_csrng_edn_concurrency_reduced_freq"]
@@ -867,7 +871,8 @@
             state dependent corner cases with wakeup interactions.
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_random_sleep_all_wake_ups"]
+      // TODO: map to chip_sw_pwrmgr_random_sleep_all_wake_ups once its sim cfg entry is enabled.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_normal_sleep_all_wake_ups
@@ -882,7 +887,8 @@
             expected wakeup.
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_normal_sleep_all_wake_ups"]
+      // TODO: map to chip_sw_pwrmgr_normal_sleep_all_wake_ups once its sim cfg entry is enabled.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_sleep_all_reset_reqs
@@ -908,7 +914,8 @@
             chip_pwrmgr_sleep_all_wake_ups, except `control.main_pd_n` is set to 0.
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_deep_sleep_all_wake_ups"]
+      // TODO: map to chip_sw_pwrmgr_deep_sleep_all_wake_ups once its sim cfg entry is enabled.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_deep_sleep_all_reset_reqs
@@ -921,7 +928,8 @@
             - esc reset is followed by normal mode because it does not work with sleep mode
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_deep_sleep_all_reset_reqs"]
+      // TODO: map to chip_sw_pwrmgr_deep_sleep_all_reset_reqs once its sim cfg entry is enabled.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_normal_sleep_all_reset_reqs
@@ -935,7 +943,8 @@
               with sleep mode
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_normal_sleep_all_reset_reqs"]
+      // TODO: map to chip_sw_pwrmgr_normal_sleep_all_reset_reqs once its sim cfg entry is enabled.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_wdog_reset
@@ -949,7 +958,7 @@
       tests: ["chip_sw_pwrmgr_wdog_reset"]
     }
     {
-      name: chip_sw_pwrmgr_aon_power_glitch_reset
+      name: chip_sw_pwrmgr_power_glitch_reset
       desc: '''Verify the cold boot sequence through an AON power glitch.
 
 
@@ -1030,7 +1039,8 @@
             - esc reset is followd by normal mode because it does not work with sleep mode
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_random_sleep_all_reset_reqs"]
+      // TODO: map to chip_sw_pwrmgr_random_sleep_all_reset_reqs once its sim cfg entry is enabled.
+      tests: []
     }
     // {
     //   name: chip_sw_pwrmgr_b2b_sleep_reset_req
@@ -1080,7 +1090,8 @@
             TODO(maturana) Add specific tests once they are developed.
             '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_smoketest"]
+      // TODO: map to chip_sw_pwrmgr_smoketest once pwrmgr_smoketest is ported to Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_rstmgr_sys_reset_info
@@ -1195,22 +1206,35 @@
     }
     {
       name: chip_sw_all_escalation_resets
-      desc: '''Verify escalation from all unit integrity errors.
+      desc: '''See escalations after alerts from arbitrary IPs.
 
-            Inject integrity errors in any unit that has a one-hot checker for CSR register
-            writes, and verify escalation is triggered. Allow escalation to go through reset.
-            Use the rstmgr alert info and the unit's fault CSRs to check the alert cause is right.
-            Each run of the test randomly chooses some one-hot checker for the error to be injected.
-            Keep state across resets in flash to check the expected interrupts and the right number
-            of resets occur.
-            - Verify the integrity error results in a regular interrupt.
-            - Verify the first escalation results in NMI serviced by the CPU.
-            - Verify the alert id in both these interrupts.
-            - Verify the unit's fault CSR correctly captured the fault kind.
-            - Verify any timer interrupts are disabled by escalation.
-            - Verify after the escalation reset all faults are cleared, and that the alert
-              info captured the correct alert.
-            - Check that no additional resets occur.
+            - Randomly choose an IP with a security countermeasure that can be triggered (probably
+              through a sec_cm interface) and will cause a fatal alert.
+
+            - When SW on the device is ready, trigger the countermeasure (unless it is triggered by
+              a fatal SW alert, in which case the SW does it).
+
+            - This should generate an interrupt (which the SW waits for). The SW then checks that
+              the expected interrupt was raised, then waits for another conventional interrupt
+              (which shouldn't appear).
+
+            - Instead of another conventional interrupt, we expect an NMI to be generated as part of
+              alert escalation. When that NMI arrives, SW checks that it was the expected NMI (not a
+              watchdog bark, because escalation should have disabled timer interrupts).
+
+            - We now expect there to be a reset, after which the SW can check that the expected
+              number of interrupts and NMI had been asserted and that the alert handler no longer
+              reports an alert cause (which should have been cleared by the reset).
+
+            The main check aim of this testpoint is to check that:
+
+            - A fatal alert will be reported correctly to Ibex.
+            - It is then escalated to an NMI, then a HW reset.
+            - After the reset, the alert is no longer being reported.
+
+            The test SW has several extra checks. For example, corrupting the retention SRAM should
+            cause it to block further access. If the sequence did this, the SW checks that access is
+            indeed blocked.
             '''
       stage: V2
       tests: ["chip_sw_all_escalation_resets"]
@@ -1222,7 +1246,7 @@
             X-ref'ed with the automated PLIC test.
             '''
       stage: V2
-      tests: ["chip_plic_all_irqs"]
+      tests: ["chip_plic_all_irqs_0", "chip_plic_all_irqs_10"]
     }
     {
       name: chip_sw_alert_handler_entropy
@@ -1468,7 +1492,8 @@
             - Verify that the keymgr uses the given `key_div_o` value to compute the keys.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_dpe_key_derivation_prod"]
+      // TODO(#30923): map to chip_sw_keymgr_dpe_key_derivation_prod once it runs on Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_lc_ctrl_broadcast
@@ -1501,7 +1526,7 @@
         "chip_sw_rom_ctrl_integrity_check",            // lc_dft_en_o, lc_hw_debug_en_o: pwrmgr
         "chip_sw_sram_ctrl_execution_main",            // lc_hw_debug_en_o: sram_ctrl main
         "chip_rv_dm_lc_disabled"                       // lc_hw_debug_en_o: rv_dm
-        "chip_sw_keymgr_dpe_key_derivation",           // lc_keymgr_en_o: keymgr
+        // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation", // lc_keymgr_en_o: keymgr
         "chip_sw_lc_ctrl_transition",                  // lc_check_byp_en_o: otp_ctrl
         "chip_sw_otp_ctrl_lc_signals_test_unlocked0",  // lc_seed_hw_rd_en_i, lc_creator_seed_sw_rw_en_i, lc_keymgr_en_i: otp_ctrl
         "chip_sw_otp_ctrl_lc_signals_dev",             // lc_seed_hw_rd_en_i, lc_creator_seed_sw_rw_en_i, lc_keymgr_en_i: otp_ctrl
@@ -1626,7 +1651,7 @@
             - Verify that output is not equal to the plain text.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_sideload_aes"]
+      tests: []
     }
     {
       name: chip_sw_aes_masking_off
@@ -1700,7 +1725,7 @@
               "chip_sw_kmac_mode_kmac_jitter_en"]
     }
     {
-      name: chip_sw_kmac_app_keymgr
+      name: chip_sw_kmac_app_keymgr_dpe
       desc: '''Verify the keymgr interface to KMAC.
 
             - Configure the keymgr to start sending known message data to the KMAC.
@@ -1713,7 +1738,8 @@
             X-ref'ed with keymgr test.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_dpe_key_derivation"]
+      // TODO(#30923): map to chip_sw_keymgr_dpe_key_derivation once it runs on Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_kmac_app_lc
@@ -1822,20 +1848,6 @@
       tests: ["chip_sw_entropy_src_csrng"]
     }
     {
-      name: chip_sw_csrng_fuse_en_sw_app_read
-      desc: '''Verify the fuse input to CSRNG.
-
-            - Issue an instantiate command to request entropy.
-            - Verify that SW can read the internal state values.
-
-             Note that this test has been simplified to just test the test_fuse_enable path,
-             since the HW has been updated to always hardwire the EN_CSRNG_SW_APP_READ
-             chicken switch to True. The chicken switch itself has been removed from OTP.
-            '''
-      stage: V2
-      tests: ["chip_sw_csrng_fuse_en_sw_app_read_test"]
-    }
-    {
       name: chip_sw_csrng_known_answer_tests
       desc: '''Verify our ability to run known-answer tests in SW.
 
@@ -1874,8 +1886,124 @@
             X'ref'ed with each IP test that requests entropy from EDN.
             '''
       stage: V2
-      tests: ["chip_sw_edn_entropy_reqs",
-              "chip_sw_csrng_edn_concurrency"]
+      // TODO: add chip_sw_edn_entropy_reqs once edn_entropy_reqs_test is ported to Darjeeling.
+      tests: ["chip_sw_csrng_edn_concurrency"]
+    }
+    {
+      name: chip_sw_edn_boot_mode
+      desc: '''Verify EDN operation in boot-time request mode.
+
+            Verify that EDN delivers entropy in boot-time request mode and that the `edn_fips` bit correctly signals to endpoints whether the delivered entropy is derived from a FIPS/CC compliant seed or not.
+
+            Procedure:
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in boot-time mode, e.g., by setting CONF.FIPS_ENABLE to kMultiBitBool4False.
+            - Enable CSRNG.
+            - Enable EDN1 (the one connected to OTBN RND) in boot-time request mode.
+            - Disable ENTROPY_SRC.
+            - Since EDN1 provides entropy only to the OTBN, CSRNG will be idle.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable EDN0 (the one connected to OTBN URND and other endpoints) in auto request mode.
+            - Launch an OTBN program consuming entropy via both the RND and the URND interface.
+            - Verify that the OTBN program completes (entropy available) and that OTBN sets ERR_BITS.RND_FIPS_CHK_FAIL to indicate the reception of non-FIPS/CC-compliant entropy over the RND interface.
+            - Consume entropy through rv_core_ibex.RND_DATA and verify, using rv_core_ibex.RND_STATUS, that the received bits are FIPS compliant.
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN1 (the one connected to OTBN RND) in auto request mode.
+            - Disable ENTROPY_SRC.
+            - Enable ENTROPY_SRC in boot-time mode.
+            - Enable EDN0 (the one connected to OTBN URND and other endpoints) in boot-time request mode.
+            - Launch an OTBN program consuming entropy via both the RND and the URND interface.
+            - Verify that the OTBN program completes (entropy available) and that OTBN does not set ERR_BITS.RND_FIPS_CHK_FAIL.
+            - Consume entropy through rv_core_ibex.RND_DATA and verify, using rv_core_ibex.RND_STATUS, that the received bits are FIPS NON-compliant.
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN1 and EDN0 in auto request mode and with non-deterministic seeds (flag0 = kMultiBitBool4False for Instantiate and Reseed commands).
+            - Re-launch the OTBN program.
+            - Verify that the OTBN program completes (entropy available) and that OTBN does not set ERR_BITS.RND_FIPS_CHK_FAIL.
+            - Consume entropy through rv_core_ibex.RND_DATA and verify, using rv_core_ibex.RND_STATUS, that the received bits are FIPS compliant.
+            '''
+      stage: V3
+      tests: ["chip_sw_edn_boot_mode"]
+    }
+    {
+      name: chip_sw_edn_auto_mode
+      desc: '''Verify EDN operation in auto request mode.
+
+            Verify that EDN delivers entropy in auto request mode.
+
+            Procedure:
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN0 and EDN1 in auto request mode and with non-deterministic seeds (flag0 = kMultiBitBool4False for Instantiate and Reseed commands).
+            - Trigger the execution of various cryptographic hardware blocks consuming entropy to stress test the EDNs.
+            - Verify that all entropy consuming endpoints can finish their operations and do not hang.
+            - Repeat the procedure with different EDN configurations.
+              In particular, modify:
+              - The command length or amount of optional additional data.
+              - The generate length parameter.
+              - The MAX_NUM_REQS_BETWEEN_RESEEDS register.
+            '''
+      stage: V3
+      tests: ["chip_sw_edn_auto_mode"]
+    }
+    {
+      name: chip_sw_edn_sw_mode
+      desc: '''Verify EDN operation in software port mode.
+
+            Verify that EDN delivers entropy in software port mode.
+
+            Procedure:
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN1 in auto request mode.
+            - Enable EDN0 in software port mode.
+            - Trigger the execution of a cryptographic hardware block consuming entropy (e.g., AES) to test EDN0.
+            - Verify that the entropy consuming endpoint hangs.
+            - Provide the required commands to EDN0 via SW_CMD_REQ register to start generating and delivering entropy to consumers.
+            - Verify that the entropy consuming endpoint can finish its operations and does not hang.
+            '''
+      stage: V3
+      tests: ["chip_sw_edn_sw_mode"]
+    }
+    {
+      name: chip_sw_edn_kat
+      desc: '''Perform a Known-Answer Test with EDN.
+
+            Verify that EDN delivers the expected entropy bits when running CSRNG in fully deterministic mode.
+
+            Procedure:
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN1 in auto request mode.
+            - Enable EDN0 in auto request mode with the following configuration:
+              - Use deterministic seeds (set flag0 = kMultiBitBool4True in all instantiate/reseed application command headers sent to CSRNG).
+                This causes CSRNG to ignore the seed provided by ENTROPY_SRC and exclusively use the optional additional data provided by EDN.
+              - Set the command length or amount of optional additional data for the Instantiate and Reseed commands to 12 words.
+              - Set the generate length parameter for the Generate command to 4 blocks.
+              - Provide the correct seed material for the Instantiate and Reseed commands.
+              - For an example, refer to `chip_sw_csrng_kat_test`.
+            - Verify that EDN0 delivers the expected entropy bits using the rv_core_ibex.RND_DATA and rv_core_ibex.RND_STATUS registers.
+            - Disable the entropy complex.
+            - Enable ENTROPY_SRC in FIPS mode.
+            - Enable CSRNG.
+            - Enable EDN1 in auto request mode.
+            - Enable EDN0 in auto request mode with the following configuration:
+              - Use deterministic seeds (set flag0 = kMultiBitBool4True in all instantiate/reseed application command headers sent to CSRNG).
+              - Set the command length or amount of optional additional data for the Instantiate and Reseed commands to 12 words.
+              - Set the generate length parameter for the Generate command to 1 block.
+              - Set the max_num_reqs_between_reseeds parameter for the Generate command to 1.
+              - Provide the correct seed material for the Instantiate and Reseed commands.
+              - For an example, refer to `chip_sw_aes_masking_off_test`.
+            - Verify that EDN0 triggers a recoverable alert and sets the RECOV_ALERT_STS.EDN_BUS_CMP_ALERT bit as more entropy is consumed via rv_core_ibex.RND_DATA and CSRNG continues to provide the same entropy bits to EDN0.
+            '''
+      stage: V3
+      tests: ["chip_sw_edn_kat"]
     }
 
     // KEYMGR_DPE (pre-verified IP) integration tests:
@@ -1911,7 +2039,9 @@
             X-ref'ed with kmac test.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_dpe_key_derivation", "chip_sw_keymgr_dpe_key_derivation_jitter_en"]
+      // TODO(#30923): map to chip_sw_keymgr_dpe_key_derivation and
+      // chip_sw_keymgr_dpe_key_derivation_jitter_en once they run on Darjeeling.
+      tests: []
     }
     {
       name: chip_sw_keymgr_sideload_kmac
@@ -1931,7 +2061,7 @@
             X-ref'ed with chip_kmac_app_keymgr test.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_sideload_kmac"]
+      tests: []
     }
     {
       name: chip_sw_keymgr_sideload_aes
@@ -1940,7 +2070,7 @@
                Same as `chip_keymgr_sideload_kmac`, except, sideload to AES.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_sideload_aes"]
+      tests: []
     }
     {
       name: chip_sw_keymgr_sideload_otbn
@@ -1952,7 +2082,7 @@
                Clear the sideload key once done.
             '''
       stage: V2
-      tests: ["chip_sw_keymgr_sideload_otbn"]
+      tests: []
     }
     {
       name: chip_sw_keymgr_sideload_kmac_error
@@ -2049,6 +2179,35 @@
       stage: V2
       tests: ["chip_sw_otbn_mem_scramble"]
     }
+    {
+      name: chip_sw_otbn_mai
+      desc: '''Verify the OTBN masked arithmetic interface (MAI).
+
+            - SW loads an OTBN app and writes a secret and two operands to dmem.
+            - The app runs a B2A conversion followed by an A2B conversion on the secret, and a
+              secAdd on the two operands.
+            - SW checks that OTBN completed without errors, that the secret is unchanged after the
+              round trip and that the secAdd result is the element-wise sum of the operands.
+            '''
+      stage: V2
+      tests: ["chip_sw_otbn_mai"]
+    }
+    {
+      name: chip_sw_otbn_wfi
+      desc: '''Verify the OTBN WFI instruction and the RESUME command.
+
+            - SW enables WFI, writes a value to dmem and starts an OTBN app that copies it and then
+              executes WFI.
+            - SW polls until OTBN is paused, then checks that the done interrupt is pending and
+              checks the copied value.
+            - SW writes a second value, issues RESUME and polls the interrupt state until the done
+              interrupt of the second WFI is pending. It then checks the status and the copied value
+              again.
+            - SW issues RESUME once more and checks that OTBN completes without errors.
+            '''
+      stage: V2
+      tests: ["chip_sw_otbn_wfi"]
+    }
 
     /////////////////////////////////////////////////////
     // Memory & Controllers                            //
@@ -2128,7 +2287,8 @@
               | Reset due to a reset request |    Yes    |       No       |
             '''
       stage: V2
-      tests: ["chip_sw_sleep_sram_ret_contents"]
+      // TODO: map to chip_sw_sleep_sram_ret_contents once the test no longer depends on flash.
+      tests: []
     }
     {
       name: chip_sw_sram_execution
@@ -2208,13 +2368,13 @@
 
             X-ref'ed with the following IP tests that consume these signals:
             - chip_sw_sram_scrambled_access
-            - chip_sw_keymgr_key_derivation
+            - chip_sw_keymgr_dpe_key_derivation
             - chip_sw_otbn_mem_scramble
             '''
       stage: V2
       tests: [// Verifies both, main and retention SRAM scrambling.
               "chip_sw_sram_ctrl_scrambled_access",
-              "chip_sw_keymgr_dpe_key_derivation",
+              // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation",
               "chip_sw_otbn_mem_scramble",
               "chip_sw_rv_core_ibex_icache_invalidate"]
     }
@@ -2227,7 +2387,7 @@
             '''
       stage: V2
       tests: ["chip_sw_sram_ctrl_scrambled_access",
-              "chip_sw_keymgr_dpe_key_derivation",
+              // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation",
               "chip_sw_otbn_mem_scramble",
               "chip_sw_rv_core_ibex_icache_invalidate"]
     }
@@ -2423,7 +2583,8 @@
             Repeat 1-4 to check it is ok.
             '''
       stage: V2
-      tests: ["chip_sw_ast_clk_rst_inputs"]
+      // TODO: map to chip_sw_ast_clk_rst_inputs once the test no longer relies on ADC_CTRL.
+      tests: []
     }
     {
       name: chip_sw_ast_sys_clk_jitter
@@ -2436,10 +2597,11 @@
               "chip_sw_otbn_ecdsa_op_irq_jitter_en",
               "chip_sw_aes_enc_jitter_en",
               "chip_sw_hmac_enc_jitter_en",
-              "chip_sw_keymgr_dpe_key_derivation_jitter_en",
+              // TODO(#30923): "chip_sw_keymgr_dpe_key_derivation_jitter_en",
               "chip_sw_kmac_mode_kmac_jitter_en",
               "chip_sw_sram_ctrl_scrambled_access_jitter_en",
-              "chip_sw_edn_entropy_reqs_jitter"]
+              // TODO: "chip_sw_edn_entropy_reqs_jitter" once edn_entropy_reqs_test is ported.
+             ]
     }
     {
       name: chip_sw_ast_alerts
@@ -2448,7 +2610,8 @@
              X-ref'ed with `chip_sensor_ctrl_ast_alerts`.
              '''
       stage: V2
-      tests: ["chip_sw_sensor_ctrl_alert"]
+      // Darjeeling has no sensor_ctrl.
+      tests: []
     }
 
     // SENSOR_CTRL tests:
@@ -2464,8 +2627,8 @@
                as either recoverable or fatal.
              '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_sleep_sensor_ctrl_alert_wakeup",
-              "chip_sw_sensor_ctrl_alert"]
+      // Darjeeling has no sensor_ctrl.
+      tests: []
     }
     {
       name: chip_sw_sensor_ctrl_ast_status
@@ -2476,7 +2639,8 @@
                from a sensor_ctrl register.
             '''
       stage: V2
-      tests: ["chip_sw_sensor_ctrl_status"]
+      // Darjeeling has no sensor_ctrl.
+      tests: []
     }
     {
       name: chip_sw_pwrmgr_sleep_sensor_ctrl_alert_wakeup
@@ -2485,7 +2649,8 @@
                AST. X-ref'ed chip_sw_pwrmgr_sleep_all_wake_ups.
              '''
       stage: V2
-      tests: ["chip_sw_pwrmgr_sleep_sensor_ctrl_alert_wakeup"]
+      // Darjeeling has no sensor_ctrl.
+      tests: []
     }
 
     // soc_proxy tests:
@@ -2677,7 +2842,7 @@
             '''
       stage: V1
       tests: ["chip_sw_example_rom",
-              "chip_sw_example_flash",
+              // No flash on Darjeeling, so no chip_sw_example_flash.
               "chip_sw_uart_smoketest_signed",
               "chip_sw_example_manufacturer",
               "chip_sw_example_concurrency"
@@ -2701,7 +2866,7 @@
               "chip_sw_kmac_smoketest",
               "chip_sw_otbn_smoketest",
               "chip_sw_otp_ctrl_smoketest",
-              "chip_sw_pwrmgr_smoketest",
+              // TODO: "chip_sw_pwrmgr_smoketest" once pwrmgr_smoketest is ported to Darjeeling.
               "chip_sw_rv_plic_smoketest",
               "chip_sw_rv_timer_smoketest",
               "chip_sw_rstmgr_smoketest",
@@ -2719,7 +2884,7 @@
             as well.
             '''
       stage: V2
-      tests: ["rom_keymgr_functest"]
+      tests: ["rom_keymgr_dpe_functest"]
     }
     {
       name: chip_sw_signed
@@ -2737,7 +2902,8 @@
       name: chip_sw_coremark
       desc: '''Run the coremark benchmark on the full chip.'''
       stage: V3
-      tests: ["chip_sw_coremark"]
+      // TODO: map to chip_sw_coremark once there is a Darjeeling CoreMark port.
+      tests: []
     }
     {
       name: chip_sw_boot

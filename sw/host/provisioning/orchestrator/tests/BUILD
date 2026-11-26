@@ -10,8 +10,11 @@ load(
 )
 load(
     "//sw/host/provisioning/orchestrator/tests:transition.bzl",
-    "orchestrator_cw310_test_settings_transition",
     "orchestrator_cw340_test_settings_transition",
+)
+load(
+    "//sw/host/provisioning/orchestrator/tests:test.bzl",
+    "opentitan_sh_test",
 )
 
 package(default_visibility = ["//visibility:public"])
@@ -32,7 +35,7 @@ py_test(
         "//sw/device/silicon_creator/manuf/keys/fake:ext_ca.pem",
         "//sw/device/silicon_creator/manuf/keys/fake:rma_unlock_enc_rsa3072.pub.der",
         "//sw/device/silicon_creator/manuf/keys/fake:sk.pkcs8.der",
-        "//sw/host/provisioning/orchestrator/configs/skus:emulation.hjson",
+        "//sw/host/provisioning/orchestrator/configs/skus:emulation",
     ],
     deps = [
         requirement("hjson"),
@@ -55,13 +58,8 @@ py_test(
 )
 
 # These transitions have the same effect as supplying the following flags to bazel test:
-#  --//hw/bitstream/universal:env=//hw/top_earlgrey:fpga_<fpga>_rom_with_fake_keys
-#  --//hw/bitstream/universal:otp=//hw/top_earlgrey/data/otp/emulation:otp_img_test_unlocked0_manuf_empty
-orchestrator_cw310_test_settings_transition(
-    name = "orchestrator_cw310_zip",
-    testonly = True,
-    target = "//sw/host/provisioning/orchestrator/src:orchestrator.zip",
-)
+#  --//sw/host/provisioning/orchestrator/src:env=//hw/top_earlgrey:fpga_<fpga>_rom_with_fake_keys
+#  --//sw/host/provisioning/orchestrator/src:otp=//hw/top_earlgrey/data/otp/emulation:otp_img_test_unlocked0_manuf_empty
 
 orchestrator_cw340_test_settings_transition(
     name = "orchestrator_cw340_zip",
@@ -70,13 +68,13 @@ orchestrator_cw340_test_settings_transition(
 )
 
 [
-    sh_test(
+    opentitan_sh_test(
         name = "e2e_option_flags_test_{}".format(fpga),
         timeout = "moderate",
         srcs = ["e2e_option_flags.sh"],
         data = [
             ":orchestrator_{}_zip".format(fpga),
-            "@//sw/host/provisioning/orchestrator/configs/skus:emulation.hjson",
+            "//sw/host/provisioning/orchestrator/configs/skus:emulation",
             "@python3",
         ],
         env = {
@@ -92,19 +90,18 @@ orchestrator_cw340_test_settings_transition(
         ] + [fpga],
     )
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]
 
 [
-    sh_test(
+    opentitan_sh_test(
         name = "e2e_ate_individ_test_{}".format(fpga),
         timeout = "moderate",
         srcs = ["e2e_ate_individ.sh"],
         data = [
             ":orchestrator_{}_zip".format(fpga),
-            "@//sw/host/provisioning/orchestrator/configs/skus:emulation.hjson",
+            "//sw/host/provisioning/orchestrator/configs/skus:emulation",
             "@python3",
         ],
         env = {
@@ -120,13 +117,12 @@ orchestrator_cw340_test_settings_transition(
         ] + [fpga],
     )
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]
 
 [
-    sh_test(
+    opentitan_sh_test(
         name = "e2e_{}_{}_multistage_test".format(sku, fpga),
         srcs = ["e2e_multistage.sh"],
         data = [
@@ -142,6 +138,7 @@ orchestrator_cw340_test_settings_transition(
         tags = [
             "changes_otp",
             "exclusive",
+            "fpga",
             "manuf",
         ] + [fpga] + cfg.get("tags", []) + ([
             "manual",
@@ -149,13 +146,12 @@ orchestrator_cw340_test_settings_transition(
     )
     for sku, cfg in EARLGREY_SKUS.items()
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]
 
 [
-    sh_test(
+    opentitan_sh_test(
         name = "e2e_{}_{}_test".format(sku, fpga),
         timeout = "moderate",
         srcs = ["e2e.sh"],
@@ -172,6 +168,7 @@ orchestrator_cw340_test_settings_transition(
         tags = [
             "changes_otp",
             "exclusive",
+            "fpga",
             "manuf",
         ] + [fpga] + cfg.get("tags", []) + ([
             "manual",
@@ -179,7 +176,6 @@ orchestrator_cw340_test_settings_transition(
     )
     for sku, cfg in EARLGREY_SKUS.items()
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]
@@ -195,7 +191,6 @@ orchestrator_cw340_test_settings_transition(
         ],
     )
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]
@@ -210,7 +205,6 @@ orchestrator_cw340_test_settings_transition(
         ],
     )
     for fpga in [
-        "cw310",
         "cw340",
     ]
 ]

@@ -44,7 +44,7 @@ xint | x for undefined otherwise int
 bitrange | bit number as decimal integer, or bit-range as decimal integers msb:lsb
 list | comma separated list enclosed in `[]`
 name list | comma separated list enclosed in `[]` of one or more groups that have just name and dscr keys. e.g. `{ name: "name", desc: "description"}`
-name list+ | name list that optionally contains a width
+name list+ | name list that optionally contains a width, and for split IPs an optional partition key naming the partition that owns the entry.
 parameter list | parameter list having default value optionally
 group | comma separated group of key:value enclosed in `{}`
 list of group | comma separated group of key:value enclosed in `{}` the second entry of the list is the sub group format
@@ -94,7 +94,7 @@ Key | Kind | Type | Description of Value
 --- | ---- | ---- | --------------------
 name | required | string | name of the component
 cip_id | required | int | unique comportable IP identifier
-clocking | required | list | clocking for the device
+clocking | required | list or group | clocking for the device. Non split IPs have a list. Split IPs have a dict with a list per partition.
 bus_interfaces | required | list | bus interfaces for the device
 human_name | optional | string | human-readable name of the component
 one_line_desc | optional | string | one-line description of the component
@@ -111,6 +111,7 @@ notes | optional | string | random notes
 version | optional | string | module version
 life_stage | optional | string | life stage of module
 commit_id | optional | string | commit ID of last stage sign-off
+reinit_list | optional | name list+ | list of register reinitialization inputs
 alert_list | optional | name list+ | list of peripheral alerts
 available_inout_list | optional | name list+ | list of available peripheral inouts
 available_input_list | optional | name list+ | list of available peripheral inputs
@@ -118,6 +119,7 @@ available_output_list | optional | name list+ | list of available peripheral out
 expose_reg_if | optional | python Bool | if set, expose reg interface in reg2hw signal
 interrupt_list | optional | name list+ | list of peripheral interrupts
 inter_signal_list | optional | list | list of inter-module signals
+is_split_ip | optional | python Bool | if set, this IP is split into partitions. Defaults to false.
 no_auto_alert_regs | optional | string | Set to true to suppress automatic generation of alert test registers. Defaults to true if no alert_list is present. Otherwise this defaults to false.
 no_auto_intr_regs | optional | string | Set to true to suppress automatic generation of interrupt registers. Defaults to true if no interrupt_list is present. Otherwise this defaults to false.
 param_list | optional | parameter list | list of parameters of the IP
@@ -164,6 +166,8 @@ hwext | optional | string | 'true' if the register is stored outside of the regi
 hwqe | optional | string | 'true' if hardware uses 'q' enable signal, which is latched signal of software write pulse.
 hwre | optional | string | 'true' if hardware uses 're' signal, which is latched signal of software read pulse.
 regwen | optional | string | if register is write-protected by another register, that register name should be given here. empty-string for no register write protection
+reinit | optional | string | reinit signal that restores the content of the register to its reset state, e.g., at the request of software.
+inregwen | optional | string | if the writable fields of this register are write-protected by a single-bit field *within the same register*, that field name should be given here. The named control field is stored inside the register block (even when the register is hwext) and gates the write-enable (and hence the 'qe' strobe) of all other writable fields. empty-string for no in-register write protection
 resval | optional | int | reset value of full register (default 0)
 tags | optional | string | tags for the register, following the format 'tag_name:item1:item2...'
 shadowed | optional | string | 'true' if the register is shadowed
@@ -359,6 +363,8 @@ hwext | optional | string | 'true' if the register is stored outside of the regi
 hwqe | optional | string | 'true' if hardware uses 'q' enable signal, which is latched signal of software write pulse.
 hwre | optional | string | 'true' if hardware uses 're' signal, which is latched signal of software read pulse.
 regwen | optional | string | if register is write-protected by another register, that register name should be given here. empty-string for no register write protection
+reinit | optional | string | reinit signal that restores the content of the register to its reset state, e.g., at the request of software.
+inregwen | optional | string | if the writable fields of this register are write-protected by a single-bit field *within the same register*, that field name should be given here. The named control field is stored inside the register block (even when the register is hwext) and gates the write-enable (and hence the 'qe' strobe) of all other writable fields. empty-string for no in-register write protection
 resval | optional | int | reset value of full register (default 0)
 tags | optional | string | tags for the register, following the format 'tag_name:item1:item2...'
 shadowed | optional | string | 'true' if the register is shadowed
@@ -675,12 +681,14 @@ For example, consider a module with registers in the address range `0x0` to `0x8
 * In contrast, a request to address `0x184` is mapped to address `0x84` internally which is a valid address.
   No error is returned for this request.
 
-Other error responses include for the following reasons:
+Error responses are also returned for other reasons, including the following:
 
 * TL-UL `a_opcode` illegal value
 * TL-UL writes of size smaller than register size
-  * I.e. writes of size 8b to registers > 8b will cause error (explicitly: if it has field bits within `[31:08]`)
-  * I.e. writes of size 16b to registers > 16b will cause error (explicitly: if it has field bits within `[31:16]`)
+  * Disallowing such writes makes the implementation simpler.
+  * It also strengthens the security of the system, by making it hard to use a fault injection to cause only part of a register to be updated.
+  * This can be seen with an 8b write to a register which is larger than 8 bits, or a 16b write to a register which is larger than 16 bits.
+  * The width of the register is determined by the location of its fields.
 * TL-UL writes of size smaller than 32b that are not word-aligned
   * I.e. writes of size 8b or 16b that are not to an address that is 4B aligned return in error.
 
@@ -710,6 +718,14 @@ The direction is the Verilog signal definition of `subreg` for that type.
    <td><strong>direction</strong>
    </td>
    <td><strong>description</strong>
+   </td>
+  </tr>
+  <tr>
+   <td><code>reinit_i</code>
+   </td>
+   <td>input
+   </td>
+   <td>Reinitialization input, scalar, to restore the register field its reset value.
    </td>
   </tr>
   <tr>
@@ -1057,6 +1073,37 @@ The following features are currently not implemented but might be added in the f
   This means software would first write the ones' complement of the data and only the second write would be the real data.
   This may make following bus dumps easier because the data values will be different.
 
+## Register Reinitialization
+
+A register may optionally be returned to its reset value under control of an associated input signal.
+This reinitialization takes precedence over simultaneous updates from either the bus interface or the peripheral logic in the event of a collision.
+This feature would typically be used by software to reinitialize one or more sets of registers.
+
+The list of reinitialization ports shall be described as shown below:
+```
+reinit_list: [
+  { name: "my_reinit_i", desc: "My reinit signal." }
+]
+```
+Note that all reinitialization port names must end in '_i', to conform with the comportability style guide.
+A register that must be reinitialized to its reset state by this port is then described in the follow manner:
+```hjson
+    { name:   "REGA",
+      reinit: "my_reinit_i",
+      ...register definition...
+    }
+```
+
+The value associated with the `reinit` key of a register must appear in the `reinit_list`.
+
+Reinitialization is not supported for shadowed registers, regwen registers, regwen-controlled registers or registers that have special clocking requirements (i.e., those registers that employ `sync` or `async` keys).
+
+For registers outside of the auto-generated logic (`hwext`) a reinitialization signal may be specified, and will be presented to the peripheral IP, only if one or more fields is readable by the IP (i.e., there are output signal(s), `q`, present).
+For other types of `hwext` register requiring reinitialization, the peripheral IP logic is responsible for managing that itself.
+
+It is important that this reinitialization mechanism is used sparingly, e.g. where the behavior is mandated by a standard specification.
+The asynchronous reset port `rst_ni` shall be used to put the entire IP block into a defined state.
+
 ## Generating C Header Files
 
 The register tool can be used to generate C header files.
@@ -1094,6 +1141,123 @@ For example:
 # define UART_CTRL_RXBLVL_BREAK4         1
 # define UART_CTRL_RXBLVL_BREAK8         2
 # define UART_CTRL_RXBLVL_BREAK16        3
+```
+
+## Split IPs
+
+An IP can be marked as split by setting `is_split_ip: true`.
+This assumes the IP is designed in two sv partitions `<ip>_part_primary.sv` and `<ip>_part_secondary.sv` where each partition can be instantiated in a different power domain.
+See topgen how to specify which partition is assigned to which domain.
+
+Each partition can be clocked separately.
+A split IP specifies the `clocking` as a dict per partition instead of a single list:
+
+```hjson
+clocking: {
+  primary: [
+    { clock: "clk_i", reset: "rst_ni" }
+  ]
+  secondary: [
+    { clock: "clk_aon_i", reset: "rst_aon_ni" }
+  ]
+}
+```
+
+Each partition can have its own alerts, interrupts, I/Os, wakeup or reset-request signals, inter-module connections and parameters.
+These are defined the same way as regular IPs define these.
+To assign, e.g., an alert to the secondary partition, the `partition: "secondary"` attribute must be set.
+The partition defaults to `primary` otherwise.
+All names of these elements must be unique per IP except for inter-module connections.
+The names of these connections must only be unique per partition.
+See [intra-IP connections](#intra-ip-connections) for how to connect the two partitions with each other.
+```
+alert_list: [
+  { name: "my_alert",
+    desc: "My alert in the secondary partition."
+    partition: "secondary"
+  }
+]
+```
+
+All registers, scan/DFT signals and the RACL connections are always in the primary partition only.
+
+Note that reggen internally uses the order of the specified alerts and interrupts to number the bits in their registers.
+In theory, all consumers of this data should use the reggen generated constants.
+For SW, there are header files generated.
+For RTL, reggen currently only generates an enum giving this information for alerts.
+In quite a few places, DV therefore uses hardcoded constants for interrupts.
+To avoid breaking existing code, reggen enforces that any primary interrupt/alert comes before any secondary.
+
+Parameters can be assigned additionally to both partitions by specifying `both`.
+```
+param_list: [
+  { name: "MyParam",
+    desc: "MyParam description",
+    type: "int",
+    default: "32",
+    local: "true",
+    partition: "both",
+  },
+]
+```
+
+### Intra-IP connections
+
+A split IP can define connections between the two partitions like any other IP can define inter-module connections.
+Connections between the two partitions are called intra-IP connections.
+To connect two partitions, `uni` or `req_rsp` connections can be used.
+Connections with the same name for both partitions are then automatically connected by the tooling.
+
+An example for an unidirectional connection is given below.
+Like regular inter-module signals, this requires that a struct `<ip>_intra_p2s` is defined in the IP's package.
+For bidirectional communication this must be defined twice or use `req_rsp`, see below.
+
+```
+{ struct:  "<ip>_intra_p2s",
+  type:    "uni",
+  name:    "intra_p2s",
+  act:     "req",
+  partition: "primary",
+  package: "<ip>_pkg",
+  desc:    '''
+    Primary-to-secondary partition signal.
+  '''
+},
+{ struct:  "<ip>_intra_p2s",
+  type:    "uni",
+  name:    "intra_p2s",
+  act:     "rcv",
+  partition: "secondary",
+  package: "<ip>_pkg",
+  desc:    '''
+    Primary-to-secondary partition signal.
+  '''
+},
+```
+
+For a bidirectional connection, use a `req_rsp` connection.
+This requires only two entries but is maybe a little bit less ambiguous in which direction the signals flow.
+```
+{ struct:  "<ip>_intra_hs",
+  type:    "req_rsp",
+  name:    "intra_signals",
+  act:     "req",
+  partition: "primary",
+  package: "<ip>_pkg",
+  desc:    '''
+    Intra-IP connection.
+  '''
+},
+{ struct:  "<ip>_intra_hs",
+  type:    "req_rsp",
+  name:    "intra_signals",
+  act:     "rsp",
+  partition: "secondary",
+  package: "<ip>_pkg",
+  desc:    '''
+    Intra-IP connection.
+  '''
+},
 ```
 
 ## Generating documentation

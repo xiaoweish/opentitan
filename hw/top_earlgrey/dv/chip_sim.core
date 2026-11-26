@@ -24,6 +24,7 @@ filesets:
       - lowrisc:earlgrey_dv:clkmgr_sva
       - lowrisc:earlgrey_dv:pwrmgr_sva
       - lowrisc:earlgrey_dv:rstmgr_sva
+      - lowrisc:earlgrey_dv:rv_core_ibex_sva
       - lowrisc:dv:top_earlgrey_sva
       - lowrisc:dv:top_earlgrey_xbar_main_bind
       - lowrisc:dv:top_earlgrey_xbar_peri_bind
@@ -32,7 +33,6 @@ filesets:
       - lowrisc:dv:sim_sram
       - lowrisc:dv:sw_test_status
       - lowrisc:dv:sw_logger_if
-      - lowrisc:earlgrey_dv:flash_ctrl_bkdr_util
       - lowrisc:dv:rom_ctrl_bkdr_util
       - lowrisc:dv:sram_ctrl_bkdr_util
       - lowrisc:dv_dpi_c:gpiodpi
@@ -42,6 +42,8 @@ filesets:
       - lowrisc:dv_dpi_c:usbdpi
       - lowrisc:dv_dpi_sv:usbdpi
       - lowrisc:dv:usb20_usbdpi
+      - lowrisc:dv:kmac_app_agent
+      - lowrisc:dv:rom_ctrl_ifs
     files:
       - tb/chip_hier_macros.svh: {is_include_file: true}
       - autogen/tb__xbar_connect.sv: {is_include_file: true}
@@ -62,6 +64,8 @@ targets:
       - tool_veriblelint ? (files_veriblelint_waiver)
       - files_rtl
       - files_dv
+    flags:
+      chip_level: true
 
   sim:
     <<: *default_target

@@ -12,7 +12,7 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   // Write logs from sw test to separate log file as well, in addition to the simulator log file.
   bit                 write_sw_logs_to_file = 1'b1;
 
-  // use spi or backdoor to load bootstrap on the next boot
+  // If true, load bootstrap using SPI on the next boot. If false, load it using a backdoor.
   bit                 use_spi_load_bootstrap = 0;
 
   // skip ROM backdoor loading (when using ROM macro block)
@@ -24,15 +24,8 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   // Indicates which clock source to use for chip simulations.
   chip_clock_source_e   chip_clock_source;
 
-  // Indicates which JTAG to mux on the pads, if any
-  chip_jtag_tap_e       select_jtag = JtagTapNone;
-
   // Memory backdoor util instances for all memory instances in the chip.
   mem_bkdr_util mem_bkdr_util_h[chip_mem_e];
-
-  // If this is true, the environment will connect DMI over JTAG. If this is enabled through a
-  // plusarg, the test calls set_use_jtag_dmi() to set this bit as part of the build phase.
-  bit use_jtag_dmi = 0;
 
   // Creator SW config region in OTP that holds the AST config data. Randomized for open source.
   //
@@ -45,11 +38,6 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   // In closed source, tests can modify this data directly in the extended sequence's dut_init(),
   // before invoking super.dut_init(), or any other suitable place.
   rand uint creator_sw_cfg_ast_cfg_data[ast_pkg::AstRegsNum];
-
-  // sw related
-  // In OpenTitan, the same SW test image can be built for DV, Verilator and FPGA. SW build for
-  // other platforms can be run on DV as well. We allow that by specifying the SW build device.
-  string sw_build_device = "sim_dv";
 
   // Types of SW images used in the test.
   //
@@ -82,6 +70,12 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   ast_ext_clk_vif    ast_ext_clk_vif;
   usb20_vif          usb20_vif;
 
+  // Number of Virtual Targets that each I3C instance implements, out of the `I3cMaxTargets` that
+  // the CSRs describe. `chip_base_test` fills these from the elaborated top-level parameters
+  // before the RAL is built, because they may differ between the instances.
+  uint i3c0_num_targets;
+  uint i3c1_num_targets;
+
   // Number of RAM tiles for each RAM instance.
   uint num_ram_main_tiles;
   uint num_ram_ret_tiles;
@@ -92,10 +86,9 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   rand spi_agent_cfg        m_spi_device_agent_cfgs[NUM_SPI_HOSTS];
   rand jtag_riscv_agent_cfg m_jtag_riscv_agent_cfg;
   rand jtag_agent_cfg       m_jtag_agent_cfg;
+  rand jtag_dtm_reg_block   m_jtag_dtm_ral;
   rand spi_agent_cfg        m_spi_host_agent_cfg;
-  pwm_monitor_cfg           m_pwm_monitor_cfg[NUM_PWM_CHANNELS];
   rand i2c_agent_cfg        m_i2c_agent_cfgs[NUM_I2CS];
-  rand pattgen_agent_cfg    m_pattgen_agent_cfg;
 
   // JTAG DMI register model
   rand jtag_dmi_reg_block jtag_dmi_ral;
@@ -128,18 +121,26 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   // and skip cpu_init in chip_sw_base_vseq::body
   bit early_cpu_init = 0;
 
+  // An env_cfg for a passive bound-in rom_ctrl environment
+  rom_ctrl_env_pkg::rom_ctrl_env_cfg m_rom_ctrl_env_cfg;
+
   // NOTE: The clk_freq_mhz variable created in the base class was meant to be used by clk_rst_vif
   // interface that is passed by default by the testbench (retrieved by dv_base_env class). It was
   // meant for a CIP-compliant testbench to drive the clock and reset to the DUT. The chip level
   // testbench reuses the CIP framework, but is not exactly CIP-compliant. It uses chip_vif.por_n_if
-  // to drive the reset and chip_vif.ext_clk_if to drive the external clock, only if external clock
-  // source is required for the test. The clk_rst_vif is a passive interface which monitors them.
+  // and chip_vif.pora_n_if to drive the reset and chip_vif.ext_clk_if to drive the external clock,
+  // only if external clock source is required for the test. The clk_rst_vif is a passive interface
+  // which monitors them.
   constraint clk_freq_mhz_c {
     clk_freq_mhz inside {ChipClockSourceExternal48Mhz, ChipClockSourceExternal96Mhz};
     foreach (clk_freqs_mhz[i]) clk_freqs_mhz[i] == clk_freq_mhz;
   }
 
-  `uvm_object_new
+  function new (string name = "");
+    super.new(name);
+    m_rom_ctrl_env_cfg = rom_ctrl_env_pkg::rom_ctrl_env_cfg::type_id::create("m_rom_ctrl_env_cfg");
+    m_rom_ctrl_env_cfg.set_is_active(1'b0);
+  endfunction
 
   `uvm_object_param_utils_begin(chip_env_cfg#(RAL_T))
     `uvm_field_object(m_jtag_riscv_agent_cfg, UVM_DEFAULT)
@@ -149,18 +150,18 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   `uvm_object_utils_end
 
 
-  virtual function void initialize(bit [TL_AW-1:0] csr_base_addr = '1);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
     list_of_alerts = chip_common_pkg::LIST_OF_ALERTS;
     is_chip = 1;
 
     // No need to cover all kinds of integrity errors as they are tested in block-level.
     en_tl_intg_err_cov = 0;
 
-    // Alert_esc_agent does not support ping timeout check in chip-level.
+    // alert_agent does not support ping timeout check in chip-level.
     // User can read `loc_alert_cause` to check ping timeout.
     en_scb_ping_chk = 0;
 
-    super.initialize(csr_base_addr);
+    super.initialize(inherit_ral_models);
     `uvm_info(`gfn, $sformatf("ral_model_names: %0p", ral_model_names), UVM_LOW)
 
     // Set the a_source width limitation for the TL agent hooked up to the CPU cored port.
@@ -188,21 +189,11 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
       m_i2c_agent_cfgs[i] = i2c_agent_cfg::type_id::create($sformatf("m_i2c_agent_cfg%0d", i));
     end
 
-    // create pattgen agent config obj
-    m_pattgen_agent_cfg = pattgen_agent_cfg::type_id::create("m_pattgen_agent_cfg");
-    m_pattgen_agent_cfg.if_mode = Device;
-
     // create jtag agent config obj
     m_jtag_riscv_agent_cfg = jtag_riscv_agent_cfg::type_id::create("m_jtag_riscv_agent_cfg");
 
     // create spi agent config obj
     m_spi_host_agent_cfg = spi_agent_cfg::type_id::create("m_spi_host_agent_cfg");
-
-    // create pwm monitor config obj
-    foreach (m_pwm_monitor_cfg[i]) begin
-      m_pwm_monitor_cfg[i] = pwm_monitor_cfg::type_id::create($sformatf("m_pwm_monitor%0d_cfg", i));
-      m_pwm_monitor_cfg[i].is_active = 0;
-    end
 
     // By default, assume these OTP image paths.
     // A customized OTP image may be specified loaded via the `sw_images` plusarg.
@@ -223,7 +214,6 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
 
     // Create the JTAG RV debugger instance.
     debugger = jtag_rv_debugger::type_id::create("debugger");
-    debugger.set_cfg(m_jtag_agent_cfg);
     debugger.num_harts = rv_dm_reg_pkg::NrHarts;
     debugger.num_triggers = 4;  // TODO: wire this from `top_earlgrey_pkg`.
 
@@ -237,17 +227,30 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
     num_ram_main_tiles = 1;
     num_ram_ret_tiles = 1;
     num_otbn_dmem_tiles = 1;
+
+    // Copy handles to rom_ctrl's register blocks into its block-level environment config
+    m_rom_ctrl_env_cfg.ral_models["rom_ctrl_regs_reg_block"] = ral.rom_ctrl_regs;
+    m_rom_ctrl_env_cfg.ral_models["rom_ctrl_rom_reg_block"] = ral.rom_ctrl_rom;
+
+    // Set up the config for the bound-in rom_ctrl environment, passing inherit_ral_models=1 so that
+    // it uses the register blocks whose handles we just copied.
+    m_rom_ctrl_env_cfg.initialize(1'b1);
   endfunction
 
-  // Set the use_jtag_dmi field to be true, which will cause the chip environment to run a DMI agent
-  // over a JTAG connection.
-  //
-  // This should be called as part of build_phase in the test, before build_phase for the
-  // environment runs.
-  function void set_use_jtag_dmi();
-    if (this.use_jtag_dmi) return;
+  function void post_randomize();
+    super.post_randomize();
+    // The lockstep of the CHERIoT memory subsystem compares the data port's A channel also while
+    // a_valid is low, so the stub CPU must not drive X on it then.
+    m_tl_agent_cfg.invalidate_a_x = 1'b0;
+  endfunction
 
-    this.use_jtag_dmi = 1;
+  // Configure the environment to run a DMI agent over a JTAG connection.
+  //
+  // To enable DMI over JTAG, the testbench or test must call this function before the chip
+  // environment's build_phase.
+  function void set_use_jtag_dmi();
+    if (m_jtag_riscv_agent_cfg.use_jtag_dmi) return;
+
     m_jtag_riscv_agent_cfg.use_jtag_dmi = 1;
 
     // Both, the regs only supports 1 outstanding.
@@ -258,15 +261,20 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
     m_jtag_agent_cfg.is_active = 1'b1;
     m_jtag_agent_cfg.ir_len = JTAG_IR_LEN;
 
-    // Set the 'correct' IDCODE register value to the JTAG DTM RAL.
-    m_jtag_agent_cfg.jtag_dtm_ral.idcode.set_reset(RV_DM_JTAG_IDCODE);
+    // Create a JTAG DTM RAL and give it the right IDCODE register value.
+    m_jtag_dtm_ral = create_jtag_dtm_reg_block("m_jtag_dtm_ral");
+    m_jtag_dtm_ral.idcode.set_reset(RV_DM_JTAG_IDCODE);
+
     m_jtag_riscv_agent_cfg.m_jtag_agent_cfg = m_jtag_agent_cfg;
 
     // Create the DMI register block. Because use_jtag_dmi was false at the start of the function,
     // we know it is currently null.
     if (jtag_dmi_ral != null) `uvm_fatal(`gfn, "jtag_dmi_ral unexpectedly set")
 
-    jtag_dmi_ral = create_jtag_dmi_reg_block(m_jtag_riscv_agent_cfg.m_jtag_agent_cfg);
+    jtag_dmi_ral = create_jtag_dmi_reg_block("jtag_dmi_ral",
+                                             m_jtag_agent_cfg,
+                                             m_jtag_dtm_ral.dmi,
+                                             m_jtag_dtm_ral.dtmcs);
 
     // Fix the reset values of these fields based on our design.
     `uvm_info(`gfn, "Fixing reset values in jtag_dmi_ral", UVM_LOW)
@@ -283,16 +291,22 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
     jtag_dmi_ral.sbcs.sbasize.set_reset(32);
     apply_jtag_dmi_ral_csr_excl();
 
-    // Finally, tell the debugger (which should already exist) about the register block we just
-    // created.
+    // Finally, tell the debugger (which should already exist) about the JTAG agent config and
+    // the register block we just created.
+    debugger.set_cfg(m_jtag_agent_cfg);
     debugger.set_ral(jtag_dmi_ral);
   endfunction
 
   // Disable functional coverage of comportable IP-specific specialized registers.
   // Chip level testbench does not sample these coverpoints.
   protected virtual function void pre_build_ral_settings(dv_base_reg_block ral);
+    RAL_T chip_ral;
     super.pre_build_ral_settings(ral);
     ral.set_en_dv_reg_cov(0);
+    // sram_ctrl_meta.ram is not on the main XBAR - it is only reachable via
+    // the cheriot_mem_sys.revbm port, which is already mapped at the same address.
+    // Registering both causes a UVM_WARNING (overlap) that fails the test.
+    if ($cast(chip_ral, ral)) chip_ral.create_sram_ctrl_meta_ram = 1'b0;
   endfunction
 
   // Apply RAL fixes before it is locked.
@@ -307,6 +321,43 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
     chip_ral.rv_dm_mem.get_registers(regs);
     foreach (regs[i]) begin
       regs[i].clear_hdl_path("ALL");
+    end
+
+    // Accesses to rv_dm's debug memory window land on a single TL device port, which passes both
+    // the CSRs and the debug ROM straight to dm_top without distinguishing a read from a fetch.
+    // There is thus nothing that stops a fetch from the CSRs in that window. This matches what
+    // rv_dm_env_cfg does for the block-level environment.
+    chip_ral.rv_dm_mem.set_allows_csr_fetch(1'b1);
+
+    // Each I3C instance may implement fewer Virtual Targets than the CSRs describe.
+    set_i3c_absent_targ_resets(chip_ral.i3c0, i3c0_num_targets);
+    set_i3c_absent_targ_resets(chip_ral.i3c1, i3c1_num_targets);
+  endfunction
+
+  // Align the RAL with the Virtual Targets that an I3C instance does not implement.
+  //
+  // The CSRs describe the Tx buffer and Tx descriptor queue state and free levels of all
+  // `I3cMaxTargets` Virtual Targets, and their reset values derive from the default apportioning
+  // of the message buffer. `i3c_buffer` initializes every pointer to that value, so the state of
+  // the Virtual Targets that the instance does implement can be checked after reset. For the
+  // remaining Virtual Targets, `i3c_core` ties the register view of that state off
+  // (`gen_no_targ_tx`), so they read as zero instead. Adjust their reset values here rather than
+  // excluding the registers, which keeps them checked; an hjson tag could not do this, because it
+  // applies to every instance of a multireg.
+  protected virtual function void set_i3c_absent_targ_resets(dv_base_reg_block i3c_ral,
+                                                             uint              num_targets);
+    string state_regs[$] = {"targ_txbuf_state", "targ_txdesc_state", "targ_tx_queue_status_level"};
+    `DV_CHECK_LE_FATAL(num_targets, I3cMaxTargets, i3c_ral.get_full_name())
+    foreach (state_regs[i]) begin
+      for (uint t = num_targets; t < I3cMaxTargets; t++) begin
+        string        reg_name = $sformatf("%0s_%0d", state_regs[i], t);
+        uvm_reg       rg       = i3c_ral.get_reg_by_name(reg_name);
+        uvm_reg_field flds[$];
+        `DV_CHECK_FATAL(rg != null, $sformatf("%0s has no register %0s", i3c_ral.get_full_name(),
+                                              reg_name))
+        rg.get_fields(flds);
+        foreach (flds[f]) flds[f].set_reset(0);
+      end
     end
   endfunction
 
@@ -398,7 +449,8 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
   // attached to the SW image. They can be used to treat the SW image in a specific way. The flag
   // "signed" for example, is used to set the SW image extension correctly. The flag "test_in_rom"
   // is used to indicate a test runs directly out of ROM instead of flash.
-  virtual function void parse_sw_images_string(string sw_images_string);
+  virtual function void parse_sw_images_string(string sw_build_device,
+                                               string sw_images_string);
     string sw_images_split[$];
 
     // Split sw_images with space.
@@ -425,11 +477,11 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
         sw_image_flags[sw_type] = sw_image_fields[2:$];
       end
     end
-    resolve_sw_image_paths();
+    resolve_sw_image_paths(sw_build_device);
   endfunction
 
   // Finalize the SW image paths, once all SW image settings are done.
-  virtual function void resolve_sw_image_paths();
+  virtual function void resolve_sw_image_paths(string sw_build_device);
     foreach (sw_images[i]) begin
       if ("prebuilt" inside {sw_image_flags[i]}) begin
         sw_images[i] = $sformatf("%0s", sw_images[i]);
@@ -468,13 +520,14 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
           // A flash image could be signed, and if it is, Bazel will attach a
           // suffix to the image name.
           if ("signed" inside {sw_image_flags[i]}) begin
-            // Options match DEFAULT_SIGNING_KEYS in `rules/opentitan/keyutils.bzl`.
-            if ("fake_ecdsa_dev_key_0" inside {sw_image_flags[i]}) begin
-              sw_images[i] = $sformatf("%0s.fake_ecdsa_dev_key_0.signed", sw_images[i]);
-            end else if ("fake_ecdsa_prod_key_0" inside {sw_image_flags[i]}) begin
-              sw_images[i] = $sformatf("%0s.fake_ecdsa_prod_key_0.signed", sw_images[i]);
-            end else if ("fake_ecdsa_test_key_0" inside {sw_image_flags[i]}) begin
-              sw_images[i] = $sformatf("%0s.fake_ecdsa_test_key_0.signed", sw_images[i]);
+            // Options match SILICON_CREATOR_KEYS / ECDSA_ONLY_KEY_STRUCTS in
+            // `rules/opentitan/keyutils.bzl`.
+            if ("dev_key_0" inside {sw_image_flags[i]}) begin
+              sw_images[i] = $sformatf("%0s.dev_key_0.signed", sw_images[i]);
+            end else if ("prod_key_0" inside {sw_image_flags[i]}) begin
+              sw_images[i] = $sformatf("%0s.prod_key_0.signed", sw_images[i]);
+            end else if ("test_key_0" inside {sw_image_flags[i]}) begin
+              sw_images[i] = $sformatf("%0s.test_key_0.signed", sw_images[i]);
             end else if ("fake_rsa_dev_key_0" inside {sw_image_flags[i]}) begin
               sw_images[i] = $sformatf("%0s.fake_rsa_dev_key_0.signed", sw_images[i]);
             end else if ("fake_rsa_prod_key_0" inside {sw_image_flags[i]}) begin
@@ -487,7 +540,10 @@ class chip_env_cfg #(type RAL_T = chip_ral_pkg::chip_reg_block) extends cip_base
             end
           end
         end else if (i == SwTypeOtp) begin
-          otp_images[OtpTypeCustom] = $sformatf("%0s.24.vmem", sw_images[i]);
+          // otp_image()'s RRAM-native output (see rules/otp.bzl's `rram_otp` output group,
+          // fetched by build_sw_collateral_for_sim.py) - rram_ctrl_otp_bkdr_util only
+          // understands that layout, not the native ".24.vmem".
+          otp_images[OtpTypeCustom] = $sformatf("%0s.128.vmem", sw_images[i]);
         end else if (i == SwTypeDebug) begin
           sw_images[i] = $sformatf("%0s_%0s", sw_images[i], sw_build_device);
         end

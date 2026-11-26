@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "sw/device/lib/base/hardened.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/silicon_creator/lib/base/util.h"
 #include "sw/device/silicon_creator/lib/cert/cbor.h"
@@ -105,6 +106,8 @@ enum cwt_cert_expectations {
                                   kDiceCwtCoseSign1IdSizeBytes,
 };
 
+/* clang-format off */
+
 // Reusable buffer for checking cose key identity.
 static char expected_cose_key_id[kDiceCwtCoseKeyIdSizeBytes] = {
     0x22,                                 // mapKey -3 (y-coord)
@@ -119,6 +122,8 @@ static char expected_cose_sign1_id[kDiceCwtCoseSign1IdSizeBytes] = {
     // Remaining bytes will be filled during check.
 };
 
+/* clang-format on */
+
 // Reusable buffer for generating Configuration Descriptor
 static uint8_t config_desc_buf[kConfigDescBuffSize] = {0};
 // a0    # map(0)
@@ -131,7 +136,12 @@ static ecdsa_p256_signature_t curr_tbs_signature = {.r = {0}, .s = {0}};
 #define CWT_PROFILE_NAME "android.16"
 
 static uint8_t get_chip_mode_cdi0(void) {
-  return (lifecycle_is_prod() ? kDiceModeNormal : kDiceModeDebug);
+  hardened_bool_t is_prod = lifecycle_is_prod();
+  if (launder32(is_prod) != kHardenedBoolTrue) {
+    return kDiceModeDebug;
+  }
+  HARDENED_CHECK_EQ(is_prod, kHardenedBoolTrue);
+  return kDiceModeNormal;
 }
 
 static uint8_t get_chip_mode_cdi1(owner_app_domain_t key_domain) {
@@ -216,6 +226,7 @@ rom_error_t dice_uds_tbs_cert_build(
 rom_error_t dice_cdi_0_cert_build(hmac_digest_t *rom_ext_measurement,
                                   uint32_t rom_ext_security_version,
                                   cert_key_id_pair_t *key_ids,
+                                  ecdsa_p256_public_key_t *uds_pubkey,
                                   ecdsa_p256_public_key_t *cdi_0_pubkey,
                                   uint8_t *cert, size_t *cert_size) {
   // Build Subject public key structure
@@ -289,8 +300,14 @@ rom_error_t dice_cdi_0_cert_build(hmac_digest_t *rom_ext_measurement,
   // Obtain digest & sign
   hmac_digest_t tbs_digest;
   hmac_sha256(cert, cdi0_entry_input_size, &tbs_digest);
-  HARDENED_RETURN_IF_ERROR(
-      otbn_boot_attestation_endorse(&tbs_digest, &curr_tbs_signature));
+
+  ecdsa_p256_public_key_t uds_pubkey_le = *uds_pubkey;
+  util_reverse_bytes(uds_pubkey_le.x, sizeof(uds_pubkey_le.x));
+  util_reverse_bytes(uds_pubkey_le.y, sizeof(uds_pubkey_le.y));
+
+  HARDENED_RETURN_IF_ERROR(otbn_boot_attestation_endorse(
+      &tbs_digest, &curr_tbs_signature, &uds_pubkey_le));
+
   util_p256_signature_le_to_be_convert(curr_tbs_signature.r,
                                        curr_tbs_signature.s);
 
@@ -305,8 +322,7 @@ rom_error_t dice_cdi_0_cert_build(hmac_digest_t *rom_ext_measurement,
 
   // Save the CDI_0 private key to OTBN DMEM so it can endorse the next stage.
   HARDENED_RETURN_IF_ERROR(otbn_boot_attestation_key_save(
-      kDiceKeyCdi0.keygen_seed_idx, kDiceKeyCdi0.type,
-      *kDiceKeyCdi0.keymgr_diversifier));
+      kDiceKeyCdi0.keygen_seed_idx, *kDiceKeyCdi0.keymgr_dpe_diversifier));
   return kErrorOk;
 }
 
@@ -314,6 +330,7 @@ rom_error_t dice_cdi_1_cert_build(
     hmac_digest_t *owner_measurement, hmac_digest_t *owner_manifest_measurement,
     hmac_digest_t *owner_history_hash, uint32_t owner_security_version,
     owner_app_domain_t key_domain, cert_key_id_pair_t *key_ids,
+    ecdsa_p256_public_key_t *cdi_0_pubkey,
     ecdsa_p256_public_key_t *cdi_1_pubkey, uint8_t *cert, size_t *cert_size) {
   // TODO: The ownership history is currently not included in the CWT
   // certificate.
@@ -388,8 +405,14 @@ rom_error_t dice_cdi_1_cert_build(
   // Obtain digest & sign
   hmac_digest_t tbs_digest;
   hmac_sha256(cert, cdi1_entry_input_size, &tbs_digest);
-  HARDENED_RETURN_IF_ERROR(
-      otbn_boot_attestation_endorse(&tbs_digest, &curr_tbs_signature));
+
+  ecdsa_p256_public_key_t cdi_0_pubkey_le = *cdi_0_pubkey;
+  util_reverse_bytes(cdi_0_pubkey_le.x, sizeof(cdi_0_pubkey_le.x));
+  util_reverse_bytes(cdi_0_pubkey_le.y, sizeof(cdi_0_pubkey_le.y));
+
+  HARDENED_RETURN_IF_ERROR(otbn_boot_attestation_endorse(
+      &tbs_digest, &curr_tbs_signature, &cdi_0_pubkey_le));
+
   util_p256_signature_le_to_be_convert(curr_tbs_signature.r,
                                        curr_tbs_signature.s);
 
@@ -404,8 +427,7 @@ rom_error_t dice_cdi_1_cert_build(
 
   // Save the CDI_1 private key to OTBN DMEM so it can endorse the next stage.
   HARDENED_RETURN_IF_ERROR(otbn_boot_attestation_key_save(
-      kDiceKeyCdi1.keygen_seed_idx, kDiceKeyCdi1.type,
-      *kDiceKeyCdi1.keymgr_diversifier));
+      kDiceKeyCdi1.keygen_seed_idx, *kDiceKeyCdi1.keymgr_dpe_diversifier));
 
   return kErrorOk;
 }

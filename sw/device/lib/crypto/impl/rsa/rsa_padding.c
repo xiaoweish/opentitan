@@ -9,52 +9,12 @@
 #include "sw/device/lib/base/math.h"
 #include "sw/device/lib/base/random_order.h"
 #include "sw/device/lib/crypto/drivers/entropy.h"
-#include "sw/device/lib/crypto/drivers/hmac.h"
-#include "sw/device/lib/crypto/drivers/kmac.h"
 #include "sw/device/lib/crypto/drivers/rv_core_ibex.h"
+#include "sw/device/lib/crypto/impl/hash.h"
 #include "sw/device/lib/crypto/include/integrity.h"
 
 // Module ID for status codes.
 #define MODULE_ID MAKE_MODULE_ID('r', 'p', 'a')
-
-/**
- * Digest identifiers for different hash functions (little-endian).
- *
- * See Note 1 in RFC 8017.
- */
-static const uint8_t kSha256DigestIdentifier[] = {
-    0x20, 0x04, 0x00, 0x05, 0x01, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x31, 0x30,
-};
-static const uint8_t kSha384DigestIdentifier[] = {
-    0x30, 0x04, 0x00, 0x05, 0x02, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x41, 0x30,
-};
-static const uint8_t kSha512DigestIdentifier[] = {
-    0x40, 0x04, 0x00, 0x05, 0x03, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x51, 0x30,
-};
-/*
- * SHA-3 digest identifiers adapted from the SHA-2 identifers based on the
- * algorithm identifiers on
- * https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration
- */
-static const uint8_t kSha3_224DigestIdentifier[] = {
-    0x1c, 0x04, 0x00, 0x05, 0x07, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x2d, 0x30,
-};
-static const uint8_t kSha3_256DigestIdentifier[] = {
-    0x20, 0x04, 0x00, 0x05, 0x08, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x31, 0x30,
-};
-static const uint8_t kSha3_384DigestIdentifier[] = {
-    0x30, 0x04, 0x00, 0x05, 0x09, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x41, 0x30,
-};
-static const uint8_t kSha3_512DigestIdentifier[] = {
-    0x40, 0x04, 0x00, 0x05, 0x0a, 0x02, 0x04, 0x03, 0x65, 0x01,
-    0x48, 0x86, 0x60, 0x09, 0x06, 0x0d, 0x30, 0x51, 0x30,
-};
 
 /**
  * Get the length of the DER encoding for the given hash function's digests.
@@ -67,40 +27,23 @@ static const uint8_t kSha3_512DigestIdentifier[] = {
  * @param OTCRYPTO_BAD_ARGS if the hash function is not valid, otherwise OK.
  */
 OT_WARN_UNUSED_RESULT
-static status_t digest_info_length_get(const otcrypto_hash_mode_t hash_mode,
-                                       size_t *len) {
+static status_t digest_info_length_get(
+    const otcrypto_hash_digest_t message_digest, size_t *len) {
   *len = 0;
-  switch (hash_mode) {
-    case kOtcryptoHashModeSha256:
-      *len = sizeof(kSha256DigestIdentifier) + kHmacSha256DigestBytes;
-      break;
-    case kOtcryptoHashModeSha384:
-      *len = sizeof(kSha384DigestIdentifier) + kHmacSha384DigestBytes;
-      break;
-    case kOtcryptoHashModeSha512:
-      *len = sizeof(kSha512DigestIdentifier) + kHmacSha512DigestBytes;
-      break;
-    case kOtcryptoHashModeSha3_224:
-      *len = sizeof(kSha3_224DigestIdentifier) + kKmacSha3224DigestBytes;
-      break;
-    case kOtcryptoHashModeSha3_256:
-      *len = sizeof(kSha3_256DigestIdentifier) + kKmacSha3256DigestBytes;
-      break;
-    case kOtcryptoHashModeSha3_384:
-      *len = sizeof(kSha3_384DigestIdentifier) + kKmacSha3384DigestBytes;
-      break;
-    case kOtcryptoHashModeSha3_512:
-      *len = sizeof(kSha512DigestIdentifier) + kKmacSha3512DigestBytes;
-      break;
-    default:
-      // Unsupported or unrecognized hash function.
-      return OTCRYPTO_BAD_ARGS;
-  };
+  hash_info_t info;
+  HARDENED_TRY(hash_info_get(message_digest.mode, &info));
+  if (info.der_oid == NULL ||
+      (info.digest_wordlen != 0 && message_digest.len == 0)) {
+    // Unsupported or unrecognized hash function.
+    return OTCRYPTO_BAD_ARGS;
+  }
+  if (info.digest_wordlen == 0) {
+    *len = message_digest.len;
+  } else {
+    *len = info.der_oid_len + message_digest.len * sizeof(uint32_t);
+    HARDENED_CHECK_NE(*len, 0);
+  }
 
-  // Check if the length was set in the switch case statements.
-  HARDENED_CHECK_NE(*len, 0);
-
-  // Unreachable.
   return OTCRYPTO_OK;
 }
 
@@ -122,61 +65,31 @@ static status_t digest_info_length_get(const otcrypto_hash_mode_t hash_mode,
 OT_WARN_UNUSED_RESULT
 static status_t digest_info_write(const otcrypto_hash_digest_t message_digest,
                                   uint32_t *encoding) {
-  size_t digest_wordlen = 0;
-  switch (message_digest.mode) {
-    case kOtcryptoHashModeSha256:
-      digest_wordlen = kHmacSha256DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha256DigestIdentifier,
-             sizeof(kSha256DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha384:
-      digest_wordlen = kHmacSha384DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha384DigestIdentifier,
-             sizeof(kSha384DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha512:
-      digest_wordlen = kHmacSha512DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha512DigestIdentifier,
-             sizeof(kSha512DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha3_224:
-      digest_wordlen = kKmacSha3224DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha3_224DigestIdentifier,
-             sizeof(kSha3_224DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha3_256:
-      digest_wordlen = kKmacSha3256DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha3_256DigestIdentifier,
-             sizeof(kSha3_256DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha3_384:
-      digest_wordlen = kKmacSha3384DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha3_384DigestIdentifier,
-             sizeof(kSha3_384DigestIdentifier));
-      break;
-    case kOtcryptoHashModeSha3_512:
-      digest_wordlen = kKmacSha3512DigestWords;
-      memcpy(encoding + digest_wordlen, &kSha3_512DigestIdentifier,
-             sizeof(kSha3_512DigestIdentifier));
-      break;
-    default:
-      // Unsupported or unrecognized hash function.
-      return OTCRYPTO_BAD_ARGS;
-  };
-  if (launder32(message_digest.len) != digest_wordlen) {
+  hash_info_t info;
+  HARDENED_TRY(hash_info_get(message_digest.mode, &info));
+  if (info.der_oid == NULL) {
+    // Unsupported or unrecognized hash function.
     return OTCRYPTO_BAD_ARGS;
   }
-  HARDENED_CHECK_EQ(message_digest.len, digest_wordlen);
+  size_t digest_bytelen = message_digest.len;
+  if (info.digest_wordlen != 0) {
+    if (launderw(message_digest.len) != launderw(info.digest_wordlen)) {
+      return OTCRYPTO_BAD_ARGS;
+    }
+    HARDENED_CHECK_EQ(message_digest.len, info.digest_wordlen);
+    digest_bytelen = message_digest.len * sizeof(uint32_t);
+  }
+
+  uint8_t *encoding_bytes = (uint8_t *)encoding;
+  memcpy(encoding_bytes + digest_bytelen, info.der_oid, info.der_oid_len);
 
   // Copy the digest into the encoding, reversing the order of bytes.
+  const uint8_t *digest_bytes = (const uint8_t *)message_digest.data;
   size_t i;
-  for (i = 0; launder32(i) < ceil_div(message_digest.len, 2); i++) {
-    encoding[i] =
-        __builtin_bswap32(message_digest.data[message_digest.len - 1 - i]);
-    encoding[message_digest.len - 1 - i] =
-        __builtin_bswap32(message_digest.data[i]);
+  for (i = 0; launder32(i) < digest_bytelen; i++) {
+    encoding_bytes[i] = digest_bytes[digest_bytelen - 1 - i];
   }
-  HARDENED_CHECK_EQ(i, ceil_div(message_digest.len, 2));
+  HARDENED_CHECK_EQ(i, digest_bytelen);
 
   return OTCRYPTO_OK;
 }
@@ -197,9 +110,9 @@ status_t rsa_padding_pkcs1v15_encode(
 
   // Get the length of the digest info (called T in the RFC).
   size_t tlen;
-  HARDENED_TRY(digest_info_length_get(message_digest.mode, &tlen));
+  HARDENED_TRY(digest_info_length_get(message_digest, &tlen));
 
-  if (tlen + 3 + 8 >= encoded_message_bytelen) {
+  if (encoded_message_bytelen < 11 || tlen > encoded_message_bytelen - 11) {
     // Invalid encoded message length/hash function combination; the RFC
     // specifies that the 0xff padding must be at least 8 octets.
     return OTCRYPTO_BAD_ARGS;
@@ -223,7 +136,7 @@ status_t rsa_padding_pkcs1v15_verify(
                                            expected_encoded_message));
 
   // Compare with the expected value.
-  *result = hardened_memeq(encoded_message, expected_encoded_message,
+  *result = hardened_memeq(expected_encoded_message, encoded_message,
                            ARRAYSIZE(expected_encoded_message));
   // Clear the register file in order to ensure we clear any kHardenedBoolTrue
   // value in there
@@ -244,50 +157,22 @@ status_t rsa_padding_pkcs1v15_verify(
 OT_WARN_UNUSED_RESULT
 static status_t digest_wordlen_get(otcrypto_hash_mode_t hash_mode,
                                    size_t *num_words) {
-  *num_words = 0;
-  otcrypto_hash_mode_t hash_mode_used = launder32(0);
-  switch (hash_mode) {
-    case kOtcryptoHashModeSha3_224:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha3_224;
-      *num_words = 224 / 32;
-      break;
-    case kOtcryptoHashModeSha256:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha256;
-      *num_words = 256 / 32;
-      break;
-    case kOtcryptoHashModeSha3_256:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha3_256;
-      *num_words = 256 / 32;
-      break;
-    case kOtcryptoHashModeSha384:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha384;
-      *num_words = 384 / 32;
-      break;
-    case kOtcryptoHashModeSha3_384:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha3_384;
-      *num_words = 384 / 32;
-      break;
-    case kOtcryptoHashModeSha512:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha512;
-      *num_words = 512 / 32;
-      break;
-    case kOtcryptoHashModeSha3_512:
-      hash_mode_used = launder32(hash_mode_used) | kOtcryptoHashModeSha3_512;
-      *num_words = 512 / 32;
-      break;
-    default:
-      return OTCRYPTO_BAD_ARGS;
+  hash_info_t info;
+  HARDENED_TRY(hash_info_get(hash_mode, &info));
+  if (info.der_oid == NULL || info.digest_wordlen == 0) {
+    // Unsupported or unrecognized hash function.
+    // COVERAGE (MISSING) We do not cover bad padding modes.
+    return OTCRYPTO_BAD_ARGS;
   }
-  HARDENED_CHECK_GT(num_words, 0);
-  HARDENED_CHECK_EQ(launder32(hash_mode_used), hash_mode);
-
+  *num_words = info.digest_wordlen;
+  HARDENED_CHECK_GT(*num_words, 0);
   return OTCRYPTO_OK;
 }
 
 /**
- * Run an iteration of a hash function using the HMAC or KMAC driver.
+ * Run an iteration of a hash function using the streaming hash interface.
  *
- * Only supports fixed-length hash functions (SHA2 or SHA3), not XOFs.
+ * Only supports SHA-1 and SHA-2 hash functions, not SHA-3 or XOFs.
  *
  * It is the caller's responsibility to ensure there is enough space allocated
  * at `digest` to hold the result.
@@ -303,35 +188,8 @@ static status_t hash(otcrypto_hash_mode_t hash_mode, const uint8_t *message,
                      size_t message_len, uint32_t *digest) {
   otcrypto_const_byte_buf_t message_buf =
       OTCRYPTO_MAKE_BUF(otcrypto_const_byte_buf_t, message, message_len);
-  switch (launder32(hash_mode)) {
-    case kOtcryptoHashModeSha256:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha256);
-      return hmac_hash_sha256(&message_buf, digest);
-    case kOtcryptoHashModeSha384:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha384);
-      return hmac_hash_sha384(&message_buf, digest);
-    case kOtcryptoHashModeSha512:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha512);
-      return hmac_hash_sha512(&message_buf, digest);
-    case kOtcryptoHashModeSha3_224:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha3_224);
-      return kmac_sha3_224(&message_buf, digest);
-    case kOtcryptoHashModeSha3_256:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha3_256);
-      return kmac_sha3_256(&message_buf, digest);
-    case kOtcryptoHashModeSha3_384:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha3_384);
-      return kmac_sha3_384(&message_buf, digest);
-    case kOtcryptoHashModeSha3_512:
-      HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeSha3_512);
-      return kmac_sha3_512(&message_buf, digest);
-    default:
-      return OTCRYPTO_BAD_ARGS;
-  }
-
-  // Should be unreachable.
-  HARDENED_TRAP();
-  return OTCRYPTO_FATAL_ERR;
+  otcrypto_hash_digest_t digest_buf;
+  return hash_message(hash_mode, &message_buf, digest, &digest_buf);
 }
 
 /**
@@ -360,7 +218,7 @@ static status_t mgf1(otcrypto_hash_mode_t hash_mode, const uint8_t *seed,
   uint8_t hash_input[seed_len + sizeof(uint32_t)];
   memcpy(hash_input, seed, seed_len);
   uint32_t i = 0;
-  while (0 < mask_len) {
+  while (0 < launderw(mask_len)) {
     uint32_t ctr = __builtin_bswap32(i);
     memcpy(hash_input + seed_len, &ctr, sizeof(uint32_t));
     if (mask_len < digest_bytelen) {
@@ -580,6 +438,8 @@ status_t rsa_padding_pss_verify(const otcrypto_hash_digest_t message_digest,
   size_t salt_bytelen = digest_bytelen;
   size_t encoded_message_bytelen = encoded_message_len * sizeof(uint32_t);
   if (encoded_message_bytelen < salt_bytelen + digest_bytelen + 2) {
+    // COVERAGE (SW ERR) This is an internal function which is called with
+    // correct inputs that do not trigger this return.
     return OTCRYPTO_BAD_ARGS;
   }
 
@@ -693,6 +553,7 @@ status_t rsa_padding_oaep_max_message_bytelen(
 }
 
 status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
+                                 const otcrypto_hash_mode_t mgf_hash_mode,
                                  const uint8_t *message, size_t message_bytelen,
                                  const uint8_t *label, size_t label_bytelen,
                                  size_t encoded_message_len,
@@ -716,12 +577,11 @@ status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
 
   // Generate a random string the same length as a hash digest (step 2d).
   uint32_t seed[digest_wordlen];
-  HARDENED_TRY(entropy_complex_check());
   HARDENED_TRY(entropy_csrng_instantiate(
-      /*disable_trng_input=*/kHardenedBoolFalse, &kEntropyEmptySeed));
-  HARDENED_TRY(entropy_csrng_generate(&kEntropyEmptySeed, seed, ARRAYSIZE(seed),
+      /*disable_trng_input=*/kHardenedBoolFalse, /*seed_material=*/NULL));
+  HARDENED_TRY(entropy_csrng_generate(/*seed_material=*/NULL, seed,
+                                      ARRAYSIZE(seed),
                                       /*fips_check=*/kHardenedBoolTrue));
-  HARDENED_TRY(entropy_csrng_uninstantiate());
 
   // Generate dbMask = MGF(seed, k - hLen - 1) (step 2e).
   size_t digest_bytelen = digest_wordlen * sizeof(uint32_t);
@@ -730,7 +590,7 @@ status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
   size_t db_wordlen = ceil_div(db_bytelen, sizeof(uint32_t));
   uint32_t db[db_wordlen];
   HARDENED_TRY(
-      mgf1(hash_mode, (unsigned char *)seed, sizeof(seed), db_bytelen, db));
+      mgf1(mgf_hash_mode, (unsigned char *)seed, sizeof(seed), db_bytelen, db));
 
   // Construct maskedDB = dbMask XOR (lhash || PS || 0x01 || M), where PS is
   // all-zero (step 2f). By computing the mask first, we can simply XOR with
@@ -746,8 +606,8 @@ status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
 
   // Compute seedMask = MGF(maskedDB, hLen) (step 2g).
   uint32_t seed_mask[digest_wordlen];
-  HARDENED_TRY(mgf1(hash_mode, (unsigned char *)db, db_bytelen, digest_bytelen,
-                    seed_mask));
+  HARDENED_TRY(mgf1(mgf_hash_mode, (unsigned char *)db, db_bytelen,
+                    digest_bytelen, seed_mask));
 
   // Construct maskedSeed = seed XOR seedMask (step 2h).
   HARDENED_TRY(hardened_xor_in_place(seed, seed_mask, ARRAYSIZE(seed)));
@@ -762,11 +622,11 @@ status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
       consttime_memeq_byte(seed, encoded_message_bytes + 1, sizeof(seed)),
       kHardenedBoolTrue);
   HARDENED_TRY(randomized_bytecopy(encoded_message_bytes + 1 + sizeof(seed), db,
-                                   sizeof(db)));
+                                   db_bytelen));
   // Check whether a FI tampered copying the bytes.
   HARDENED_CHECK_EQ(
       consttime_memeq_byte(db, encoded_message_bytes + 1 + sizeof(seed),
-                           sizeof(db)),
+                           db_bytelen),
       kHardenedBoolTrue);
 
   // Reverse the byte-order.
@@ -775,6 +635,7 @@ status_t rsa_padding_oaep_encode(const otcrypto_hash_mode_t hash_mode,
 }
 
 status_t rsa_padding_oaep_decode(const otcrypto_hash_mode_t hash_mode,
+                                 const otcrypto_hash_mode_t mgf_hash_mode,
                                  const uint8_t *label, size_t label_bytelen,
                                  uint32_t *encoded_message,
                                  size_t encoded_message_len, uint8_t *message,
@@ -806,7 +667,6 @@ status_t rsa_padding_oaep_decode(const otcrypto_hash_mode_t hash_mode,
   size_t db_bytelen = encoded_message_bytelen - digest_bytelen - 1;
   size_t db_wordlen = ceil_div(db_bytelen, sizeof(uint32_t));
   uint32_t db[db_wordlen];
-  // memcpy(db, encoded_message_bytes + 1 + sizeof(seed), db_bytelen);
   HARDENED_TRY(randomized_bytecopy(db, encoded_message_bytes + 1 + sizeof(seed),
                                    db_bytelen));
   // Check whether a FI tampered copying the bytes.
@@ -817,16 +677,16 @@ status_t rsa_padding_oaep_decode(const otcrypto_hash_mode_t hash_mode,
 
   // Compute seedMask = MGF(maskedDB, hLen) (step 3c).
   uint32_t seed_mask[digest_wordlen];
-  HARDENED_TRY(mgf1(hash_mode, (unsigned char *)db, db_bytelen, digest_bytelen,
-                    seed_mask));
+  HARDENED_TRY(mgf1(mgf_hash_mode, (unsigned char *)db, db_bytelen,
+                    digest_bytelen, seed_mask));
 
   // Construct seed = maskedSeed XOR seedMask (step 3d).
   HARDENED_TRY(hardened_xor_in_place(seed, seed_mask, ARRAYSIZE(seed)));
 
   // Generate dbMask = MGF(seed, k - hLen - 1) (step 3e).
   uint32_t db_mask[db_wordlen];
-  HARDENED_TRY(mgf1(hash_mode, (unsigned char *)seed, sizeof(seed), db_bytelen,
-                    db_mask));
+  HARDENED_TRY(mgf1(mgf_hash_mode, (unsigned char *)seed, sizeof(seed),
+                    db_bytelen, db_mask));
 
   // Zero trailing bytes of DB and dbMask if needed.
   size_t num_trailing_bytes = sizeof(db) - db_bytelen;
@@ -878,6 +738,108 @@ status_t rsa_padding_oaep_decode(const otcrypto_hash_mode_t hash_mode,
                       kHardenedBoolTrue);
   }
   // Shred the stale memory after copying out the plaintext.
-  HARDENED_TRY(hardened_memshred(db, db_wordlen));
+  hardened_memshred(db, db_wordlen);
+  return OTCRYPTO_OK;
+}
+
+status_t rsa_padding_pkcs1v15_encrypt_encode(const uint8_t *message,
+                                             size_t message_bytelen,
+                                             size_t encoded_message_len,
+                                             uint32_t *encoded_message) {
+  size_t encoded_message_bytelen = encoded_message_len * sizeof(uint32_t);
+  if (encoded_message_bytelen < 11 ||
+      message_bytelen > encoded_message_bytelen - 11) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
+  // Fill the buffer with random bytes, then construct
+  // EM = 0x00 || 0x02 || PS || 0x00 || M (RFC 8017, section 7.2.1).
+  HARDENED_TRY(entropy_csrng_instantiate(
+      /*disable_trng_input=*/kHardenedBoolFalse, /*seed_material=*/NULL));
+  HARDENED_TRY(entropy_csrng_generate(/*seed_material=*/NULL, encoded_message,
+                                      encoded_message_len,
+                                      /*fips_check=*/kHardenedBoolTrue));
+
+  unsigned char *buf = (unsigned char *)encoded_message;
+  buf[0] = 0x00;
+  buf[1] = 0x02;
+  size_t ps_end = encoded_message_bytelen - message_bytelen - 1;
+  for (size_t i = 2; i < ps_end; ++i) {
+    while (buf[i] == 0) {
+      uint32_t rnd;
+      HARDENED_TRY(entropy_csrng_generate(
+          /*seed_material=*/NULL, &rnd, 1, /*fips_check=*/kHardenedBoolTrue));
+      buf[i] = (unsigned char)rnd;
+    }
+    HARDENED_CHECK_NE(buf[i], 0);
+  }
+  buf[ps_end] = 0x00;
+
+  HARDENED_TRY(randomized_bytecopy(buf + ps_end + 1, message, message_bytelen));
+  HARDENED_CHECK_EQ(
+      consttime_memeq_byte(message, buf + ps_end + 1, message_bytelen),
+      kHardenedBoolTrue);
+
+  return reverse_bytes(encoded_message_len, encoded_message);
+}
+
+OT_WARN_UNUSED_RESULT
+static status_t pkcs1v15_check_padding_and_find_message_start(
+    const unsigned char *encoded_message_bytes, size_t encoded_message_bytelen,
+    volatile uint32_t *message_start_idx) {
+  *message_start_idx = 0;
+  for (size_t i = 2; i < encoded_message_bytelen; i++) {
+    ct_bool32_t is_zero = ct_seqz32(encoded_message_bytes[i]);
+    ct_bool32_t is_before_message = ct_seqz32(*message_start_idx);
+    *message_start_idx =
+        ct_cmov32(is_zero & is_before_message, i + 1, *message_start_idx);
+  }
+  HARDENED_CHECK_LE(*message_start_idx, encoded_message_bytelen);
+
+  // Check that EM starts with 0x00 || 0x02 and that the 0x00 separator was
+  // found after at least 8 nonzero PS bytes (*message_start_idx >= 11).
+  ct_bool32_t decode_failure = ~ct_seqz32(encoded_message_bytes[0]) |
+                               ~ct_seq32(encoded_message_bytes[1], 0x02) |
+                               ct_sltu32(*message_start_idx, 11);
+  if (launder32(decode_failure) != 0) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  HARDENED_CHECK_EQ(decode_failure, 0);
+  HARDENED_CHECK_GE(*message_start_idx, 11);
+  return OTCRYPTO_OK;
+}
+
+status_t rsa_padding_pkcs1v15_decrypt_decode(uint32_t *encoded_message,
+                                             size_t encoded_message_len,
+                                             uint8_t *message,
+                                             size_t *message_bytelen) {
+  *message_bytelen = 0;
+  HARDENED_TRY(reverse_bytes(encoded_message_len, encoded_message));
+
+  size_t encoded_message_bytelen = encoded_message_len * sizeof(uint32_t);
+  unsigned char *encoded_message_bytes = (unsigned char *)encoded_message;
+
+  volatile uint32_t message_start_idx0 = 0;
+  volatile uint32_t message_start_idx1 = 0;
+  status_t status0 = pkcs1v15_check_padding_and_find_message_start(
+      encoded_message_bytes, encoded_message_bytelen, &message_start_idx0);
+  status_t status1 = pkcs1v15_check_padding_and_find_message_start(
+      encoded_message_bytes, encoded_message_bytelen, &message_start_idx1);
+  if (launder32((uint32_t)status0.value) != kHardenedBoolTrue ||
+      launder32((uint32_t)status1.value) != kHardenedBoolTrue) {
+    hardened_memshred(encoded_message, encoded_message_len);
+    return OTCRYPTO_BAD_ARGS;
+  }
+  HARDENED_CHECK_EQ(message_start_idx0, message_start_idx1);
+
+  size_t decoded_bytelen = encoded_message_bytelen - message_start_idx0;
+  HARDENED_TRY(randomized_bytecopy(
+      message, encoded_message_bytes + message_start_idx0, decoded_bytelen));
+  HARDENED_CHECK_EQ(
+      consttime_memeq_byte(encoded_message_bytes + message_start_idx0, message,
+                           decoded_bytelen),
+      kHardenedBoolTrue);
+  *message_bytelen = decoded_bytelen;
+  hardened_memshred(encoded_message, encoded_message_len);
   return OTCRYPTO_OK;
 }

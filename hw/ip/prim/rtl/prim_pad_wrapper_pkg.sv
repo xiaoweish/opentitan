@@ -11,8 +11,14 @@ package prim_pad_wrapper_pkg;
     InputStd = 3'h3,     // Input-only pad
     AnalogIn0 = 3'h4,    // Analog input pad
     AnalogIn1 = 3'h5,    // Analog input pad
-    DualBidirTol = 3'h6  // Dual Voltage tolerant pad
+    DualBidirTol = 3'h6, // Dual Voltage tolerant pad
+    BidirStr = 3'h7      // Strong bidirectional pad
   } pad_type_e;
+
+  typedef enum logic {
+    OrientH = 1'b0, // Horizontal
+    OrientV = 1'b1  // Vertical
+  } pad_orient_e;
 
   typedef enum logic [1:0] {
     NoScan = 2'h0,

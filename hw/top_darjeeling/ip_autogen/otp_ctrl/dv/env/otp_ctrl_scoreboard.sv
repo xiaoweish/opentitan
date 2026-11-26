@@ -146,9 +146,10 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
         if (!cfg.under_reset && !cfg.otp_ctrl_vif.alert_reqs && cfg.en_scb) begin
           otp_ctrl_part_pkg::otp_hw_cfg0_data_t  exp_hw_cfg0_data;
           otp_ctrl_part_pkg::otp_hw_cfg1_data_t  exp_hw_cfg1_data;
-          otp_ctrl_pkg::otp_keymgr_key_t         exp_keymgr_data;
           otp_ctrl_pkg::otp_lc_data_t            exp_lc_data;
-          bit [otp_ctrl_pkg::KeyMgrKeyWidth-1:0] exp_keymgr_key0, exp_keymgr_key1;
+          keymgr_dpe_pkg::keymgr_dpe_creator_root_key_t exp_creator_root_key;
+          keymgr_dpe_pkg::keymgr_dpe_creator_seed_t     exp_creator_seed;
+          keymgr_dpe_pkg::keymgr_dpe_owner_seed_t       exp_owner_seed;
 
           if (PartInfo[dai_digest_ip].sw_digest || PartInfo[dai_digest_ip].hw_digest) begin
             bit [TL_DW-1:0] otp_addr = PART_OTP_DIGEST_ADDRS[dai_digest_ip];
@@ -224,58 +225,63 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
             // ---------------------- Check keymgr_key_o output ---------------------------------
             // Otp_keymgr outputs creator and owner keys from secret partitions.
             // Depends on lc_seed_hw_rd_en_i, it will output the real keys or a constant
-            exp_keymgr_data = '0;
-            exp_keymgr_data.creator_root_key_share0_valid = get_otp_digest_val(Secret2Idx) != 0;
+            exp_creator_root_key = '0;
+            exp_creator_seed = '0;
+            exp_owner_seed = '0;
+
+            // Fetch and verify the CREATOR_ROOT_KEY_SHARE0 secret
+            exp_creator_root_key.share0_valid = get_otp_digest_val(Secret2Idx) != 0;
             if (cfg.otp_ctrl_vif.lc_seed_hw_rd_en_i == lc_ctrl_pkg::On) begin
-              exp_keymgr_data.creator_root_key_share0 =
+              exp_creator_root_key.share0 =
                   {<<32 {otp_a[CreatorRootKeyShare0Offset/4 +: CreatorRootKeyShare0Size/4]}};
             end else begin
-              exp_keymgr_data.creator_root_key_share0 =
+              exp_creator_root_key.share0 =
                   top_darjeeling_rnd_cnst_pkg::RndCnstOtpCtrlPartInvDefault[CreatorRootKeyShare0Offset*8 +: CreatorRootKeyShare0Size*8];
             end
-            // Check otp_keymgr_key_t struct by item is easier to debug.
-            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_key_o.creator_root_key_share0_valid,
-                         exp_keymgr_data.creator_root_key_share0_valid)
-            exp_keymgr_data.creator_root_key_share1_valid = get_otp_digest_val(Secret2Idx) != 0;
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_creator_root_key_o.share0_valid,
+                         exp_creator_root_key.share0_valid)
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_creator_root_key_o.share0,
+                         exp_creator_root_key.share0)
+
+            // Fetch and verify the CREATOR_ROOT_KEY_SHARE1 secret
+            exp_creator_root_key.share1_valid = get_otp_digest_val(Secret2Idx) != 0;
             if (cfg.otp_ctrl_vif.lc_seed_hw_rd_en_i == lc_ctrl_pkg::On) begin
-              exp_keymgr_data.creator_root_key_share1 =
+              exp_creator_root_key.share1 =
                   {<<32 {otp_a[CreatorRootKeyShare1Offset/4 +: CreatorRootKeyShare1Size/4]}};
             end else begin
-              exp_keymgr_data.creator_root_key_share1 =
+              exp_creator_root_key.share1 =
                   top_darjeeling_rnd_cnst_pkg::RndCnstOtpCtrlPartInvDefault[CreatorRootKeyShare1Offset*8 +: CreatorRootKeyShare1Size*8];
             end
-            // Check otp_keymgr_key_t struct by item is easier to debug.
-            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_key_o.creator_root_key_share1_valid,
-                         exp_keymgr_data.creator_root_key_share1_valid)
-            exp_keymgr_data.creator_seed_valid = get_otp_digest_val(Secret2Idx) != 0;
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_creator_root_key_o.share1_valid,
+                         exp_creator_root_key.share1_valid)
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_creator_root_key_o.share1,
+                         exp_creator_root_key.share1)
+
+            // Fetch and verify the CREATOR_SEED seed
+            exp_creator_seed.seed_valid = get_otp_digest_val(Secret2Idx) != 0;
             if (cfg.otp_ctrl_vif.lc_seed_hw_rd_en_i == lc_ctrl_pkg::On) begin
-              exp_keymgr_data.creator_seed =
+              exp_creator_seed.seed =
                   {<<32 {otp_a[CreatorSeedOffset/4 +: CreatorSeedSize/4]}};
             end else begin
-              exp_keymgr_data.creator_seed =
+              exp_creator_seed.seed =
                   top_darjeeling_rnd_cnst_pkg::RndCnstOtpCtrlPartInvDefault[CreatorSeedOffset*8 +: CreatorSeedSize*8];
             end
-            // Check otp_keymgr_key_t struct by item is easier to debug.
-            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_key_o.creator_seed_valid,
-                         exp_keymgr_data.creator_seed_valid)
-            exp_keymgr_data.owner_seed_valid = get_otp_digest_val(Secret3Idx) != 0;
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_creator_seed_o, exp_creator_seed)
+
+            // Fetch and verify the OWNER_SEED seed
+            exp_owner_seed.seed_valid = get_otp_digest_val(Secret3Idx) != 0;
             if (cfg.otp_ctrl_vif.lc_seed_hw_rd_en_i == lc_ctrl_pkg::On) begin
-              exp_keymgr_data.owner_seed =
+              exp_owner_seed.seed =
                   {<<32 {otp_a[OwnerSeedOffset/4 +: OwnerSeedSize/4]}};
             end else begin
-              exp_keymgr_data.owner_seed =
+              exp_owner_seed.seed =
                   top_darjeeling_rnd_cnst_pkg::RndCnstOtpCtrlPartInvDefault[OwnerSeedOffset*8 +: OwnerSeedSize*8];
             end
-            // Check otp_keymgr_key_t struct by item is easier to debug.
-            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_key_o.owner_seed_valid,
-                         exp_keymgr_data.owner_seed_valid)
-
-            // Check otp_keymgr_key_t struct all together in case there is any missed item.
-            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_key_o, exp_keymgr_data)
+            `DV_CHECK_EQ(cfg.otp_ctrl_vif.keymgr_owner_seed_o, exp_owner_seed)
 
             if (cfg.en_cov) begin
               cov.keymgr_o_cg.sample(cfg.otp_ctrl_vif.lc_seed_hw_rd_en_i == lc_ctrl_pkg::On,
-                                     exp_keymgr_data.creator_root_key_share0_valid);
+                                     exp_creator_root_key.share0_valid);
             end
           end
         end else if (cfg.otp_ctrl_vif.alert_reqs) begin
@@ -559,17 +565,14 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       bit data_phase_read, bit data_phase_write);
 
     bit         do_read_check = 1;
-    uvm_reg     csr;
+    uvm_reg     csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
     dv_base_reg dv_reg;
     string      csr_name;
 
     `uvm_info(`gfn, $sformatf("sw state %d, reg state %d", direct_access_regwen_state,
                              `gmv(ral.direct_access_regwen)), UVM_LOW);
 
-    // if access was to a valid csr, get the csr handle
-    if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-      csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-      `DV_CHECK_NE_FATAL(csr, null)
+    if (csr != null) begin
       `downcast(dv_reg, csr)
     // SW CFG window
     end else if ((csr_addr & addr_mask) inside
@@ -760,8 +763,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                 // Check if it is sw partition read lock
                 check_dai_rd_data = 1;
 
+                // Zeroize markers stay readable even when the partition is read-locked.
                 // SW partitions write read_lock_csr can lock read access.
-                if (sw_read_lock ||
+                if (!touches_zeroize_marker(dai_addr) && (sw_read_lock ||
                     // Secret partitions cal digest can also lock read access.
                     // However, digest is always readable except SW partitions (Issue #5752).
                     (is_secret(dai_addr) && get_digest_reg_val(part_idx) != 0 &&
@@ -769,10 +773,10 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                     // If the partition has creator key material and lc_creator_seed_sw_rw is
                     // disable, then return access error.
                     (PartInfo[part_idx].iskeymgr_creator && !is_digest(dai_addr) &&
-                     cfg.otp_ctrl_vif.lc_creator_seed_sw_rw_en_i != lc_ctrl_pkg::On)) begin
+                     cfg.otp_ctrl_vif.lc_creator_seed_sw_rw_en_i != lc_ctrl_pkg::On))) begin
                   predict_err(OtpDaiErrIdx, otp_partition_e'(0), OtpAccessError);
                   predict_rdata(is_secret(dai_addr) || is_digest(dai_addr), 0, 0);
-                end else if (sw_read_lock ||
+                end else if (!touches_zeroize_marker(dai_addr) && (sw_read_lock ||
                     // Secret partitions cal digest can also lock read access.
                     // However, digest is always readable except SW partitions (Issue #5752).
                     (is_secret(dai_addr) && get_digest_reg_val(part_idx) != 0 &&
@@ -780,7 +784,7 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                     // If the partition has owner key material and lc_owner_seed_sw_rw is disable,
                     // then return access error.
                     (PartInfo[part_idx].iskeymgr_owner && !is_digest(dai_addr) &&
-                     cfg.otp_ctrl_vif.lc_owner_seed_sw_rw_en_i != lc_ctrl_pkg::On)) begin
+                     cfg.otp_ctrl_vif.lc_owner_seed_sw_rw_en_i != lc_ctrl_pkg::On))) begin
                   predict_err(OtpDaiErrIdx, otp_partition_e'(0), OtpAccessError);
                   predict_rdata(is_secret(dai_addr) || is_digest(dai_addr), 0, 0);
 
@@ -794,7 +798,7 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                   // update our prediction for the whole 64 bits in this situation.
                   bit is_64_bit_fuse = (is_secret(dai_addr) ||
                                         is_digest(dai_addr) ||
-                                        is_zeroize_marker(dai_addr));
+                                        touches_zeroize_marker(dai_addr));
 
                   // Backdoor read the fuse
                   //
@@ -806,12 +810,11 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                   // As a special case, if this is the Zeroize marker on a partition with integrity,
                   // we use the second function (modelling the ReadRaw OTP command) and discard any
                   // ECC errors.
-                  if (part_has_integrity(part_idx)) begin
+                  if (part_has_integrity(part_idx) && !touches_zeroize_marker(dai_addr)) begin
                     ecc_err = read_a_word_with_ecc(dai_addr, read_out0);
                     if (is_64_bit_fuse) begin
                       ecc_err = max2(read_a_word_with_ecc(dai_addr + 4, read_out1), ecc_err);
                     end
-                    if (is_zeroize_marker(dai_addr)) ecc_err = 0;
                   end else begin
                     read_a_word_with_ecc_raw(dai_addr, read_out0);
                     if (is_64_bit_fuse) begin
@@ -838,6 +841,11 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                     // do not check direct_access_rdata_* on ECC errors in
                     // non-integrity partitions
                     check_dai_rd_data = 0;
+                  // The Zeroize marker is read raw: flipped bits come back as they are and no ECC
+                  // error is reported.
+                  end else if (touches_zeroize_marker(dai_addr)) begin
+                    predict_no_err(OtpDaiErrIdx);
+                    predict_rdata(1, read_out0, read_out1);
                   end else begin
                     predict_no_err(OtpDaiErrIdx);
                     predict_rdata(is_64_bit_fuse, otp_a[otp_addr], otp_a[otp_addr+1]);
@@ -877,7 +885,8 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
                     end else begin
                       predict_err(OtpDaiErrIdx, otp_partition_e'(0), OtpMacroWriteBlankError);
                     end
-                  end else if (is_digest(dai_addr)) begin
+                  // DAI writes to a HW digest or a Zeroize marker are rejected.
+                  end else if (is_digest(dai_addr) || touches_zeroize_marker(dai_addr)) begin
                     predict_err(OtpDaiErrIdx, otp_partition_e'(0), OtpAccessError);
                   // write OTP memory
                   end else begin
@@ -1901,22 +1910,22 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
     bit mem_access_allowed = super.is_tl_mem_access_allowed(item, block, mem_byte_access_err,
                                                             mem_wo_err, mem_ro_err, custom_err);
 
+    addr_range_t mem_ranges[$];
+    block.get_mem_ranges(mem_ranges);
+
     if (block.get_name() == "otp_macro_prim_reg_block") return mem_access_allowed;
 
     // Ensure the address is within the memory window range.
     // Also will skip checking if memory access is not allowed due to TLUL bus error.
-    if (addr inside {
-        [block.mem_ranges[0].start_addr :
-         block.mem_ranges[0].end_addr]} &&
-        mem_access_allowed) begin
+    if (mem_access_allowed &&
+        mem_ranges[0].start_addr <= addr && addr <= mem_ranges[0].end_addr) begin
 
       // If sw partition is read locked, then access policy changes from RO to no access
       if (`gmv(ral.vendor_test_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + VendorTestOffset :
-             block.mem_ranges[0].start_addr + VendorTestOffset +
-             VendorTestSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + VendorTestOffset;
+        uvm_reg_addr_t partition_end   = partition_start + VendorTestSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionVendorTestIdx,
                       OtpAccessError);
@@ -1930,10 +1939,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.creator_sw_cfg_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + CreatorSwCfgOffset :
-             block.mem_ranges[0].start_addr + CreatorSwCfgOffset +
-             CreatorSwCfgSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + CreatorSwCfgOffset;
+        uvm_reg_addr_t partition_end   = partition_start + CreatorSwCfgSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionCreatorSwCfgIdx,
                       OtpAccessError);
@@ -1947,10 +1955,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.owner_sw_cfg_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + OwnerSwCfgOffset :
-             block.mem_ranges[0].start_addr + OwnerSwCfgOffset +
-             OwnerSwCfgSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + OwnerSwCfgOffset;
+        uvm_reg_addr_t partition_end   = partition_start + OwnerSwCfgSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionOwnerSwCfgIdx,
                       OtpAccessError);
@@ -1964,10 +1971,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.ownership_slot_state_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + OwnershipSlotStateOffset :
-             block.mem_ranges[0].start_addr + OwnershipSlotStateOffset +
-             OwnershipSlotStateSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + OwnershipSlotStateOffset;
+        uvm_reg_addr_t partition_end   = partition_start + OwnershipSlotStateSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionOwnershipSlotStateIdx,
                       OtpAccessError);
@@ -1983,10 +1989,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.rot_creator_auth_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + RotCreatorAuthOffset :
-             block.mem_ranges[0].start_addr + RotCreatorAuthOffset +
-             RotCreatorAuthSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + RotCreatorAuthOffset;
+        uvm_reg_addr_t partition_end   = partition_start + RotCreatorAuthSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionRotCreatorAuthIdx,
                       OtpAccessError);
@@ -2000,10 +2005,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.rot_owner_auth_slot0_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + RotOwnerAuthSlot0Offset :
-             block.mem_ranges[0].start_addr + RotOwnerAuthSlot0Offset +
-             RotOwnerAuthSlot0Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + RotOwnerAuthSlot0Offset;
+        uvm_reg_addr_t partition_end   = partition_start + RotOwnerAuthSlot0Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionRotOwnerAuthSlot0Idx,
                       OtpAccessError);
@@ -2017,10 +2021,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.rot_owner_auth_slot1_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + RotOwnerAuthSlot1Offset :
-             block.mem_ranges[0].start_addr + RotOwnerAuthSlot1Offset +
-             RotOwnerAuthSlot1Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + RotOwnerAuthSlot1Offset;
+        uvm_reg_addr_t partition_end   = partition_start + RotOwnerAuthSlot1Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionRotOwnerAuthSlot1Idx,
                       OtpAccessError);
@@ -2034,10 +2037,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_integ_auth_slot0_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatIntegAuthSlot0Offset :
-             block.mem_ranges[0].start_addr + PlatIntegAuthSlot0Offset +
-             PlatIntegAuthSlot0Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatIntegAuthSlot0Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatIntegAuthSlot0Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatIntegAuthSlot0Idx,
                       OtpAccessError);
@@ -2051,10 +2053,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_integ_auth_slot1_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatIntegAuthSlot1Offset :
-             block.mem_ranges[0].start_addr + PlatIntegAuthSlot1Offset +
-             PlatIntegAuthSlot1Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatIntegAuthSlot1Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatIntegAuthSlot1Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatIntegAuthSlot1Idx,
                       OtpAccessError);
@@ -2068,10 +2069,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_owner_auth_slot0_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatOwnerAuthSlot0Offset :
-             block.mem_ranges[0].start_addr + PlatOwnerAuthSlot0Offset +
-             PlatOwnerAuthSlot0Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatOwnerAuthSlot0Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatOwnerAuthSlot0Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatOwnerAuthSlot0Idx,
                       OtpAccessError);
@@ -2085,10 +2085,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_owner_auth_slot1_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatOwnerAuthSlot1Offset :
-             block.mem_ranges[0].start_addr + PlatOwnerAuthSlot1Offset +
-             PlatOwnerAuthSlot1Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatOwnerAuthSlot1Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatOwnerAuthSlot1Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatOwnerAuthSlot1Idx,
                       OtpAccessError);
@@ -2102,10 +2101,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_owner_auth_slot2_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatOwnerAuthSlot2Offset :
-             block.mem_ranges[0].start_addr + PlatOwnerAuthSlot2Offset +
-             PlatOwnerAuthSlot2Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatOwnerAuthSlot2Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatOwnerAuthSlot2Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatOwnerAuthSlot2Idx,
                       OtpAccessError);
@@ -2119,10 +2117,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.plat_owner_auth_slot3_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + PlatOwnerAuthSlot3Offset :
-             block.mem_ranges[0].start_addr + PlatOwnerAuthSlot3Offset +
-             PlatOwnerAuthSlot3Size - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + PlatOwnerAuthSlot3Offset;
+        uvm_reg_addr_t partition_end   = partition_start + PlatOwnerAuthSlot3Size;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionPlatOwnerAuthSlot3Idx,
                       OtpAccessError);
@@ -2136,10 +2133,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.ext_nvm_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + ExtNvmOffset :
-             block.mem_ranges[0].start_addr + ExtNvmOffset +
-             ExtNvmSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + ExtNvmOffset;
+        uvm_reg_addr_t partition_end   = partition_start + ExtNvmSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionExtNvmIdx,
                       OtpAccessError);
@@ -2155,10 +2151,9 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
       end
       if (`gmv(ral.rom_patch_read_lock) == 0 ||
           cfg.otp_ctrl_vif.under_error_states()) begin
-        if (addr inside {
-            [block.mem_ranges[0].start_addr + RomPatchOffset :
-             block.mem_ranges[0].start_addr + RomPatchOffset +
-             RomPatchSize - 1]}) begin
+        uvm_reg_addr_t partition_start = mem_ranges[0].start_addr + RomPatchOffset;
+        uvm_reg_addr_t partition_end   = partition_start + RomPatchSize;
+        if (partition_start <= addr && addr < partition_end) begin
           predict_err(OtpPartitionErrorIdx,
                       OtpPartitionRomPatchIdx,
                       OtpAccessError);
@@ -2190,17 +2185,27 @@ class otp_ctrl_scoreboard #(type CFG_T = otp_ctrl_env_cfg)
     return mem_access_allowed;
   endfunction
 
-  protected virtual function bit predict_tl_err(tl_seq_item item, tl_channels_e channel, string ral_name);
+  // This is an extension of the base class implementation (cip_base_scoreboard::predict_tl_err). If
+  // this is a TL transaction for otp_macro when that block isn't enabled by its lc_dft_en_i signal,
+  // the function always expects an error and returns 1.
+  //
+  // As well as returning the prediction, this function also performs some checks in that situation
+  // (unlike DV code elsewhere in the project). It checks that a D channel response will have
+  // d_error=1 and that a response with data (opcode AccessAckData) will have the expected data.
+  protected function bit predict_tl_err(tl_seq_item item, tl_channels_e channel, string ral_name);
     if (ral_name == "otp_macro_prim_reg_block" &&
         cfg.otp_ctrl_vif.lc_dft_en_i != lc_ctrl_pkg::On) begin
       if (channel == DataChannel) begin
         `DV_CHECK_EQ(item.d_error, 1,
-            $sformatf({"On interface %0s, TL item: %0s, access gated by lc_dft_en_i"},
-            ral_name, item.sprint(uvm_default_line_printer)))
+                     $sformatf({"On interface %0s, TL item: %0s, access gated by lc_dft_en_i"},
+                               ral_name, item.sprint(uvm_default_line_printer)))
 
-        // In data read phase, check d_data when d_error = 1.
-        if (item.d_error && (item.d_opcode == tlul_pkg::AccessAckData)) begin
-          check_tl_read_value_after_error(item, cfg.ral_models[ral_name]);
+        // If this D channel response has any data (because d_opcode is AccessAckData), it should
+        // have been squashed to '0 or '1, depending on whether this was a fetch or not.
+        if (item.d_opcode == tlul_pkg::AccessAckData) begin
+          logic [DataWidth-1:0] exp_data = 0;
+          if (!bad_csr_fetch(item, cfg.ral_models[ral_name])) exp_data = ~exp_data;
+          `DV_CHECK_EQ(item.d_data, exp_data, "d_data mismatch when d_error = 1")
         end
       end
       return 1;

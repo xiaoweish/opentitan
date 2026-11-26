@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("//rules:doxygen.bzl", "doxygen_gather_all_package_cc")
-load("//hw/top:defs.bzl", "opentitan_if_ip", "opentitan_require_ip")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -31,30 +30,10 @@ cc_library(
 )
 
 cc_library(
-    name = "uart",
-    srcs = ["uart.c"],
-    hdrs = ["device.h"],
-    target_compatible_with = opentitan_require_ip("uart"),
-    deps = [
-        "//sw/device/lib/base:macros",
-        "//sw/device/silicon_creator/lib/drivers:ibex",
-        "//sw/device/silicon_creator/lib/drivers:uart",
-    ],
-)
-
-cc_library(
     name = "device",
     hdrs = ["device.h"],
     deps = [
         "//sw/device/lib/base:macros",
-    ],
-)
-
-cc_library(
-    name = "stub",
-    srcs = ["stub.c"],
-    deps = [
-        ":device",
     ],
 )
 
@@ -64,24 +43,7 @@ cc_library(
     deps = [
         ":device",
         "//sw/device/lib/base:macros",
-    ] + opentitan_if_ip(
-        "uart",
-        [":uart"],
-        [":stub"],
-    ),
-)
-
-cc_library(
-    name = "fpga_cw310",
-    srcs = ["device_fpga_cw310.c"],
-    deps = [
-        ":device",
-        "//sw/device/lib/base:macros",
-    ] + opentitan_if_ip(
-        "uart",
-        [":uart"],
-        [":stub"],
-    ),
+    ],
 )
 
 cc_library(
@@ -90,11 +52,7 @@ cc_library(
     deps = [
         ":device",
         "//sw/device/lib/base:macros",
-    ] + opentitan_if_ip(
-        "uart",
-        [":uart"],
-        [":stub"],
-    ),
+    ],
 )
 
 cc_library(
@@ -102,7 +60,6 @@ cc_library(
     srcs = ["device_silicon.c"],
     deps = [
         ":device",
-        ":stub",
     ],
 )
 
@@ -111,7 +68,6 @@ cc_library(
     srcs = ["device_sim_dv.c"],
     deps = [
         ":device",
-        ":stub",
         "//hw/top:rv_core_ibex_c_regs",
         "//hw/top/dt:rv_core_ibex",
     ],
@@ -122,7 +78,6 @@ cc_library(
     srcs = ["device_sim_verilator.c"],
     deps = [
         ":device",
-        ":stub",
         "//hw/top:rv_core_ibex_c_regs",
         "//hw/top/dt:rv_core_ibex",
     ],
@@ -136,11 +91,7 @@ cc_library(
         "//hw/top:rv_core_ibex_c_regs",
         "//hw/top/dt:rv_core_ibex",
         "//sw/device/lib/base:macros",
-    ] + opentitan_if_ip(
-        "uart",
-        [":uart"],
-        [":stub"],
-    ),
+    ],
 )
 
 doxygen_gather_all_package_cc(

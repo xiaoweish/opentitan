@@ -12,6 +12,11 @@ class kmac_key_error_vseq extends kmac_app_vseq;
     num_trans inside {[1:20]};
   }
 
+  virtual task pre_start();
+    `DV_CHECK_FATAL(cfg.enable_full_kmac, "This sequence requires EnFullKmac == 1")
+    super.pre_start();
+  endtask
+
   virtual task body();
     kmac_pkg::err_t kmac_err;
     cfg.en_scb = 0;
@@ -45,8 +50,8 @@ class kmac_key_error_vseq extends kmac_app_vseq;
       fork begin : isolation_fork
         fork
           send_kmac_app_req(app_mode);
-          wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_req.valid &&
-                cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_req.last);
+          wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.req_valid &&
+                cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.req_last);
         join_any;
         disable fork;
       end join
@@ -76,18 +81,18 @@ class kmac_key_error_vseq extends kmac_app_vseq;
   virtual task check_keymgr_rsp_nonblocking();
     fork begin
       while (cfg.en_scb == 0) begin
-        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.ready == 1);
-        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.digest_share0, '0)
-        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.digest_share1, '0)
-        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.ready == 0);
+        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.req_ready);
+        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.rsp_digest_s0, '0)
+        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.rsp_digest_s1, '0)
+        wait (!cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.req_ready);
       end
     end join_none
 
     fork begin
       while (cfg.en_scb == 0) begin
-        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.done == 1);
-        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.error, 1)
-        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.kmac_data_rsp.done == 0);
+        wait (cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.rsp_valid);
+        `DV_CHECK_EQ(cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.rsp_error, 1)
+        wait (!cfg.m_kmac_app_agent_cfg[app_mode].vif.mon_cb.rsp_valid);
       end
     end join_none
   endtask

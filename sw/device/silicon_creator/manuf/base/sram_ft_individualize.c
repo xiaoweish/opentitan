@@ -4,33 +4,31 @@
 
 #include <stdint.h>
 
-#include "sw/device/lib/arch/device.h"
 #include "sw/device/lib/base/abs_mmio.h"
+#include "sw/device/lib/base/crc32.h"
 #include "sw/device/lib/crypto/drivers/entropy.h"
-#include "sw/device/lib/dif/dif_flash_ctrl.h"
 #include "sw/device/lib/dif/dif_gpio.h"
 #include "sw/device/lib/dif/dif_otp_ctrl.h"
 #include "sw/device/lib/dif/dif_pinmux.h"
 #include "sw/device/lib/runtime/print.h"
-#include "sw/device/lib/testing/flash_ctrl_testutils.h"
 #include "sw/device/lib/testing/json/provisioning_data.h"
+#include "sw/device/lib/testing/nvm_testutils.h"
 #include "sw/device/lib/testing/pinmux_testutils.h"
 #include "sw/device/lib/testing/test_framework/check.h"
 #include "sw/device/lib/testing/test_framework/ottf_console.h"
 #include "sw/device/lib/testing/test_framework/ottf_test_config.h"
 #include "sw/device/lib/testing/test_framework/status.h"
 #include "sw/device/lib/testing/test_framework/ujson_ottf.h"
-#include "sw/device/silicon_creator/manuf/base/flash_info_permissions.h"
+#include "sw/device/silicon_creator/lib/boot_data.h"
 #include "sw/device/silicon_creator/manuf/base/ft_device_id.h"
-#include "sw/device/silicon_creator/manuf/lib/flash_info_fields.h"
 #include "sw/device/silicon_creator/manuf/lib/individualize.h"
 #include "sw/device/silicon_creator/manuf/lib/individualize_sw_cfg.h"
+#include "sw/device/silicon_creator/manuf/lib/nvm_info_field.h"
 #include "sw/device/silicon_creator/manuf/lib/otp_fields.h"
 
 #include "hw/top/ast_regs.h"  // Generated.
 #include "hw/top_earlgrey/sw/autogen/top_earlgrey.h"
 
-static dif_flash_ctrl_state_t flash_ctrl_state;
 static dif_gpio_t gpio;
 static dif_otp_ctrl_t otp_ctrl;
 static dif_pinmux_t pinmux;
@@ -63,13 +61,11 @@ OTTF_DEFINE_TEST_CONFIG();
  * Initializes all DIF handles used in this SRAM program.
  */
 static status_t peripheral_handles_init(void) {
-  TRY(dif_flash_ctrl_init_state(
-      &flash_ctrl_state,
-      mmio_region_from_addr(TOP_EARLGREY_FLASH_CTRL_CORE_BASE_ADDR)));
-  TRY(dif_gpio_init(mmio_region_from_addr(TOP_EARLGREY_GPIO_BASE_ADDR), &gpio));
+  TRY(dif_gpio_init(mmio_region_from_addr(TOP_EARLGREY_GPIO0_BASE_ADDR),
+                    &gpio));
   TRY(dif_otp_ctrl_init(
       mmio_region_from_addr(TOP_EARLGREY_OTP_CTRL_CORE_BASE_ADDR), &otp_ctrl));
-  TRY(dif_pinmux_init(mmio_region_from_addr(TOP_EARLGREY_PINMUX_AON_BASE_ADDR),
+  TRY(dif_pinmux_init(mmio_region_from_addr(TOP_EARLGREY_PINMUX_BASE_ADDR),
                       &pinmux));
   return OK_STATUS();
 }
@@ -78,26 +74,26 @@ static status_t peripheral_handles_init(void) {
  * Configure the ATE GPIO indicator pins.
  */
 static status_t configure_ate_gpio_indicators(void) {
-  // IOA6 / GPIO4 is for SPI console RX ready signal.
+  // IOA6 / gpio0 pin 4 is for SPI console RX ready signal.
   TRY(dif_pinmux_output_select(
       &pinmux, kTopEarlgreyPinmuxMioOutIoa6,
-      kTopEarlgreyPinmuxOutselGpioGpio0 + kGpioPinSpiConsoleRxReady));
-  // IOA5 / GPIO3 is for SPI console TX ready signal.
+      kTopEarlgreyPinmuxOutselGpio0Gpio0 + kGpioPinSpiConsoleRxReady));
+  // IOA5 / gpio0 pin 3 is for SPI console TX ready signal.
   TRY(dif_pinmux_output_select(
       &pinmux, kTopEarlgreyPinmuxMioOutIoa5,
-      kTopEarlgreyPinmuxOutselGpioGpio0 + kGpioPinSpiConsoleTxReady));
-  // IOA0 / GPIO2 is for error reporting.
+      kTopEarlgreyPinmuxOutselGpio0Gpio0 + kGpioPinSpiConsoleTxReady));
+  // IOA0 / gpio0 pin 2 is for error reporting.
   TRY(dif_pinmux_output_select(
       &pinmux, kTopEarlgreyPinmuxMioOutIoa0,
-      kTopEarlgreyPinmuxOutselGpioGpio0 + kGpioPinTestError));
-  // IOA1 / GPIO1 is for test done reporting.
+      kTopEarlgreyPinmuxOutselGpio0Gpio0 + kGpioPinTestError));
+  // IOA1 / gpio0 pin 1 is for test done reporting.
   TRY(dif_pinmux_output_select(
       &pinmux, kTopEarlgreyPinmuxMioOutIoa1,
-      kTopEarlgreyPinmuxOutselGpioGpio0 + kGpioPinTestDone));
-  // IOA4 / GPIO0 is for test start reporting.
+      kTopEarlgreyPinmuxOutselGpio0Gpio0 + kGpioPinTestDone));
+  // IOA4 / gpio0 pin 0 is for test start reporting.
   TRY(dif_pinmux_output_select(
       &pinmux, kTopEarlgreyPinmuxMioOutIoa4,
-      kTopEarlgreyPinmuxOutselGpioGpio0 + kGpioPinTestStart));
+      kTopEarlgreyPinmuxOutselGpio0Gpio0 + kGpioPinTestStart));
   TRY(dif_gpio_output_set_enabled_all(&gpio,
                                       0x1f));       // Enable first 5 GPIOs.
   TRY(dif_gpio_write_all(&gpio, /*write_val=*/0));  // Intialize all to 0.
@@ -108,36 +104,58 @@ static status_t configure_ate_gpio_indicators(void) {
  * Patch AST config if patch exists in flash info page 0.
  */
 static status_t patch_ast_config_value(void) {
-  uint32_t byte_address = 0;
-  TRY(flash_ctrl_testutils_info_region_setup_properties(
-      &flash_ctrl_state, kFlashInfoFieldAstIndividPatchAddr.page,
-      kFlashInfoFieldAstIndividPatchAddr.bank,
-      kFlashInfoFieldAstIndividPatchAddr.partition, kFlashInfoPage0Permissions,
-      &byte_address));
-
   // Read patch address and value from flash info 0.
   uint32_t ast_patch_addr_offset;
   uint32_t ast_patch_value;
-  TRY(manuf_flash_info_field_read(
-      &flash_ctrl_state, kFlashInfoFieldAstIndividPatchAddr,
-      &ast_patch_addr_offset,
-      kFlashInfoFieldAstIndividPatchAddrSizeIn32BitWords));
-  TRY(manuf_flash_info_field_read(
-      &flash_ctrl_state, kFlashInfoFieldAstIndividPatchVal, &ast_patch_value,
-      kFlashInfoFieldAstIndividPatchValSizeIn32BitWords));
+  TRY(nvm_testutils_info_page_setup(kNvmInfoFieldAstIndividPatchAddr.page,
+                                    kPageReadOnly, kPageRawCfg));
+  TRY(manuf_nvm_info_field_read(
+      kNvmInfoFieldAstIndividPatchAddr, &ast_patch_addr_offset,
+      kNvmInfoFieldAstIndividPatchAddrSizeIn32BitWords));
+  TRY(manuf_nvm_info_field_read(
+      kNvmInfoFieldAstIndividPatchVal, &ast_patch_value,
+      kNvmInfoFieldAstIndividPatchValSizeIn32BitWords));
+
+  // Read the CRC32 that wafer-test equipment should have written alongside
+  // the two fields above, if a patch is present. If it doesn't match, treat
+  // the patch as absent.
+  uint32_t ast_patch_crc;
+  static_assert(kNvmInfoFieldAstIndividPatchCrcSizeIn32BitWords == 1,
+                "AST patch CRC should fit in <32bits.");
+  TRY(manuf_nvm_info_field_read(
+      kNvmInfoFieldAstIndividPatchCrc, &ast_patch_crc,
+      kNvmInfoFieldAstIndividPatchCrcSizeIn32BitWords));
+  const uint32_t ast_patch_words[] = {ast_patch_addr_offset, ast_patch_value};
+  if (crc32(ast_patch_words, sizeof(ast_patch_words)) != ast_patch_crc) {
+    ast_patch_value = 0;
+  }
 
   // Only patch AST if the patch value is present.
   if (ast_patch_value != 0 && ast_patch_value != UINT32_MAX) {
     // Check the address is within range before programming.
-    if (kDeviceType == kDeviceSilicon || kDeviceType == kDeviceSimDV) {
-      TRY_CHECK(ast_patch_addr_offset <= AST_REGAL_REG_OFFSET);
-    }
+    TRY_CHECK(ast_patch_addr_offset * sizeof(uint32_t) <= AST_REGAL_REG_OFFSET,
+              "AST patch address offset out of range.");
     // Write patch value.
     abs_mmio_write32(
         TOP_EARLGREY_AST_BASE_ADDR + ast_patch_addr_offset * sizeof(uint32_t),
         ast_patch_value);
   }
 
+  return OK_STATUS();
+}
+
+/**
+ * Provisions the (default) boot data explicitly.
+ *
+ * This function is used to ensure the perso is bootable when the
+ * `DEFAULT_BOOT_DATA_IN_PROD_EN` OTP is disabled. This is done by
+ * explicitly provisioning the default boot data. This function is a
+ * no-op if any boot data has already been provisioned.
+ */
+static status_t provision_boot_data(void) {
+  boot_data_t boot_data;
+  TRY(boot_data_read(kLcStateTest, &boot_data));
+  TRY(boot_data_write(&boot_data));
   return OK_STATUS();
 }
 
@@ -159,24 +177,22 @@ static status_t provision(ujson_t *uj) {
   TRY(dif_gpio_write(&gpio, kGpioPinSpiConsoleRxReady, true));
   TRY(ujson_deserialize_manuf_ft_individualize_data_t(uj, &in_data));
   TRY(dif_gpio_write(&gpio, kGpioPinSpiConsoleRxReady, false));
-  TRY(manuf_individualize_device_hw_cfg(&flash_ctrl_state, &otp_ctrl,
-                                        kFlashInfoPage0Permissions,
-                                        in_data.ft_device_id));
+  TRY(manuf_individualize_device_hw_cfg(&otp_ctrl, in_data.ft_device_id));
 #else
-  TRY(manuf_individualize_device_hw_cfg(
-      &flash_ctrl_state, &otp_ctrl, kFlashInfoPage0Permissions, kFtDeviceId));
+  TRY(manuf_individualize_device_hw_cfg(&otp_ctrl, kFtDeviceId));
 #endif
   TRY(manuf_individualize_device_rot_creator_auth_codesign(&otp_ctrl));
   TRY(manuf_individualize_device_rot_creator_auth_state(&otp_ctrl));
   TRY(manuf_individualize_device_owner_sw_cfg(&otp_ctrl));
-  TRY(manuf_individualize_device_creator_sw_cfg(&otp_ctrl, &flash_ctrl_state));
+  TRY(manuf_individualize_device_creator_sw_cfg(&otp_ctrl));
+  TRY(provision_boot_data());
 
   return OK_STATUS();
 }
 
 bool test_main(void) {
   CHECK_STATUS_OK(peripheral_handles_init());
-  CHECK_STATUS_OK(entropy_complex_init());
+  CHECK_STATUS_OK(entropy_complex_init(kHardenedBoolFalse));
   CHECK_STATUS_OK(configure_ate_gpio_indicators());
   ujson_t uj;
 #ifndef ATE

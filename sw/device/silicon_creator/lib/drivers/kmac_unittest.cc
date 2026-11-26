@@ -7,11 +7,12 @@
 #include <array>
 
 #include "gtest/gtest.h"
+#include "hw/top/dt/api.h"
+#include "hw/top/dt/kmac.h"
 #include "sw/device/lib/base/mock_abs_mmio.h"
 #include "sw/device/silicon_creator/testing/rom_test.h"
 
 #include "hw/top/kmac_regs.h"  // Generated.
-#include "hw/top_earlgrey/sw/autogen/top_earlgrey.h"
 
 namespace kmac_unittest {
 namespace {
@@ -65,7 +66,7 @@ class KmacTest : public rom_test::RomTest {
   void ExpectCmdWrite(uint32_t cmd) {
     EXPECT_ABS_WRITE32(base_ + KMAC_CMD_REG_OFFSET, cmd << KMAC_CMD_CMD_OFFSET);
   }
-  uint32_t base_ = TOP_EARLGREY_KMAC_BASE_ADDR;
+  uint32_t base_ = dt_kmac_primary_reg_block(kDtKmac);
   const size_t shake256_rate_words_ = (1600 - 512) / 32;
   const uint32_t share0_addr_ = base_ + KMAC_STATE_REG_OFFSET;
   const uint32_t share1_addr_ =
@@ -78,33 +79,26 @@ class ConfigureTest : public KmacTest {};
 TEST_F(ConfigureTest, SuccessKeyMgr) {
   ExpectPollState(KMAC_STATUS_SHA3_IDLE_BIT, /*err=*/false);
 
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_PERIOD_REG_OFFSET,
-                     (KMAC_ENTROPY_PERIOD_WAIT_TIMER_MASK
-                      << KMAC_ENTROPY_PERIOD_WAIT_TIMER_OFFSET) |
-                         (KMAC_ENTROPY_PERIOD_PRESCALER_MASK
-                          << KMAC_ENTROPY_PERIOD_PRESCALER_OFFSET));
+  // Expected entropy configuration.
+  uint32_t entropy_cfg =
+      (0 << KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_BOOT_MODE_BIT) |
+      (KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_MODE_VALUE_EDN_MODE
+       << KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_MODE_BIT) |
+      (0 << KMAC_ENTROPY_CFG_SHADOWED_IGNORE_CMD_ENTROPY_REQ_BIT) |
+      (128 << KMAC_ENTROPY_CFG_SHADOWED_EDN_MODE_REFRESH_THRESHOLD_OFFSET);
+  EXPECT_ABS_WRITE32_SHADOWED(base_ + KMAC_ENTROPY_CFG_SHADOWED_REG_OFFSET,
+                              entropy_cfg);
 
   // Expected configuration.
   uint32_t cfg =
       (KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L256
        << KMAC_CFG_SHADOWED_KSTRENGTH_OFFSET) |
       (KMAC_CFG_SHADOWED_MODE_VALUE_SHAKE << KMAC_CFG_SHADOWED_MODE_OFFSET) |
-      (KMAC_CFG_SHADOWED_ENTROPY_MODE_VALUE_SW_MODE
-       << KMAC_CFG_SHADOWED_ENTROPY_MODE_OFFSET) |
-      (1 << KMAC_CFG_SHADOWED_ENTROPY_READY_BIT) |
       (1 << KMAC_CFG_SHADOWED_MSG_MASK_BIT) |
       (1 << KMAC_CFG_SHADOWED_SIDELOAD_BIT);
-
   EXPECT_ABS_WRITE32_SHADOWED(base_ + KMAC_CFG_SHADOWED_REG_OFFSET, cfg);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x5d2a3764);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x37d3ecba);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xe1859094);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xb153e3fe);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x09596819);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x3e85a6e8);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xb6dcdaba);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x50dc409c);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x11e1ebd1);
+
+  ExpectPollState(KMAC_STATUS_ENTROPY_READY_BIT, /*err=*/false);
 
   EXPECT_EQ(kmac_keymgr_configure(), kErrorOk);
 }
@@ -112,31 +106,24 @@ TEST_F(ConfigureTest, SuccessKeyMgr) {
 TEST_F(ConfigureTest, Success) {
   ExpectPollState(KMAC_STATUS_SHA3_IDLE_BIT, /*err=*/false);
 
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_PERIOD_REG_OFFSET,
-                     (KMAC_ENTROPY_PERIOD_WAIT_TIMER_MASK
-                      << KMAC_ENTROPY_PERIOD_WAIT_TIMER_OFFSET) |
-                         (KMAC_ENTROPY_PERIOD_PRESCALER_MASK
-                          << KMAC_ENTROPY_PERIOD_PRESCALER_OFFSET));
+  // Expected entropy configuration.
+  uint32_t entropy_cfg =
+      (0 << KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_BOOT_MODE_BIT) |
+      (KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_MODE_VALUE_EDN_MODE
+       << KMAC_ENTROPY_CFG_SHADOWED_ENTROPY_MODE_BIT) |
+      (0 << KMAC_ENTROPY_CFG_SHADOWED_IGNORE_CMD_ENTROPY_REQ_BIT) |
+      (128 << KMAC_ENTROPY_CFG_SHADOWED_EDN_MODE_REFRESH_THRESHOLD_OFFSET);
+  EXPECT_ABS_WRITE32_SHADOWED(base_ + KMAC_ENTROPY_CFG_SHADOWED_REG_OFFSET,
+                              entropy_cfg);
 
   // Expected configuration.
   uint32_t cfg =
       (KMAC_CFG_SHADOWED_KSTRENGTH_VALUE_L256
        << KMAC_CFG_SHADOWED_KSTRENGTH_OFFSET) |
-      (KMAC_CFG_SHADOWED_MODE_VALUE_SHAKE << KMAC_CFG_SHADOWED_MODE_OFFSET) |
-      (KMAC_CFG_SHADOWED_ENTROPY_MODE_VALUE_SW_MODE
-       << KMAC_CFG_SHADOWED_ENTROPY_MODE_OFFSET) |
-      (1 << KMAC_CFG_SHADOWED_ENTROPY_READY_BIT);
-
+      (KMAC_CFG_SHADOWED_MODE_VALUE_SHAKE << KMAC_CFG_SHADOWED_MODE_OFFSET);
   EXPECT_ABS_WRITE32_SHADOWED(base_ + KMAC_CFG_SHADOWED_REG_OFFSET, cfg);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x5d2a3764);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x37d3ecba);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xe1859094);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xb153e3fe);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x09596819);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x3e85a6e8);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0xb6dcdaba);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x50dc409c);
-  EXPECT_ABS_WRITE32(base_ + KMAC_ENTROPY_SEED_REG_OFFSET, 0x11e1ebd1);
+
+  ExpectPollState(KMAC_STATUS_ENTROPY_READY_BIT, /*err=*/false);
 
   EXPECT_EQ(kmac_shake256_configure(), kErrorOk);
 }

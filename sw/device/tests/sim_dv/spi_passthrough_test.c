@@ -108,10 +108,22 @@ typedef struct pinmux_select {
 } pinmux_select_t;
 
 static const pinmux_select_t pinmux_out_config[] = {
+    // Passthrough uses CSB[0] of spi_host0.  The testbench checks that the
+    // other chip select lines of spi_host0 stay inactive.
+    {
+        .pad = kDtPadIoa3,
+        .peripheral_dt = kDtSpiHost0,
+        .peripheral_sig = kDtSpiHostPeriphIoCsb1,
+    },
+    {
+        .pad = kDtPadIoa6,
+        .peripheral_dt = kDtSpiHost0,
+        .peripheral_sig = kDtSpiHostPeriphIoCsb2,
+    },
     {
         .pad = kDtPadIob0,
         .peripheral_dt = kDtSpiHost1,
-        .peripheral_sig = kDtSpiHostPeriphIoCsb,
+        .peripheral_sig = kDtSpiHostPeriphIoCsb0,
     },
     {
         .pad = kDtPadIob2,
@@ -435,6 +447,12 @@ bool test_main(void) {
   // Initialize spi_device.
   CHECK_DIF_OK(dif_spi_device_init_from_dt(kSpiDeviceDt, &spi_device.dev));
   bool upload_write_commands = (kUploadWriteCommands != 0);
+
+  // Print kFilteredCommands and kReadPipelineMode to the log, which
+  // allows us to check SW has seen the pipeline configuration
+  // expected by the DV code.
+  LOG_INFO("kFilteredCommands = %x", kFilteredCommands);
+  LOG_INFO("kReadPipelineMode = %d", kReadPipelineMode);
 
   CHECK_STATUS_OK(spi_device_testutils_configure_passthrough(
       &spi_device, kFilteredCommands, upload_write_commands));

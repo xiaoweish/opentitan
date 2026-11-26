@@ -6,8 +6,8 @@
 // These functions end up performing reads and writes to the underlying simulated otp memory, so
 // the functions must get a handle to the mem_bkdr_util instance for otp_ctrl as an argument.
 //
-// NB: this package is only suitable for top-level environments since it depends on SKU-dependent
-// OTP ctrl fields.
+// NB: this package depends on the SKU-dependent OTP map of the top it is generated for, so only
+// environments of that top (its chip-level and otp_ctrl block-level ones) can use it.
 
 package otp_ctrl_mem_bkdr_util_pkg;
 
@@ -90,6 +90,12 @@ package otp_ctrl_mem_bkdr_util_pkg;
       manuf_state,
       device_id
     }};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = ManufStateOffset + ManufStateSize;
+         i < HwCfg0DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(HwCfg0Idx, partition_data);
     mem_bkdr_util_h.write64(HwCfg0DigestOffset, digest);
   endfunction
@@ -97,7 +103,6 @@ package otp_ctrl_mem_bkdr_util_pkg;
   function automatic void otp_write_hw_cfg1_partition(
       mem_bkdr_util_pkg::mem_bkdr_util mem_bkdr_util_h,
       bit [SocDbgStateSize*8-1:0] soc_dbg_state,
-      bit [EnCsrngSwAppReadSize*8-1:0] en_csrng_sw_app_read,
       bit [EnSramIfetchSize*8-1:0] en_sram_ifetch
   );
     bit [HwCfg1DigestSize*8-1:0] digest;
@@ -110,13 +115,17 @@ package otp_ctrl_mem_bkdr_util_pkg;
       concat_data.push_front(soc_dbg_state[i*8+:32]);
     end
     word = {
-      en_sram_ifetch,
-      en_csrng_sw_app_read
+      en_sram_ifetch
     };
-    mem_bkdr_util_h.write32(1 + EnCsrngSwAppReadOffset, word);
+    mem_bkdr_util_h.write32(EnSramIfetchOffset, word);
     concat_data.push_front(word);
 
     partition_data = {<<32{concat_data}};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = EnSramIfetchOffset + 4; i < HwCfg1DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(HwCfg1Idx, partition_data);
     mem_bkdr_util_h.write64(HwCfg1DigestOffset, digest);
   endfunction
@@ -148,6 +157,12 @@ package otp_ctrl_mem_bkdr_util_pkg;
       scrambled_test_exit_token,
       scrambled_test_unlock_token
     }};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = TestExitTokenOffset + TestExitTokenSize;
+         i < Secret0DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(Secret0Idx, partition_data);
     mem_bkdr_util_h.write64(Secret0DigestOffset, digest);
   endfunction
@@ -170,6 +185,12 @@ package otp_ctrl_mem_bkdr_util_pkg;
     partition_data = {<<32{
       scrambled_sram_data_key_seed
     }};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = SramDataKeySeedOffset + SramDataKeySeedSize;
+         i < Secret1DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(Secret1Idx, partition_data);
     mem_bkdr_util_h.write64(Secret1DigestOffset, digest);
   endfunction
@@ -219,6 +240,12 @@ package otp_ctrl_mem_bkdr_util_pkg;
       scrambled_creator_root_key_share0,
       scrambled_rma_token
     }};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = CreatorSeedOffset + CreatorSeedSize;
+         i < Secret2DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(Secret2Idx, partition_data);
     mem_bkdr_util_h.write64(Secret2DigestOffset, digest);
   endfunction
@@ -241,6 +268,12 @@ package otp_ctrl_mem_bkdr_util_pkg;
     partition_data = {<<32{
       scrambled_owner_seed
     }};
+    // The hardware digests every 64-bit block up to the digest offset, whether or not the items
+    // fill that region. Append the remaining words as stored in OTP.
+    for (int i = OwnerSeedOffset + OwnerSeedSize;
+         i < Secret3DigestOffset; i += 4) begin
+      partition_data.push_back(mem_bkdr_util_h.read32(i));
+    end
     digest = cal_digest(Secret3Idx, partition_data);
     mem_bkdr_util_h.write64(Secret3DigestOffset, digest);
   endfunction

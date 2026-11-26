@@ -8,7 +8,7 @@ module otbn_top_coco #(
   // Data path width for BN (wide) instructions, in bits.
   parameter WLEN = 256,
   // Sideload key data width
-  parameter SideloadKeyWidth = 384
+  parameter SideloadKeyWidth = 512
 ) (
   input clk_sys,
   input rst_sys_n,
@@ -176,7 +176,7 @@ module otbn_top_coco #(
     end
   end
 
-  // OTBN cycle counter to easily inspect waves and associate those waves with COCO-ALMA tool
+  // OTBN cycle counter to easily inspect waves and associate those waves with CocoAlma tool
   // output. The counter is reset with the start pulse being sent.
   reg [31:0] otbn_cycle_cnt_q;
   always @(posedge clk_sys or negedge rst_sys_n) begin

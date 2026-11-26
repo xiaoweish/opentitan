@@ -24,11 +24,13 @@ package csrng_env_pkg;
   `include "uvm_macros.svh"
   `include "dv_macros.svh"
 
+  // The maximum number of HW apps supported by the environment
+  parameter int unsigned MaxNumHwApps = 4;
+
+  // The maximum number of apps supported by the environment
+  parameter int unsigned MaxNumApps = MaxNumHwApps + 1;
+
   // parameters
-  parameter uint     NUM_HW_APPS                = 2;
-  parameter uint     HW_APP0                    = 0;
-  parameter uint     HW_APP1                    = 1;
-  parameter uint     SW_APP                     = 2;
   parameter uint     NUM_ALERTS                 = 2;
   parameter string   LIST_OF_ALERTS[NUM_ALERTS] = {"recov_alert","fatal_alert"};
   parameter uint     KEY_LEN                    = 256;
@@ -112,11 +114,19 @@ package csrng_env_pkg;
     ENABLE_FIELD_ALERT              = 0,
     SW_APP_ENABLE_FIELD_ALERT       = 1,
     READ_INT_STATE_FIELD_ALERT      = 2,
-    ACMD_FLAG0_FIELD_ALERT          = 3,
+    WRITE_INT_STATE_FIELD_ALERT     = 3,
+    FIPS_FORCE_ENABLE_FIELD_ALERT   = 4,
+    ACMD_FLAG0_FIELD_ALERT          = 5,
+    GEN_ABORT_INVALID_ALERT         = 6,
+    GEN_ABORT_FIELD_ALERT           = 7,
+    INT_STATE_HALT_FIELD_ALERT      = 8,
+    INT_STATE_OVERWRITE_ALERT       = 9,
+    INT_STATE_NUM_INVALID_ALERT     = 10,
     CS_BUS_CMP_ALERT                = 12,
     CMD_STAGE_INVALID_ACMD_ALERT    = 13,
-    CMD_STAGE_INVALID_CMD_SEQ_ALERT = 14,
-    CMD_STAGE_RESEED_CNT_ALERT      = 15
+    CMD_STAGE_INVALID_GEN_CMD_ALERT = 14,
+    CMD_STAGE_INVALID_CMD_SEQ_ALERT = 15,
+    CMD_STAGE_RESEED_CNT_ALERT      = 16
   } recov_alert_bit_e;
 
   typedef enum int {
@@ -131,16 +141,16 @@ package csrng_env_pkg;
   } which_fifo_err_e;
 
   typedef enum int {
-    cmd_gen_cnt_sel  = 0,
-    ctr_drbg_cnt_sel = 1
-  } which_cnt_e;
-
-  typedef enum int {
     fsm_sparse  = 0,
     fsm_redun   = 1,
     ctrl_sparse = 2,
     ctr_redun   = 3
   } which_aes_cm_e;
+
+  typedef enum int {
+    ctr_drbg_cnt     = 0,
+    state_db_reg_ptr = 1
+  } which_cnt_e;
 
   // functions
 

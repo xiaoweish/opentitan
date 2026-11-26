@@ -4,7 +4,7 @@
 '''Code representing an IP block for reggen'''
 
 import logging as log
-from typing import Sequence, Optional
+from typing import Any, Mapping, Optional, Sequence
 from dataclasses import dataclass
 
 import hjson  # type: ignore
@@ -15,8 +15,8 @@ from reggen.countermeasure import CounterMeasure
 from reggen.feature import Feature
 from reggen.inter_signal import InterSignal
 from reggen.interrupt import Interrupt
-from reggen.lib import (check_bool, check_int, check_keys, check_list,
-                        check_name)
+from reggen.lib import (PART_BOTH, PARTITIONS, PART_PRIMARY, PART_SECONDARY, check_bool,
+                        check_int, check_keys, check_list, check_name, filter_by_partition)
 from reggen.memory import Memory
 from reggen.params import LocalParam, ReggenParams
 from reggen.reg_block import RegBlock
@@ -36,7 +36,7 @@ KNOWN_CIP_IDS = {
     9: 'gpio',
     10: 'hmac',
     11: 'i2c',
-    12: 'keymgr',
+    12: 'keymgr',  # deprecated
     13: 'kmac',
     14: 'lc_ctrl',
     15: 'otbn',
@@ -69,6 +69,10 @@ KNOWN_CIP_IDS = {
     42: 'soc_dbg_ctrl',
     43: 'racl_ctrl',
     44: 'otp_macro',
+    45: 'rram_ctrl',
+    46: 'rram_macro',
+    47: 'i3c',
+    48: 'cheriot_mem_sys'
 }
 
 REQUIRED_ALIAS_FIELDS = {
@@ -85,7 +89,10 @@ OPTIONAL_ALIAS_FIELDS: dict[str, list[str]] = {}
 REQUIRED_FIELDS = {
     'name': ['s', "name of the component"],
     'cip_id': ['d', "unique comportable IP identifier"],
-    'clocking': ['l', "clocking for the device"],
+    'clocking': [
+        'l|g', "clocking for the device. Non split IPs have a list. "
+        "Split IPs have a dict with a list per partition."
+    ],
     'bus_interfaces': ['l', "bus interfaces for the device"],
 }
 
@@ -107,6 +114,7 @@ OPTIONAL_FIELDS = {
     'version': ['s', "module version"],
     'life_stage': ['s', "life stage of module"],
     'commit_id': ['s', "commit ID of last stage sign-off"],
+    'reinit_list': ['lnw', "list of register reinitialization inputs"],
     'alert_list': ['lnw', "list of peripheral alerts"],
     'available_inout_list': ['lnw', "list of available peripheral inouts"],
     'available_input_list': ['lnw', "list of available peripheral inputs"],
@@ -114,6 +122,9 @@ OPTIONAL_FIELDS = {
     'expose_reg_if': ['pb', 'if set, expose reg interface in reg2hw signal'],
     'interrupt_list': ['lnw', "list of peripheral interrupts"],
     'inter_signal_list': ['l', "list of inter-module signals"],
+    'is_split_ip': [
+        'pb', "if set, this IP is split into partitions. Defaults to false."
+    ],
     'no_auto_alert_regs': [
         's', "Set to true to suppress automatic "
         "generation of alert test registers. "
@@ -162,6 +173,55 @@ OPTIONAL_REVISIONS_FIELDS = {
 }
 
 
+def _declared_partitions(clocking: Clocking,
+                         alerts: Sequence[Alert],
+                         interrupts: Sequence[Interrupt],
+                         inter_signals: Sequence[InterSignal],
+                         signals: Sequence[Signal]) -> dict[str, list[str]]:
+    '''Detect all declared partitions.
+
+    Parameters never declare a partition.
+
+    Return a dict mapping each partition to a list of the names of what has declared it.
+    Useful for error reporting.
+    '''
+    declared: dict[str, list[str]] = {}
+
+    declaring_items: list[tuple[str, Sequence[Any]]] = [
+        ("clock", clocking.items_for(None)),
+        ("alert", alerts),
+        ("interrupt", interrupts),
+        ("inter-signal", inter_signals),
+        ("signal", signals),
+    ]
+
+    for prefix, items in declaring_items:
+        for item in items:
+            name = item.clock if prefix == "clock" else item.name
+            declared.setdefault(item.partition, []).append(f'{prefix} {name}')
+
+    return declared
+
+
+def _add_generated_localparam(params: ReggenParams, what: str, name: str,
+                              desc: str, value: str) -> None:
+    '''Add an auto-generated integer localparam to params.'''
+    existing = params.get(name)
+    if existing is not None:
+        if (not isinstance(existing, LocalParam) or
+                existing.param_type != 'int' or existing.value != value):
+            raise ValueError(f'Conflicting definition of {name} parameter '
+                             f'in {what}.')
+        return
+
+    params.add(
+        LocalParam(name=name,
+                   desc=desc,
+                   param_type='int',
+                   value=value,
+                   unpacked_dimensions=None))
+
+
 @dataclass
 class IpBlock:
     name: str
@@ -179,6 +239,7 @@ class IpBlock:
     inter_signals: list[InterSignal]
     bus_interfaces: BusInterfaces
     clocking: Clocking
+    reinit_list: list[Signal]
     xputs: tuple[Sequence[Signal], Sequence[Signal], Sequence[Signal]]
     wakeups: Sequence[Signal]
     reset_requests: Sequence[Signal]
@@ -187,7 +248,9 @@ class IpBlock:
     scan_en: bool
     countermeasures: list[CounterMeasure]
     features: list[Feature]
+    partitions: list[str]
     node: str = ''
+    is_split_ip: bool = False
     alias_impl: str | None = None
 
     def __post_init__(self) -> None:
@@ -313,22 +376,10 @@ class IpBlock:
                             what, len(alerts), regwidth))
                 init_block.make_alert_regs(alerts)
 
-        # Generate a NumAlerts parameter
+        # Generate a NumAlerts parameter, the IP wide alert count.
         if alerts:
-            existing_param = params.get('NumAlerts')
-            if existing_param is not None:
-                if ((not isinstance(existing_param, LocalParam) or
-                     existing_param.param_type != 'int' or
-                     existing_param.value != str(len(alerts)))):
-                    raise ValueError('Conflicting definition of NumAlerts '
-                                     f'parameter in {what}.')
-            else:
-                params.add(
-                    LocalParam(name='NumAlerts',
-                               desc='Number of alerts',
-                               param_type='int',
-                               value=str(len(alerts)),
-                               unpacked_dimensions=None))
+            _add_generated_localparam(params, what, 'NumAlerts',
+                                      'Number of alerts', str(len(alerts)))
 
         scan = check_bool(rd.get('scan', False), 'scan field of ' + what)
 
@@ -348,11 +399,23 @@ class IpBlock:
         clocking = Clocking.from_raw(rd['clocking'],
                                      'clocking field of ' + what)
 
+        is_split_ip = check_bool(rd.get('is_split_ip', False),
+                                 'is_split_ip field of ' + what)
+
+        reinits = Signal.from_raw_list('reinit signals for block ' + name,
+                                       rd.get('reinit_list', []))
+        for sig in reinits:
+            if not sig.name.endswith("_i", 1):
+                raise ValueError(
+                    f'reinit signal {sig.name} must be of the format <x>_i for comportability.')
+        reinit_list = list(reinits)
+        init_block.add_reinits(reinit_list)
+
         # Build register block if IP really defined registers. IPs with an empty list of registers
         # but auto-generated registers should still be built.
         if "registers" in rd:
             reg_blocks = RegBlock.build_blocks(init_block, rd["registers"],
-                                               bus_interfaces, clocking, False)
+                                               bus_interfaces, clocking, reinit_list, False)
         else:
             reg_blocks = {}
 
@@ -361,17 +424,90 @@ class IpBlock:
             for (name, desc) in rd.get('memory', {}).items()  # type: ignore
         }
 
-        xputs = (Signal.from_raw_list('available_inout_list for block ' + name,
-                                      rd.get('available_inout_list', [])),
-                 Signal.from_raw_list('available_input_list for block ' + name,
-                                      rd.get('available_input_list', [])),
-                 Signal.from_raw_list(
+        # The width of a chip IO may be set by an exposed parameter.
+        xputs = (Signal.io_list_from_raw('available_inout_list for block ' + name,
+                                         rd.get('available_inout_list', []), params),
+                 Signal.io_list_from_raw('available_input_list for block ' + name,
+                                         rd.get('available_input_list', []), params),
+                 Signal.io_list_from_raw(
                      'available_output_list for block ' + name,
-                     rd.get('available_output_list', [])))
+                     rd.get('available_output_list', []), params))
         wakeups = Signal.from_raw_list('wakeup_list for block ' + name,
                                        rd.get('wakeup_list', []))
         rst_reqs = Signal.from_raw_list('reset_request_list for block ' + name,
                                         rd.get('reset_request_list', []))
+
+        # The is_split_ip serves as validation that splitting is intended.
+        # Validate that:
+        # - All parameters map to declared partitions.
+        # - If is_split_ip is set, then the secondary partition must be
+        #   declared.
+        # - If is_split_ip is not set, then the secondary partition must not be
+        #   declared.
+
+        # Detect what partitions are declared by the IP by searching through
+        # all applicable fields. Parameters don't declare partitions.
+        declared = _declared_partitions(clocking, alerts, interrupts,
+                                        inter_signals,
+                                        # flatten all signals to a list
+                                        [s for x in xputs for s in x] +
+                                        list(wakeups) + list(rst_reqs))
+        partitions = [p for p in PARTITIONS if p in declared]
+
+        # Validate is_split_ip setting
+        if is_split_ip and PART_SECONDARY not in declared:
+            raise ValueError(
+                f'{what} is marked is_split_ip, but nothing is assigned to '
+                'its secondary partition.')
+        if is_split_ip and not clocking.has_partition(PART_SECONDARY):
+            raise ValueError(
+                f'{what} is marked is_split_ip, but its secondary partition '
+                'declares no clocking.')
+        if not is_split_ip and PART_SECONDARY in declared:
+            raise ValueError(
+                f'{what} assigns {", ".join(declared[PART_SECONDARY])} to the '
+                'secondary partition, but is not marked is_split_ip.')
+
+        # Validate parameters
+        for param in params.by_name.values():
+            if param.partition == PART_BOTH:
+                if not is_split_ip:
+                    raise ValueError(
+                        f'{what} assigns parameter {param.name} to both '
+                        f'partitions, but is not marked is_split_ip.')
+            elif param.partition not in partitions:
+                raise ValueError(
+                    f'{what} assigns parameter {param.name} to the '
+                    f'{param.partition} partition, but the block has no such '
+                    f'partition.')
+
+        # Auto-generated pwrmgr connections (wakeups and reset requests) refer
+        # to the IP's inter-module signal of the same name, qualified by
+        # partition for a split IP. A wakeup or reset request must therefore sit
+        # in the same partition as its matching inter-module signal.
+        im_partitions: dict[str, set[str]] = {}
+        for s in inter_signals:
+            im_partitions.setdefault(s.name, set()).add(s.partition)
+        for kind, sigs in (('wakeup', wakeups), ('reset request', rst_reqs)):
+            for sig in sigs:
+                parts = im_partitions.get(sig.name)
+                if parts is not None and sig.partition not in parts:
+                    raise ValueError(
+                        f'{what} declares {kind} {sig.name!r} in the '
+                        f'{sig.partition} partition, but its inter-module '
+                        f'signal is in the {", ".join(sorted(parts))} '
+                        'partition. They must be in the same partition.')
+
+        # A split IP additionally needs an alert count per partition, since each
+        # partition module carries only its own alerts. Generated here, once the
+        # partitions are known.
+        if alerts and len(partitions) > 1:
+            for partition in partitions:
+                count = len([a for a in alerts if a.partition == partition])
+                _add_generated_localparam(
+                    params, what, f'NumAlerts{partition.capitalize()}',
+                    f'Number of alerts in the {partition} partition',
+                    str(count))
 
         expose_reg_if = check_bool(rd.get('expose_reg_if', False),
                                    'expose_reg_if field of ' + what)
@@ -402,9 +538,9 @@ class IpBlock:
 
         return IpBlock(name, cip_id, version, regwidth, params, reg_blocks,
                        memories, interrupts, no_auto_intr, alerts, no_auto_alert,
-                       scan, inter_signals, bus_interfaces, clocking, xputs,
-                       wakeups, rst_reqs, expose_reg_if, scan_reset, scan_en,
-                       countermeasures, features, node)
+                       scan, inter_signals, bus_interfaces, clocking, reinit_list,
+                       xputs, wakeups, rst_reqs, expose_reg_if, scan_reset, scan_en,
+                       countermeasures, features, partitions, node, is_split_ip)
 
     @staticmethod
     def from_text(txt: str,
@@ -491,7 +627,8 @@ class IpBlock:
 
         alias_reg_blocks = RegBlock.build_blocks(init_block, rd['registers'],
                                                  self.bus_interfaces,
-                                                 self.clocking, True)
+                                                 self.clocking,
+                                                 self.reinit_list, True)
 
         # Check that alias register block names are
         # a subset of the already defined register blocks
@@ -565,7 +702,14 @@ class IpBlock:
         ret['inter_signal_list'] = self.inter_signals
         ret['bus_interfaces'] = self.bus_interfaces.as_dicts()
 
-        ret['clocking'] = self.clocking.items
+        ret['clocking'] = self.clocking.as_raw()
+
+        # Only emitted for split IPs, so non-split IPs see default attribute.
+        if self.is_split_ip:
+            ret['is_split_ip'] = self.is_split_ip
+
+        if self.reinit_list:
+            ret['reinit_list'] = self.reinit_list
 
         inouts, inputs, outputs = self.xputs
         if inouts:
@@ -591,17 +735,25 @@ class IpBlock:
             ret = ret.union(set(rb.name_to_offset.keys()))
         return ret
 
-    def get_signals_as_list_of_dicts(self) -> list[dict[str, object]]:
-        '''Look up and return signal by name'''
+    def get_signals_as_list_of_dicts(
+        self, param_values: Optional[Mapping[str, object]] = None
+    ) -> list[dict[str, object]]:
+        '''Return all chip IO signals
+
+        param_values (e.g. the param_decl field of a top-level instance) resolves
+        parameter-dependent signal widths.
+        '''
         result = []
         for iodir, xput in zip(('inout', 'input', 'output'), self.xputs):
             for sig in xput:
-                result.append(sig.as_nwt_dict(iodir))
+                result.append(sig.as_nwt_dict(iodir, param_values))
         return result
 
-    def get_signal_by_name_as_dict(self, name: str) -> dict[str, object]:
+    def get_signal_by_name_as_dict(
+        self, name: str, param_values: Optional[Mapping[str, object]] = None
+    ) -> dict[str, object]:
         '''Look up and return signal by name'''
-        sig_list = self.get_signals_as_list_of_dicts()
+        sig_list = self.get_signals_as_list_of_dicts(param_values)
         for sig in sig_list:
             if sig['name'] == name:
                 return sig
@@ -619,10 +771,25 @@ class IpBlock:
         # if we are here, then no one has a shadowed register
         return False
 
-    def get_primary_clock(self) -> ClockingItem:
-        '''Return primary clock of an block'''
+    def get_primary_clock(self, partition: str = PART_PRIMARY) -> Optional[ClockingItem]:
+        '''Return the primary clock of the given partition of a block'''
 
-        return self.clocking.primary
+        return self.clocking.get_primary_clock(partition)
+
+    def alerts_for(self, partition: Optional[str] = PART_PRIMARY) -> list[Alert]:
+        return filter_by_partition(self.alerts, partition)
+
+    def interrupts_for(self,
+                       partition: Optional[str] = PART_PRIMARY) -> list[Interrupt]:
+        return filter_by_partition(self.interrupts, partition)
+
+    def xputs_for(
+        self, partition: Optional[str] = PART_PRIMARY
+    ) -> tuple[list[Signal], list[Signal], list[Signal]]:
+        inouts, inputs, outputs = self.xputs
+        return (filter_by_partition(inouts, partition),
+                filter_by_partition(inputs, partition),
+                filter_by_partition(outputs, partition))
 
     def check_cm_annotations(self, rtl_names: dict[str, list[tuple[str, int]]],
                              hjson_path: str) -> bool:

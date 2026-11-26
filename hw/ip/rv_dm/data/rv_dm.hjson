@@ -16,10 +16,23 @@
   dv_doc:             "../doc/dv",
   hw_checklist:       "../doc/checklist",
   sw_checklist:       "",
-  version:            "1.2.1",
-  life_stage:         "L1",
-  design_stage:       "D2S",
-  verification_stage: "V1",
+  revisions: [
+    {
+      version:            "1.1.0",
+      life_stage:         "L1",
+      design_stage:       "D2S",
+      verification_stage: "V1",
+      commit_id:          "5967df933a814f72d5212bd43d13a0041a3aaf9d",
+      notes:              ""
+    },
+    {
+      version:            "1.3.0",
+      life_stage:         "L1",
+      design_stage:       "D1",
+      verification_stage: "V1",
+      notes:              ""
+    }
+  ]
   clocking: [
     {clock: "clk_i", reset: "rst_ni", primary: true},
     // Ideally, this is the processor clock and reset.
@@ -50,6 +63,13 @@
     },
     { name:    "UseDmiInterface",
       desc:    "When 1, a TLUL-based DMI interface is used. When 0, a JTAG TAP is used.",
+      type:    "bit",
+      default: "0",
+      local:   "false",
+      expose:  "true"
+    },
+    { name:    "CheriotSupport",
+      desc:    "When 1, cheriot_ena can select CHERIoT mode. When 0, the CHERIoT logic is removed.",
       type:    "bit",
       default: "0",
       local:   "false",
@@ -104,6 +124,18 @@
       act:     "rsp",
       package: "jtag_pkg",
       desc:    "JTAG signals for the RISC-V TAP."
+    },
+    { struct:  "mubi4",
+      type:    "uni",
+      name:    "cheriot_ena",
+      act:     "rcv",
+      package: "prim_mubi_pkg",
+      default: "prim_mubi_pkg::MuBi4False",
+      desc:    '''
+               CHERIoT mode enable.
+               Selects which ROM and which abstract command encodings the debug module uses.
+               Ignored unless CheriotSupport is set.
+               '''
     },
     { struct:  "lc_tx"
       type:    "uni"

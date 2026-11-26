@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::VecDeque;
 use std::fmt::LowerHex;
 use std::io::{BufRead, BufReader, Write};
 use std::mem::size_of;
@@ -9,6 +10,8 @@ use std::net::TcpStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -19,6 +22,8 @@ use thiserror::Error;
 use ot_hal::dif::lc_ctrl::LcCtrlReg;
 
 use crate::impl_serializable_error;
+use crate::io::fpga_backdoor::consts::BACKDOOR_JTAG_IDCODE;
+use crate::io::fpga_backdoor::release_stuck_backdoor;
 use crate::io::jtag::{Jtag, JtagChain, JtagError, JtagParams, JtagTap, RiscvReg};
 use crate::regex;
 use crate::util::parse_int::ParseInt;
@@ -32,6 +37,10 @@ pub struct OpenOcd {
     reader: BufReader<TcpStream>,
     /// Sending side of the stream to the telnet interface of OpenOCD.
     writer: TcpStream,
+    /// The last lines OpenOCD wrote to stderr, reported if it exits unexpectedly.
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// Thread draining OpenOCD's stderr; it ends when OpenOCD closes stderr.
+    stderr_thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for OpenOcd {
@@ -43,6 +52,10 @@ impl Drop for OpenOcd {
 impl OpenOcd {
     /// How long to wait for OpenOCD to get ready to accept a TCL connection.
     const OPENOCD_TCL_READY_TMO: Duration = Duration::from_secs(30);
+    /// How many of OpenOCD's last stderr lines to keep for error reports.
+    const STDERR_TAIL_LINES: usize = 20;
+    /// How long to wait for OpenOCD to be reaped after its socket closed.
+    const EXIT_STATUS_TMO: Duration = Duration::from_secs(1);
 
     /// Wait until we see a particular message on the output.
     fn wait_until_regex_match<'a>(
@@ -126,7 +139,7 @@ impl OpenOcd {
         )
         .context("OpenOCD was not ready in time to accept a connection")?;
         let openocd_port: u16 = regex_captures.get(1).unwrap().as_str().parse()?;
-        // Print stdout and stderr with log
+        // Print stdout with log
         if log_stdio {
             std::thread::spawn(move || {
                 printer::accumulate(
@@ -135,14 +148,31 @@ impl OpenOcd {
                     Default::default(),
                 )
             });
-            std::thread::spawn(move || {
-                printer::accumulate(
-                    stderr,
-                    concat!(module_path!(), "::stderr"),
-                    Default::default(),
-                )
-            });
         }
+        // Always drain stderr, so OpenOCD never blocks on a full pipe, and keep its
+        // last lines: OpenOCD reports errors there, and they explain a later exit.
+        let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(Self::STDERR_TAIL_LINES)));
+        let tail = Arc::clone(&stderr_tail);
+        let stderr_thread = std::thread::spawn(move || {
+            // Read raw lines, so a line that is not valid UTF-8 does not end the drain.
+            let mut buf = Vec::new();
+            while let Ok(n) = stderr.read_until(b'\n', &mut buf)
+                && n > 0
+            {
+                let line = String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string();
+                buf.clear();
+                if log_stdio {
+                    log::info!(target: concat!(module_path!(), "::stderr"), "{line}");
+                }
+                let mut tail = tail.lock().unwrap();
+                if tail.len() == Self::STDERR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            }
+        });
 
         let kill_guard = scopeguard::guard(child, |mut child| {
             let _ = child.kill();
@@ -164,6 +194,8 @@ impl OpenOcd {
             server_process: scopeguard::ScopeGuard::into_inner(kill_guard),
             reader: BufReader::new(stream.try_clone()?),
             writer: stream,
+            stderr_tail,
+            stderr_thread: Some(stderr_thread),
         };
 
         // Test the connection by asking for OpenOCD's version.
@@ -197,10 +229,50 @@ impl OpenOcd {
         let mut buf = Vec::new();
         self.reader.read_until(0x1A, &mut buf)?;
         if !buf.ends_with(b"\x1A") {
-            bail!(OpenOcdError::PrematureExit);
+            let partial = String::from_utf8_lossy(&buf).to_string();
+            let report = self.exit_report();
+            bail!(OpenOcdError::PrematureExit(if partial.is_empty() {
+                report
+            } else {
+                format!("{partial}; {report}")
+            }));
         }
         buf.pop();
         String::from_utf8(buf).context("failed to parse OpenOCD response as UTF-8")
+    }
+
+    /// Describe how OpenOCD ended (exit code or signal) and what it last printed.
+    fn exit_report(&mut self) -> String {
+        // The socket can close a moment before the process can be reaped.
+        let deadline = Instant::now() + Self::EXIT_STATUS_TMO;
+        let status = loop {
+            match self.server_process.try_wait() {
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Ok(status) => break status,
+                Err(_) => break None,
+            }
+        };
+        // Once OpenOCD is gone its stderr is closed: let the thread read the rest.
+        if status.is_some()
+            && let Some(thread) = self.stderr_thread.take()
+        {
+            let _ = thread.join();
+        }
+        let tail = self.stderr_tail.lock().unwrap();
+        let mut report = match status {
+            Some(status) => format!("process ended with {status}"),
+            None => "process still running".to_string(),
+        };
+        if !tail.is_empty() {
+            report.push_str("\nLast OpenOCD output:");
+            for line in tail.iter() {
+                report.push_str("\n  ");
+                report.push_str(line);
+            }
+        }
+        report
     }
 
     pub fn shutdown(mut self) -> Result<()> {
@@ -226,6 +298,11 @@ impl OpenOcd {
         Ok(())
     }
 
+    /// Command for scanning a data register.
+    pub fn drscan_cmd<T: ParseInt + LowerHex>(&self, tap: &str, numbits: u32, data: T) -> String {
+        format!("drscan {} {} {:#x}", tap, numbits, data)
+    }
+
     /// Load data register of a given tap and return the scan.
     pub fn drscan<T: ParseInt + LowerHex>(
         &mut self,
@@ -233,7 +310,7 @@ impl OpenOcd {
         numbits: u32,
         data: T,
     ) -> Result<T> {
-        let cmd = format!("drscan {} {} {:#x}", tap, numbits, data);
+        let cmd = self.drscan_cmd(tap, numbits, data);
         let result = self.execute(&cmd)?;
         Ok(T::from_str_radix(&result, 16).map_err(|x| x.into())?)
     }
@@ -243,6 +320,14 @@ impl OpenOcd {
 pub struct OpenOcdJtagChain {
     /// OpenOCD server instance.
     openocd: OpenOcd,
+
+    // FIXME: below attributes are only used to workaround a stuck FPGA backdoor
+    // loader, and so these can be removed when problems have been root-caused,
+    // along with the code that uses them.
+    adapter_command: String,
+    opts: JtagParams,
+    /// Whether to release a stuck FPGA backdoor loader and retry, or just fail.
+    release_stuck_backdoor: bool,
 }
 
 /// Errors related to the OpenOCD server.
@@ -250,8 +335,13 @@ pub struct OpenOcdJtagChain {
 pub enum OpenOcdError {
     #[error("OpenOCD initialization failed: {0}")]
     InitializeFailure(String),
-    #[error("OpenOCD server exited prematurely")]
-    PrematureExit,
+    #[error(
+        "expected the {0:?} TAP but found the FPGA bkdr_loader. It may not have \
+         been released after the last reset: {1}"
+    )]
+    BackdoorTapFound(JtagTap, String),
+    #[error("OpenOCD server exited prematurely: {0}")]
+    PrematureExit(String),
     #[error("Generic error {0}")]
     Generic(String),
 }
@@ -267,7 +357,12 @@ impl OpenOcdJtagChain {
         openocd.execute("transport select jtag")?;
         openocd.execute("scan_chain")?;
 
-        Ok(OpenOcdJtagChain { openocd })
+        Ok(OpenOcdJtagChain {
+            openocd,
+            adapter_command: adapter_command.to_string(),
+            opts: opts.clone(),
+            release_stuck_backdoor: true,
+        })
     }
 }
 
@@ -277,6 +372,7 @@ impl JtagChain for OpenOcdJtagChain {
         let target = match tap {
             JtagTap::RiscvTap => include_str!(env!("openocd_riscv_target_cfg")),
             JtagTap::LcTap => include_str!(env!("openocd_lc_target_cfg")),
+            JtagTap::BackdoorTap => include_str!(env!("openocd_fpga_backdoor_target_cfg")),
         };
         self.openocd.execute(target)?;
 
@@ -284,6 +380,33 @@ impl JtagChain for OpenOcdJtagChain {
         let resp = self.openocd.execute("capture init")?;
         if resp.contains("JTAG scan chain interrogation failed") {
             bail!(OpenOcdError::InitializeFailure(resp));
+        }
+        // Check that we are not unintentionally stuck trying to talk to the Backdoor Loader tap
+        let backdoor_tap_found = format!("tap/device found: {BACKDOOR_JTAG_IDCODE:#010x}");
+        if tap != JtagTap::BackdoorTap && resp.contains(&backdoor_tap_found) {
+            if !self.release_stuck_backdoor {
+                bail!(OpenOcdError::BackdoorTapFound(tap, resp));
+            }
+            log::warn!("Found the FPGA backdoor loader TAP instead of the {tap:?} TAP.");
+            log::warn!("Attempting to release that TAP and recover.");
+            // Close OpenOCD so the adapter can temporarily be used by the Backdoor loader
+            let adapter_command = self.adapter_command.clone();
+            let opts = self.opts.clone();
+            drop(self);
+            // Try to release the stuck backdoor loader, and wait conservatively for 200 ms to
+            // ensure we've given the backdoor loader time to exit reset.
+            release_stuck_backdoor(&adapter_command, &opts)?;
+            std::thread::sleep(Duration::from_millis(200));
+            // Connect again, but if it fails this time then just error.
+            let mut retry = Box::new(Self::new(&adapter_command, &opts)?);
+            retry.release_stuck_backdoor = false;
+            return retry.connect(tap);
+        }
+        // OpenOCD carries on with a target it could not examine (e.g. "Hart 0 failed
+        // to halt during examine()"), and later commands then fail in confusing ways.
+        // Only the RISC-V TAP has a debug module to examine (see #28588).
+        if tap == JtagTap::RiscvTap && resp.contains("examination failed") {
+            log::warn!("OpenOCD could not examine the target during init:\n{resp}");
         }
 
         Ok(Box::new(OpenOcdJtagTap {

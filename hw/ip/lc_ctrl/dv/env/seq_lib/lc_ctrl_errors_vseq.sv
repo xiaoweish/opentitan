@@ -9,8 +9,9 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
   protected process handle_alerts_process;
   // Error injection control
   rand lc_ctrl_err_inj_t err_inj;
-  // Invalid lc_state lc_count as a binary representation
-  rand lc_state_bin_t invalid_lc_state_bin;
+  // Invalid lc_state as a level representation and lc_count as a binary
+  // representation
+  rand lc_state_lvl_t invalid_lc_state_lvl;
   rand lc_count_bin_t invalid_lc_count_bin;
   rand bit [DecLcStateWidth-1:0] invalid_next_state;
   rand bit [FsmStateWidth-1:0] lc_fsm_state_invert_bits;
@@ -43,7 +44,7 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
   `uvm_object_utils_begin(lc_ctrl_errors_vseq)
     `uvm_field_int(num_trans, UVM_DEFAULT)
     `uvm_field_int(err_inj, UVM_DEFAULT)
-    `uvm_field_int(invalid_lc_state_bin, UVM_DEFAULT)
+    `uvm_field_int(invalid_lc_state_lvl, UVM_DEFAULT)
     `uvm_field_int(invalid_lc_count_bin, UVM_DEFAULT)
     `uvm_field_int(invalid_next_state, UVM_DEFAULT)
     `uvm_field_int(lc_fsm_state_invert_bits, UVM_DEFAULT)
@@ -87,7 +88,10 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
   }
 
   constraint invalid_states_bin_c {
-    !(invalid_lc_state_bin inside {ValidLcStatesBin});
+    foreach (invalid_lc_state_lvl[i]) {
+      invalid_lc_state_lvl[i] <= LcLvlOne;
+    }
+    !(invalid_lc_state_lvl inside {ValidLcStatesLvl});
     !(invalid_lc_count_bin inside {ValidLcCountsBin});
     !(invalid_next_state inside {ValidDecodedStates});
   }
@@ -449,7 +453,7 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
 
     // Disable assertions depending on error injection
     if (err_inj.clk_byp_error_rsp || err_inj.clk_byp_rsp_mubi_err ||
-        err_inj.security_escalation_err) begin
+        err_inj.security_escalation_err || err_inj.nvm_rma_error_rsp) begin
       `DV_ASSERT_CTRL_REQ("OtpProgH_DataStableWhenBidirectionalAndReq_A", 0)
       `DV_ASSERT_CTRL_REQ("OtpProgReqHighUntilAck_A", 0)
       `DV_ASSERT_CTRL_REQ("OtpProgAckAssertedOnlyWhenReqAsserted_A", 0)
@@ -550,7 +554,7 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
       end
     end
     clear_kmac_user_digest_share();
-    cfg.m_kmac_app_agent_cfg.add_user_digest_share(kmac_digest);
+    cfg.m_kmac_app_agent_cfg.add_user_digest(kmac_digest);
     // Set error response
     cfg.m_kmac_app_agent_cfg.error_rsp_pct = (err_inj.token_response_err) ? 100 : 0;
   endfunction
@@ -599,7 +603,7 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
         `uvm_info(`gfn, $sformatf("drive_otp_i: driving lc_state=%s", lc_state.name), UVM_MEDIUM)
       end else begin
         // Force invalid state on input optionally with illegal coding
-        lc_state = lc_state_e'(bin_to_lc_state(invalid_lc_state_bin, err_inj.state_illegal_err));
+        lc_state = lc_state_e'(lvl_to_lc_state(invalid_lc_state_lvl, err_inj.state_illegal_err));
         `uvm_info(`gfn, $sformatf("drive_otp_i: driving invalid state lc_state=%s", lc_state.name),
                   UVM_MEDIUM)
       end
@@ -979,55 +983,76 @@ class lc_ctrl_errors_vseq extends lc_ctrl_smoke_vseq;
         off_val,on_val), UVM_MEDIUM)
 
     set_nvm_rma_ack(off_val);
+    // injecting nvm_rma_error_rsp via a separate task for cleanliness
+    if (err_inj.nvm_rma_error_rsp) begin
+      run_nvm_rma_err_rsp();
+      return;
+    end
+
     forever begin
       lc_ctrl_pkg::lc_tx_t rsp = off_val;
-      while (cfg.lc_ctrl_vif.nvm_rma_req_o != lc_ctrl_pkg::On &&
-          !err_inj.nvm_rma_error_rsp) begin
+      while (cfg.lc_ctrl_vif.nvm_rma_req_o != lc_ctrl_pkg::On) begin
         @(cfg.lc_ctrl_vif.nvm_rma_req_o or err_inj);
         if(err_inj.nvm_rma_rsp_mubi_err &&
           cfg.lc_ctrl_vif.nvm_rma_req_o != lc_ctrl_pkg::On) begin
           set_nvm_rma_ack(rsp);
         end
       end
-      if (err_inj.nvm_rma_error_rsp) begin
-        // Error stream just alternates nvm_rma_ack_i every clock cycle. To get the timing right
-        // with this, we set max_delay_cycles to zero.
-        rsp = (rsp == lc_ctrl_pkg::On) ? Off : On;
-        set_nvm_rma_ack(rsp, .max_delay_cycles(0));
-        cfg.clk_rst_vif.wait_clks(1);
-      end else begin
         // Normal behaviour
-        rsp = On;
-        cfg.clk_rst_vif.wait_clks($urandom_range(0, 20));
-        set_nvm_rma_ack(rsp);
-        // We can only inject error values after state NvmRmaSt starts
-        if(err_inj.nvm_rma_rsp_mubi_err) begin
-          wait(cfg.lc_ctrl_vif.lc_ctrl_fsm_state inside {NvmRmaSt});
-          // Allow time to get through the synchronisation FFs
-          cfg.clk_rst_vif.wait_clks(NVM_RMA_ACK_SYNC_FFS);
-          // Now inject the bad value. When verifying MuBi errors in the NVM RMA response, our
-          // sequence seems to expect the invalid MuBi signal to arrive within at most 1 clock
-          // cycle.
-          rsp = on_val;
-          set_nvm_rma_ack(rsp, .max_delay_cycles(1));
-        end
+      rsp = On;
+      cfg.clk_rst_vif.wait_clks($urandom_range(0, 20));
+      set_nvm_rma_ack(rsp);
+      // We can only inject error values after state NvmRmaSt starts
+      if(err_inj.nvm_rma_rsp_mubi_err) begin
+        wait(cfg.lc_ctrl_vif.lc_ctrl_fsm_state inside {NvmRmaSt});
+        // Allow time to get through the synchronisation FFs
+        cfg.clk_rst_vif.wait_clks(NVM_RMA_ACK_SYNC_FFS);
+        // Now inject the bad value. When verifying MuBi errors in the NVM RMA response, our
+        // sequence seems to expect the invalid MuBi signal to arrive within at most 1 clock
+        // cycle.
+        rsp = on_val;
+        set_nvm_rma_ack(rsp, .max_delay_cycles(1));
       end
-      wait (cfg.lc_ctrl_vif.nvm_rma_req_o != lc_ctrl_pkg::On || err_inj.nvm_rma_error_rsp);
-      if (err_inj.nvm_rma_error_rsp) begin
-        // Error stream just alternates nvm_rma_ack_i every clock cycle. To get the timing right
-        // with this, we set max_delay_cycles to zero.
-        rsp = (rsp == lc_ctrl_pkg::On) ? Off : On;
-        set_nvm_rma_ack(rsp, .max_delay_cycles(0));
-        cfg.clk_rst_vif.wait_clks(1);
-      end else begin
-        // Normal behaviour
-        rsp = off_val;
-        cfg.clk_rst_vif.wait_clks($urandom_range(0, 20));
-        set_nvm_rma_ack(rsp);
-      end
+      wait (cfg.lc_ctrl_vif.nvm_rma_req_o != lc_ctrl_pkg::On);
+      // Normal behaviour
+      rsp = off_val;
+      cfg.clk_rst_vif.wait_clks($urandom_range(0, 20));
+      set_nvm_rma_ack(rsp);
     end
   endtask
   // verilog_format: on
+
+  // Model an NVM controller that responds incorrectly to the RMA handshake. Each fault is driven
+  // once and then held, so it settles through the ack synchronisers even with CDC instrumentation
+  // enabled and is guaranteed to be seen by the FSM. The FSM is expected to detect the error in
+  // either the TokenCheck0St, TokenCheck1St, or TransProgSt states. This is where the FSM is
+  // expected to assert the nvm_rma_error_o signal.
+  virtual task run_nvm_rma_err_rsp();
+    @(cfg.transition_cmd_wr_ev);
+    if (next_lc_state != DecLcStRma) begin
+      // Acknowledge an RMA request that was never made. Randomly pick which state the FSM flags
+      // the error in.
+      randcase                                                        // exp error arrival state
+        1: ;                                                          // TokenCheck0St
+        1: wait (cfg.lc_ctrl_vif.lc_ctrl_fsm_state == NvmRmaSt);      // TokenCheck1St/TransProgSt
+        1: wait (cfg.lc_ctrl_vif.lc_ctrl_fsm_state == TokenCheck0St); // TransProgSt
+      endcase
+      set_nvm_rma_ack(lc_ctrl_pkg::On, .max_delay_cycles(0));
+    end else begin
+      // Acknowledge the request, then withdraw the ack once the FSM has accepted it and left
+      // NvmRmaSt. The FSM requires the ack to stay On in TransProgSt, where this is caught.
+      wait (cfg.lc_ctrl_vif.nvm_rma_req_o == lc_ctrl_pkg::On);
+      cfg.clk_rst_vif.wait_clks($urandom_range(0, 20));
+      set_nvm_rma_ack(lc_ctrl_pkg::On);
+      // Wait for FSM to leave NvmRmaSt so that it has accepted the request,
+      // meaning we can now withdraw the ack.
+      wait (cfg.lc_ctrl_vif.lc_ctrl_fsm_state != NvmRmaSt);
+      // The ack will propagate through the synchronisation FFs,
+      // so by withdrawing it now, the FSM will see it as Off in TransProgSt.
+      set_nvm_rma_ack(lc_ctrl_pkg::Off, .max_delay_cycles(0));
+    end
+  endtask
+
 
   // Security escalation injection task
   virtual task security_escalation_inject();

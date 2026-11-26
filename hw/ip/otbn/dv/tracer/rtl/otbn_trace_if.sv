@@ -81,7 +81,16 @@ interface otbn_trace_if
   input logic                      rnd_req,
   input logic                      rnd_valid,
 
-  input logic [otbn_pkg::WLEN-1:0] urnd_data,
+  input logic [otbn_pkg::UrndLen-1:0]                 urnd_data,
+  input logic                                         ispr_urnd_state_wr,
+  input logic [otbn_pkg::WLEN-1:0]                    ispr_urnd_state_rdata,
+  input logic [otbn_pkg::UrndPartialSeedWidth-1:0]    ispr_urnd_state_wdata,
+  input logic [31:0]                                  ispr_urnd_status_rdata,
+  input logic                                         ispr_urnd_ctrl_wr,
+  input logic [31:0]                                  ispr_urnd_ctrl_wdata,
+
+
+  input logic [31:0] insn_cnt,
 
   input logic [1:0][otbn_pkg::SideloadKeyWidth-1:0] sideload_key_shares_i,
 
@@ -287,7 +296,29 @@ interface otbn_trace_if
   assign ispr_read_data[IsprRnd] = rnd_data;
 
   assign ispr_read[IsprUrnd] = any_ispr_read & (ispr_addr == IsprUrnd);
-  assign ispr_read_data[IsprUrnd] = urnd_data;
+  assign ispr_read_data[IsprUrnd] = urnd_data[WLEN-1:0];
+
+  // Upper bits of URND are currently unused in the tracer interface
+  logic unused_urnd;
+  assign unused_urnd = ^urnd_data[UrndLen-1:WLEN];
+
+  assign ispr_read[IsprUrndState] = any_ispr_read & (ispr_addr == IsprUrndState);
+  assign ispr_read_data[IsprUrndState] = ispr_urnd_state_rdata;
+  assign ispr_read[IsprUrndCtrl] = any_ispr_read & (ispr_addr == IsprUrndCtrl);
+  assign ispr_read_data[IsprUrndCtrl] = '0;
+  assign ispr_read[IsprUrndStatus] = any_ispr_read & (ispr_addr == IsprUrndStatus);
+  assign ispr_read_data[IsprUrndStatus] = {{(WLEN - 32){1'b0}}, ispr_urnd_status_rdata};
+
+  assign ispr_write[IsprUrndState] = ispr_urnd_state_wr;
+  // SW can write a full WDR to the state. But only the lower UrndPartialSeedWidth bits are
+  // considered. So we also only trace the actual register value.
+  assign ispr_write_data[IsprUrndState] = {{{WLEN - UrndPartialSeedWidth}{1'b0}},
+                                           ispr_urnd_state_wdata};
+
+  assign ispr_write[IsprUrndCtrl] = ispr_urnd_ctrl_wr;
+  assign ispr_write_data[IsprUrndCtrl] = {{(WLEN - 32){1'b0}}, ispr_urnd_ctrl_wdata};
+  assign ispr_write[IsprUrndStatus] = '0;
+  assign ispr_write_data[IsprUrndStatus] = '0;
 
   assign ispr_write[IsprKeyS0L] = 1'b0;
   assign ispr_write_data[IsprKeyS0L] = '0;
@@ -302,15 +333,201 @@ interface otbn_trace_if
   assign ispr_read_data[IsprKeyS0L] = sideload_key_shares_i[0][255:0];
 
   assign ispr_read[IsprKeyS0H] = any_ispr_read & (ispr_addr == IsprKeyS0H);
-  assign ispr_read_data[IsprKeyS0H] = {{(WLEN - (SideloadKeyWidth - 256)){1'b0}},
-                                       sideload_key_shares_i[0][SideloadKeyWidth-1:256]};
+  assign ispr_read_data[IsprKeyS0H] = sideload_key_shares_i[0][SideloadKeyWidth-1:256];
 
-  assign ispr_read[IsprKeyS1L] = any_ispr_read & (ispr_addr == IsprKeyS0L);
+  assign ispr_read[IsprKeyS1L] = any_ispr_read & (ispr_addr == IsprKeyS1L);
   assign ispr_read_data[IsprKeyS1L] = sideload_key_shares_i[1][255:0];
 
   assign ispr_read[IsprKeyS1H] = any_ispr_read & (ispr_addr == IsprKeyS1H);
-  assign ispr_read_data[IsprKeyS1H] = {{(WLEN - (SideloadKeyWidth - 256)){1'b0}},
-                                       sideload_key_shares_i[1][SideloadKeyWidth-1:256]};
+  assign ispr_read_data[IsprKeyS1H] = sideload_key_shares_i[1][SideloadKeyWidth-1:256];
+
+
+  assign ispr_read[IsprMaiResS0]  = any_ispr_read & (ispr_addr == IsprMaiResS0);
+  assign ispr_read[IsprMaiResS1]  = any_ispr_read & (ispr_addr == IsprMaiResS1);
+  assign ispr_read[IsprMaiIn0S0]  = any_ispr_read & (ispr_addr == IsprMaiIn0S0);
+  assign ispr_read[IsprMaiIn0S1]  = any_ispr_read & (ispr_addr == IsprMaiIn0S1);
+  assign ispr_read[IsprMaiIn1S0]  = any_ispr_read & (ispr_addr == IsprMaiIn1S0);
+  assign ispr_read[IsprMaiIn1S1]  = any_ispr_read & (ispr_addr == IsprMaiIn1S1);
+
+  assign ispr_read[IsprMaiCtrl]   = any_ispr_read & (ispr_addr == IsprMaiCtrl);
+  assign ispr_read[IsprMaiStatus] = any_ispr_read & (ispr_addr == IsprMaiStatus);
+
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_mai_ispr_read_words
+    assign ispr_read_data[IsprMaiResS0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_res_s0_q[i_word].word;
+    assign ispr_read_data[IsprMaiResS1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_res_s1_q[i_word].word;
+    assign ispr_read_data[IsprMaiIn0S0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in0_s0_q[i_word].word;
+    assign ispr_read_data[IsprMaiIn0S1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in0_s1_q[i_word].word;
+    assign ispr_read_data[IsprMaiIn1S0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in1_s0_q[i_word].word;
+    assign ispr_read_data[IsprMaiIn1S1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in1_s1_q[i_word].word;
+  end
+
+
+  assign ispr_read_data[IsprMaiCtrl]   = {{(WLEN - 32){1'b0}}, gen_mai.u_otbn_mai.ispr_mai_ctrl_r};
+  assign ispr_read_data[IsprMaiStatus] = {{(WLEN - 32){1'b0}}, gen_mai.u_otbn_mai.ispr_mai_status};
+
+  assign ispr_write[IsprMaiResS0]  = gen_mai.u_otbn_mai.ispr_mai_res_s0_wr_i |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_res_s0_i;
+  assign ispr_write[IsprMaiResS1]  = gen_mai.u_otbn_mai.ispr_mai_res_s1_wr_i |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_res_s1_i;
+  assign ispr_write[IsprMaiIn0S0]  = (gen_mai.u_otbn_mai.ispr_mai_in0_s0_wr_i &
+                                      gen_mai.u_otbn_mai.ma_wsr_wr_en) |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_in0_s0_i;
+  assign ispr_write[IsprMaiIn0S1]  = (gen_mai.u_otbn_mai.ispr_mai_in0_s1_wr_i &
+                                      gen_mai.u_otbn_mai.ma_wsr_wr_en) |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_in0_s1_i;
+  assign ispr_write[IsprMaiIn1S0]  = (gen_mai.u_otbn_mai.ispr_mai_in1_s0_wr_i &
+                                      gen_mai.u_otbn_mai.ma_wsr_wr_en) |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_in1_s0_i;
+  assign ispr_write[IsprMaiIn1S1]  = (gen_mai.u_otbn_mai.ispr_mai_in1_s1_wr_i &
+                                      gen_mai.u_otbn_mai.ma_wsr_wr_en) |
+                                     gen_mai.u_otbn_mai.sec_wipe_ispr_mai_in1_s1_i;
+
+  assign ispr_write[IsprMaiCtrl]   = gen_mai.u_otbn_mai.ma_ctrl_wr;
+  assign ispr_write[IsprMaiStatus] = 1'b0;
+
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_mai_ispr_write_words
+    assign ispr_write_data[IsprMaiResS0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_res_s0_d[i_word].word;
+    assign ispr_write_data[IsprMaiResS1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_res_s1_d[i_word].word;
+    assign ispr_write_data[IsprMaiIn0S0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in0_s0_d[i_word].word;
+    assign ispr_write_data[IsprMaiIn0S1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in0_s1_d[i_word].word;
+    assign ispr_write_data[IsprMaiIn1S0][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in1_s0_d[i_word].word;
+    assign ispr_write_data[IsprMaiIn1S1][i_word*32+:32] =
+        gen_mai.u_otbn_mai.ispr_mai_in1_s1_d[i_word].word;
+  end
+
+  assign ispr_write_data[IsprMaiCtrl]   = {{(WLEN - 32'd32){1'b0}},
+                                          gen_mai.u_otbn_mai.ispr_mai_ctrl_wdata_i};
+  assign ispr_write_data[IsprMaiStatus] = '0;
+
+  assign ispr_read[IsprKmacDataS0] = any_ispr_read & (ispr_addr == IsprKmacDataS0);
+  assign ispr_read[IsprKmacDataS1] = any_ispr_read & (ispr_addr == IsprKmacDataS1);
+  assign ispr_read[IsprKmacStatus] = any_ispr_read & (ispr_addr == IsprKmacStatus);
+  assign ispr_read[IsprKmacCtrl]   = any_ispr_read & (ispr_addr == IsprKmacCtrl);
+  assign ispr_read[IsprKmacCfg]    = any_ispr_read & (ispr_addr == IsprKmacCfg);
+  assign ispr_read[IsprKmacStrb]   = any_ispr_read & (ispr_addr == IsprKmacStrb);
+
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_kmac_ispr_read_words
+    assign ispr_read_data[IsprKmacDataS0][i_word*32+:32] =
+          u_otbn_kmac_if.ispr_kmac_data_s0_rdata_o[i_word*39+:32];
+    assign ispr_read_data[IsprKmacDataS1][i_word*32+:32] =
+          u_otbn_kmac_if.ispr_kmac_data_s1_rdata_o[i_word*39+:32];
+  end
+
+  assign ispr_read_data[IsprKmacStatus] = {{(WLEN - 32'd32){1'b0}},
+                                           u_otbn_kmac_if.ispr_kmac_status_rdata_o};
+  assign ispr_read_data[IsprKmacCtrl]   = '0;
+  assign ispr_read_data[IsprKmacCfg]    = {{(WLEN - 32'd32){1'b0}},
+                                           u_otbn_kmac_if.ispr_kmac_cfg_rdata_o};
+  assign ispr_read_data[IsprKmacStrb]   = {{(WLEN - 32'd32){1'b0}},
+                                           u_otbn_kmac_if.ispr_kmac_strb_rdata_o};
+
+  // TODO: The response update is not considered. Do we need to model this?
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_kmac_ispr_write_words
+    assign ispr_write_data[IsprKmacDataS0][i_word*32+:32] =
+        u_otbn_kmac_if.ispr_kmac_data_s0_d[i_word].word;
+    assign ispr_write_data[IsprKmacDataS1][i_word*32+:32] =
+        u_otbn_kmac_if.ispr_kmac_data_s1_d[i_word].word;
+
+  end
+
+  assign ispr_write[IsprKmacDataS0] = u_otbn_kmac_if.ispr_kmac_data_s0_wr_i ||
+                                      u_otbn_kmac_if.sec_wipe_ispr_kmac_data_s0_i;
+  assign ispr_write[IsprKmacDataS1] = u_otbn_kmac_if.ispr_kmac_data_s1_wr_i ||
+                                      u_otbn_kmac_if.sec_wipe_ispr_kmac_data_s1_i;
+
+  // A write can clear certain bits.
+  assign ispr_write[IsprKmacStatus]      = u_otbn_kmac_if.ispr_kmac_status_wr_i;
+  assign ispr_write_data[IsprKmacStatus] = {{(WLEN - 32'd32){1'b0}},
+                                            u_otbn_kmac_if.ispr_kmac_status_wdata_i};
+
+  // There is no direct secure wipe.
+  assign ispr_write[IsprKmacCtrl]      = u_otbn_kmac_if.ispr_kmac_ctrl_wr_i;
+  assign ispr_write_data[IsprKmacCtrl] = {{(WLEN - 32'd32){1'b0}},
+                                          u_otbn_kmac_if.ispr_kmac_ctrl_wdata_i};
+
+  // There is no direct secure wipe.
+  assign ispr_write[IsprKmacCfg]       = u_otbn_kmac_if.ispr_kmac_cfg_wr_i;
+  assign ispr_write_data[IsprKmacCfg]  = {{(WLEN - 32'd32){1'b0}},
+                                          u_otbn_kmac_if.ispr_kmac_cfg_wdata_i};
+
+  // There is no direct secure wipe.
+  assign ispr_write[IsprKmacStrb]      = u_otbn_kmac_if.ispr_kmac_strb_wr_i;
+  assign ispr_write_data[IsprKmacStrb] = {{(WLEN - 32'd32){1'b0}},
+                                          u_otbn_kmac_if.ispr_kmac_strb_wdata_i};
+
+  // Keymgr interface
+  // TODO: These ISPRs are not traced until there is a simulator implementation
+  assign ispr_read[IsprKeymgrMsgS0L] = '0; // any_ispr_read & (ispr_addr == IsprKeymgrMsgS0L);
+  assign ispr_read[IsprKeymgrMsgS0H] = '0; // any_ispr_read & (ispr_addr == IsprKeymgrMsgS0H);
+  assign ispr_read[IsprKeymgrMsgS1L] = '0; // any_ispr_read & (ispr_addr == IsprKeymgrMsgS1L);
+  assign ispr_read[IsprKeymgrMsgS1H] = '0; // any_ispr_read & (ispr_addr == IsprKeymgrMsgS1H);
+  assign ispr_read[IsprKeymgrStatus] = '0; // any_ispr_read & (ispr_addr == IsprKeymgrStatus);
+  assign ispr_read[IsprKeymgrCtrl]   = '0; // any_ispr_read & (ispr_addr == IsprKeymgrCtrl);
+
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_keymgr_ispr_read_words
+    assign ispr_read_data[IsprKeymgrMsgS0L][i_word*32+:32] =
+          u_otbn_keymgr_if.ispr_keymgr_msg_s0_l_rdata_o[i_word*39+:32];
+    assign ispr_read_data[IsprKeymgrMsgS0H][i_word*32+:32] =
+          u_otbn_keymgr_if.ispr_keymgr_msg_s0_h_rdata_o[i_word*39+:32];
+    assign ispr_read_data[IsprKeymgrMsgS1L][i_word*32+:32] =
+          u_otbn_keymgr_if.ispr_keymgr_msg_s1_l_rdata_o[i_word*39+:32];
+    assign ispr_read_data[IsprKeymgrMsgS1H][i_word*32+:32] =
+          u_otbn_keymgr_if.ispr_keymgr_msg_s1_h_rdata_o[i_word*39+:32];
+  end
+
+  assign ispr_read_data[IsprKeymgrStatus] = {{(WLEN - 32'd32){1'b0}},
+                                             u_otbn_keymgr_if.ispr_keymgr_status_rdata_o};
+  assign ispr_read_data[IsprKeymgrCtrl]   = '0;
+
+  // TODO: The request update is not considered as write. Do we need to model this?
+  for (genvar i_word = 0; i_word < BaseWordsPerWLEN; i_word++) begin : gen_keymgr_ispr_write_words
+    assign ispr_write_data[IsprKeymgrMsgS0L][i_word*32+:32] =
+        u_otbn_keymgr_if.ispr_keymgr_msg_s0_l_d[i_word].word;
+    assign ispr_write_data[IsprKeymgrMsgS0H][i_word*32+:32] =
+        u_otbn_keymgr_if.ispr_keymgr_msg_s0_h_d[i_word].word;
+    assign ispr_write_data[IsprKeymgrMsgS1L][i_word*32+:32] =
+        u_otbn_keymgr_if.ispr_keymgr_msg_s1_l_d[i_word].word;
+    assign ispr_write_data[IsprKeymgrMsgS1H][i_word*32+:32] =
+        u_otbn_keymgr_if.ispr_keymgr_msg_s1_h_d[i_word].word;
+  end
+
+  // TODO: These ISPRs are not traced until there is a simulator implementation
+  assign ispr_write[IsprKeymgrMsgS0L] = '0; // u_otbn_keymgr_if.ispr_keymgr_msg_s0_l_wr_i ||
+                                        // u_otbn_keymgr_if.sec_wipe_ispr_keymgr_msg_s0_l_i;
+  assign ispr_write[IsprKeymgrMsgS0H] = '0; // u_otbn_keymgr_if.ispr_keymgr_msg_s0_h_wr_i ||
+                                        // u_otbn_keymgr_if.sec_wipe_ispr_keymgr_msg_s0_h_i;
+  assign ispr_write[IsprKeymgrMsgS1L] = '0; // u_otbn_keymgr_if.ispr_keymgr_msg_s1_l_wr_i ||
+                                        // u_otbn_keymgr_if.sec_wipe_ispr_keymgr_msg_s1_l_i;
+  assign ispr_write[IsprKeymgrMsgS1H] = '0; // u_otbn_keymgr_if.ispr_keymgr_msg_s1_h_wr_i ||
+                                        // u_otbn_keymgr_if.sec_wipe_ispr_keymgr_msg_s1_h_i;
+
+  // This is read only
+  assign ispr_write[IsprKeymgrStatus]      = '0;
+  assign ispr_write_data[IsprKeymgrStatus] = '0;
+
+  // There is no direct secure wipe.
+  // TODO: This ISPR is not traced until there is a simulator implementation
+  assign ispr_write[IsprKeymgrCtrl]      = '0; // u_otbn_keymgr_if.ispr_keymgr_ctrl_wr_i;
+  assign ispr_write_data[IsprKeymgrCtrl] = {{(WLEN - 32'd32){1'b0}},
+                                            u_otbn_keymgr_if.ispr_keymgr_ctrl_wdata_i};
+
+  // Instruction counter
+  assign ispr_write[IsprInsnCnt] = 1'b0;
+  assign ispr_write_data[IsprInsnCnt] = '0;
+
+  assign ispr_read[IsprInsnCnt] = any_ispr_read & (ispr_addr == IsprInsnCnt);
+  assign ispr_read_data[IsprInsnCnt] = {{(WLEN - 32){1'b0}}, insn_cnt};
 
   // Separate per flag group tracking using the flags_t struct so tracer can cleanly present flag
   // accesses.
@@ -451,8 +668,8 @@ interface otbn_trace_if
   assign predec_err_i.rd_err = rd_predec_error;
 
   assign start_stop_bad_int_i.state_err = u_otbn_start_stop_control.state_error_d;
-  assign start_stop_bad_int_i.spr_urnd_acks = u_otbn_rnd.edn_urnd_ack_i &&
-    (!u_otbn_rnd.edn_urnd_req_o);
+  assign start_stop_bad_int_i.spr_urnd_acks = u_otbn_rnd.edn_urnd_i.edn_ack &&
+    (!u_otbn_rnd.edn_urnd_o.edn_req);
   assign start_stop_bad_int_i.spr_rnd_acks = u_otbn_rnd.edn_rnd_ack_i &&
     (!u_otbn_rnd.edn_rnd_req_o);
   assign start_stop_bad_int_i.spr_secwipe_reqs = u_otbn_start_stop_control.secure_wipe_error_q;

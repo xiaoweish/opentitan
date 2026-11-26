@@ -41,7 +41,16 @@
       life_stage:         "L1",
       design_stage:       "D3",
       verification_stage: "V3",
-      dif_stage:          "S0",
+      dif_stage:          "S2",
+      commit_id:          "4e85f97536f1fe0e2924d61bf11f7f36d4e063aa",
+      notes:              "",
+    }
+    {
+      version:            "2.1.0",
+      life_stage:         "L1",
+      design_stage:       "D2",
+      verification_stage: "V1",
+      dif_stage:          "S1",
       notes:              "",
     }
   ]
@@ -82,6 +91,12 @@
       package: "prim_mubi_pkg",
       struct:  "mubi4",
       width:   "1"
+    },
+    { struct:  "wide_hw_key_req"
+      type:    "uni"
+      name:    "keymgr_key"
+      act:     "rcv"
+      package: "keymgr_dpe_pkg"
     }
   ],
   param_list: [
@@ -151,6 +166,11 @@
             '''
     }
     {
+      name: "HMAC.KEY.SIDELOAD",
+      desc: '''Key can be loaded directly from the keymgr.
+            '''
+    }
+    {
       name: "HMAC.ENDIANNESS.MESSAGE",
       desc: "Configurable input message endianness."
     }
@@ -166,6 +186,9 @@
   countermeasures: [
     { name: "BUS.INTEGRITY",
       desc: "End-to-end bus integrity scheme."
+    }
+    { name: "KEY.SIDELOAD"
+      desc: "Key from KeyMgr is sideloaded."
     }
   ]
   regwidth: "32",
@@ -289,7 +312,8 @@
                 For example, for an 80-bit key, HMAC should be configured with an 128-bit key length, fed with the 80-bit key and with 48 zero-bits.
 
                 Note that the key length cannot be greater than the block size: up to 1024-bit for SHA-2 384/512 and up to 512-bit for SHA-2 256.
-                The value of this register is irrelevant when only SHA-2 (not keyed HMAC) is configured.
+                The value of this register is irrelevant when HMAC is used as a plain SHA-2 hash function without a key (i.e., [`CFG.hmac_en`](registers.md#cfg--hmac_en) is 0), and when the key is sideloaded from the key manager (see [`CFG.sideload`](registers.md#cfg--sideload)).
+                In the latter case, the key length is forced to the width of the sideload interface and reading this register returns that forced value.
                 However, for HMAC mode (`hmac_en == 1`), when HMAC is triggered to start while !!KEY_LENGTH holds `Key_None` or !!KEY_LENGTH holds `Key_1024` for !!DIGEST_SIZE = `SHA2_256`, starting is blocked and an error is signalled to SW.
                 '''
           enum: [
@@ -334,6 +358,14 @@
           ]
           tags: [// Exclude fields with non-zero reset value from write-read checks.
                  "excl:CsrNonInitTests:CsrExclWriteCheck"]
+        }
+        { bits: "15",
+          name: "sideload",
+          resval: "0",
+          desc: '''Sideloaded Key.
+
+                If 1, HMAC uses the key provided by the key manager over the sideload interface.
+                '''
         }
       ],
     }
@@ -448,6 +480,8 @@
 
               The registers are allowed to be updated only when the engine is in Idle state.
               If the engine computes the hash, it discards any attempts to update the secret keys and report an error.
+
+              These registers are ignored when the key is sideloaded from the key manager, see [`CFG.sideload`](registers.md#cfg--sideload).
               ''',
         count: "NumKeyWords",
         cname: "HMAC",

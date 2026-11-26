@@ -161,6 +161,9 @@ def main():
                 otp_mem_img.override_data(cfg)
             log.info('')
 
+        # Checks that can only run once every configuration has been merged.
+        otp_mem_img.validate_secrets_valid()
+
     except RuntimeError as err:
         log.error(err)
         exit(1)
@@ -200,6 +203,7 @@ def main():
     with open(memfile_path, 'wb', buffering=2097152) as outfile:
         outfile.write(file_header.encode('utf-8'))
         outfile.write(memfile_body.encode('utf-8'))
+        outfile.write(b'\n')
 
 
 if __name__ == "__main__":

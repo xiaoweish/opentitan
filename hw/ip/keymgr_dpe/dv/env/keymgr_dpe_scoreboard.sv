@@ -2,6 +2,9 @@
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
 
+`uvm_analysis_imp_decl(_kmac_req)
+`uvm_analysis_imp_decl(_kmac_txn)
+
 class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     .CFG_T(keymgr_dpe_env_cfg),
     .RAL_T(keymgr_dpe_reg_block),
@@ -11,44 +14,75 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   `define CREATE_CMP_STR(VAR) \
     str = $sformatf("%0s\n %0s act: 0x%0h, exp: 0x%0h", str, `"VAR`", act.``VAR, exp.``VAR);
 
-  // if boot_stage == 0
+  // if boot_stage == 0 with creator seed
   typedef struct packed {
     // SW_CDI_INPUT
-    bit [keymgr_dpe_reg_pkg::NumSwBindingReg-1:0][TL_DW-1:0]               SoftwareBinding;
+    bit [NumSwBindingReg-1:0][TL_DW-1:0]          SoftwareBinding;
     // HW_REVISION_SEED
-    bit [keymgr_pkg::KeyWidth-1:0]                                         HardwareRevisionSecret;
+    bit [SeedWidth-1:0]                           HardwareRevisionSecret;
     // DEVICE_IDENTIFIER
-    bit [keymgr_pkg::DevIdWidth-1:0]                                       DeviceIdentifier;
+    bit [keymgr_dpe_pkg::DeviceIdWidth-1:0]       DeviceIdentifier;
     // HEALTH_ST_MEASUREMENT
-    bit [keymgr_pkg::HealthStateWidth-1:0]                                 HealthMeasurement;
+    bit [lc_ctrl_pkg::LcKeymgrDivWidth-1:0]       HealthMeasurement;
     // ROM_DESCRIPTORS
-    bit [keymgr_dpe_reg_pkg::NumRomDigestInputs-1:0][keymgr_pkg::KeyWidth-1:0] RomDigests;
+    bit [DvNumRomDigestInputs-1:0][SeedWidth-1:0] RomDigests;
     // CREATOR_SEED
-    bit [keymgr_pkg::KeyWidth-1:0]                                         DiversificationKey;
-  } adv_creator_data_t;
+    bit [SeedWidth-1:0]                           CreatorRootSecret;
+  } adv_creator_data_with_creator_seed_t;
+
+  // if boot_stage == 0 without creator seed
+  typedef struct packed {
+    // SW_CDI_INPUT
+    bit [NumSwBindingReg-1:0][TL_DW-1:0]          SoftwareBinding;
+    // DEVICE_IDENTIFIER
+    bit [keymgr_dpe_pkg::DeviceIdWidth-1:0]       DeviceIdentifier;
+    // HEALTH_ST_MEASUREMENT
+    bit [lc_ctrl_pkg::LcKeymgrDivWidth-1:0]       HealthMeasurement;
+    // ROM_DESCRIPTORS
+    bit [DvNumRomDigestInputs-1:0][SeedWidth-1:0] RomDigests;
+    // HW_REVISION_SEED
+    bit [SeedWidth-1:0]                           HardwareRevisionSecret;
+  } adv_creator_data_without_creator_seed_t;
 
   typedef struct packed {
     // some portions are unused, which are 0s
-    bit [keymgr_dpe_pkg::DpeAdvDataWidth-keymgr_pkg::KeyWidth-keymgr_pkg::SwBindingWidth-1:0]
-        unused;
+    bit [(DvDpeAdvDataWidth-SeedWidth-SwBindingWidth)-1:0] unused;
     // SW_CDI_INPUT
-    bit [keymgr_dpe_reg_pkg::NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
-    // OWNER SEED
-    bit [keymgr_pkg::KeyWidth-1:0] OwnerRootSecret;
+    bit [NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
+    // FIELD_ENTROPY
+    bit [SeedWidth-1:0] FieldEntropy;
+  } adv_creator_int_data_t;
+
+  typedef struct packed {
+    // some portions are unused, which are 0s
+    bit [(DvDpeAdvDataWidth-SeedWidth-SwBindingWidth)-1:0] unused;
+    // SW_CDI_INPUT
+    bit [NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
+    // CREATOR_SEED
+    bit [SeedWidth-1:0] CreatorRootSecret;
   } adv_owner_int_data_t;
 
   typedef struct packed {
     // some portions are unused, which are 0s
-    bit [keymgr_dpe_pkg::DpeAdvDataWidth-keymgr_pkg::SwBindingWidth-1:0]  unused;
+    bit [(DvDpeAdvDataWidth-SeedWidth-SwBindingWidth)-1:0] unused;
     // SW_CDI_INPUT
-    bit [keymgr_dpe_reg_pkg::NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
+    bit [NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
+    // OWNER SEED
+    bit [SeedWidth-1:0] OwnerRootSecret;
   } adv_owner_data_t;
+
+  typedef struct packed {
+    // some portions are unused, which are 0s
+    bit [(DvDpeAdvDataWidth-SwBindingWidth)-1:0] unused;
+    // SW_CDI_INPUT
+    bit [NumSwBindingReg-1:0][TL_DW-1:0] SoftwareBinding;
+  } adv_runtime_data_t;
 
   typedef struct packed {
     bit [TL_DW-1:0]      KeyVersion;
     bit [keymgr_dpe_reg_pkg::NumSaltReg-1:0][TL_DW-1:0] Salt;
-    keymgr_pkg::seed_t   KeyID;
-    keymgr_pkg::seed_t   SoftwareExportConstant;
+    keymgr_dpe_pkg::seed_t   KeyID;
+    keymgr_dpe_pkg::seed_t   SoftwareExportConstant;
   } gen_out_data_t;
 
   typedef enum int {
@@ -64,15 +98,21 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
   // local variables
   keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e current_state;
-  keymgr_pkg::keymgr_op_status_e     current_op_status;
+  keymgr_dpe_pkg::keymgr_dpe_op_status_e current_op_status;
   bit                                is_kmac_rsp_err;
   bit                                is_kmac_invalid_data;
   bit                                is_sw_share_corrupted;
+  // Indicates if the UDS was fetched by the keymgr_dpe for the first time.
+  // The UDS needs to be xored with randomness to counter SCA, however the
+  // current dv environment cannot replicate this randomness. As a workaround
+  // the generated value (UDS xored with randomness) is loaded by a backdoor
+  // directly from the DUT.
+  bit                                load_uds_with_randomness;
 
   // HW internal key, used for OP in current state
   keymgr_dpe_env_pkg::keymgr_dpe_key_slot_t current_key_slot;
-  keymgr_dpe_pkg::keymgr_dpe_slot_t current_internal_key[keymgr_dpe_pkg::DpeNumSlots];
-  bit [keymgr_pkg::KeyWidth-1:0] old_key;
+  keymgr_dpe_pkg::keymgr_dpe_slot_t current_internal_key[keymgr_dpe_env_pkg::DvNumInstHwSlot];
+  internal_key_shares_t old_key;
   // bit used to flag a comparison of key slot is required
   // it's set by the process_kmac_data_rsp() function, during an
   // internal key update
@@ -82,62 +122,52 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   keymgr_dpe_cdi_type_e current_cdi;
 
   // preserve value at TL read address phase and compare it at read data phase
-  keymgr_pkg::keymgr_op_status_e     addr_phase_op_status;
+  keymgr_dpe_pkg::keymgr_dpe_op_status_e addr_phase_op_status;
   bit                                addr_phase_cfg_regwen;
   keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e addr_phase_working_state;
   bit                                addr_phase_is_sw_share_corrupted;
 
-  // TLM agent fifos
-  uvm_tlm_analysis_fifo #(kmac_app_item) req_fifo;
-  uvm_tlm_analysis_fifo #(kmac_app_item) rsp_fifo;
+  // An import for request packets sent to KMAC
+  uvm_analysis_imp_kmac_req #(kmac_app_req_packet_item, keymgr_dpe_scoreboard) m_kmac_req_imp;
+
+  // An import for complete transactions between rom_ctrl and KMAC
+  uvm_analysis_imp_kmac_txn #(kmac_app_mon_item, keymgr_dpe_scoreboard)        m_kmac_txn_imp;
 
   // local queues to hold incoming packets pending comparison
   // store meaningful data, in non-working state, should not match to these data
-  bit [keymgr_dpe_pkg::DpeAdvDataWidth-1:0] adv_data_a_array[
-    keymgr_dpe_pkg::DpeNumSlots][
+  bit [DvDpeAdvDataWidth-1:0] adv_data_a_array[
+    keymgr_dpe_env_pkg::DvNumInstHwSlot][
     keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e];
-  bit [keymgr_pkg::IdDataWidth-1:0]  id_data_a_array[
+  bit [keymgr_dpe_pkg::IdDataWidth-1:0]  id_data_a_array[
     keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e];
-  bit [keymgr_pkg::GenDataWidth-1:0] sw_data_a_array[
+  bit [keymgr_dpe_pkg::GenDataWidth-1:0] sw_data_a_array[
     keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e];
-  bit [keymgr_pkg::GenDataWidth-1:0] hw_data_a_array[
+  bit [keymgr_dpe_pkg::GenDataWidth-1:0] hw_data_a_array[
     keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e];
   keymgr_dpe_pkg::keymgr_dpe_policy_t key_policy;
-  logic [keymgr_pkg::KeyVersionWidth-1:0] max_key_version;
+  logic [keymgr_dpe_pkg::KeyVersionWidth-1:0] max_key_version;
 
   `uvm_component_new
 
   function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    req_fifo = new("req_fifo", this);
-    rsp_fifo = new("rsp_fifo", this);
+    m_kmac_req_imp = new("m_kmac_req_imp", this);
+    m_kmac_txn_imp = new("m_kmac_txn_imp", this);
   endfunction
 
   task run_phase(uvm_phase phase);
     super.run_phase(phase);
     fork
       forever begin
-        kmac_app_item item;
-        req_fifo.get(item);
-        if (!cfg.en_scb) continue;
-        process_kmac_data_req(item);
-      end
-      forever begin
-        kmac_app_item item;
-        rsp_fifo.get(item);
-        if (!cfg.en_scb) continue;
-        process_kmac_data_rsp(item);
-      end
-      forever begin
         wait(cfg.keymgr_dpe_vif.keymgr_dpe_en_sync2 != lc_ctrl_pkg::On);
 
         if (cfg.en_cov) begin
           cov.lc_disable_cg.sample(current_state, get_operation,
-                                   current_op_status == keymgr_pkg::OpWip);
+                                   current_op_status == keymgr_dpe_pkg::OpWip);
         end
 
         if (current_state != keymgr_dpe_pkg::StWorkDpeReset ||
-            current_op_status == keymgr_pkg::OpWip
+            current_op_status == keymgr_dpe_pkg::OpWip
         ) begin
           if (cfg.en_scb) wipe_hw_keys();
         end
@@ -147,57 +177,103 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     join_none
   endtask
 
-  virtual function void process_kmac_data_req(kmac_app_item item);
-    keymgr_dpe_pkg::keymgr_dpe_ops_e op = get_operation();
+  function void write_kmac_req(kmac_app_req_packet_item packet);
+    byte unsigned req_bytes[$];
+    int unsigned  nonzero_share1_indices[$];
+    keymgr_dpe_pkg::keymgr_dpe_ops_e op;
     bit is_err;
     logic [keymgr_dpe_pkg::DpeBootStagesWidth-1:0] boot_stage =
       current_internal_key[current_key_slot.src_slot].boot_stage;
 
-    `uvm_info(`gfn, $sformatf("process_kmac_data_req: for op %s in state %s",
-     op.name, current_state.name), UVM_MEDIUM)
+    // If the scoreboard is disabled, ignore the KMAC request and return immediately.
+    if (!cfg.en_scb) return;
+
+    op = get_operation();
+
+    `uvm_info(`gfn,
+              $sformatf("process_kmac_data_req: for op %s in state %s with boot_stage set to %0d",
+                        op.name, current_state.name, boot_stage),
+              UVM_MEDIUM)
+
+    packet.get_share_byte_queue(0, req_bytes);
+    if (packet.get_reqs_with_nonzero_share(1, nonzero_share1_indices)) begin
+      `uvm_error(get_full_name(),
+                 $sformatf("Packet had %0d requests with a nonzero share1 (indices: %0p).",
+                           nonzero_share1_indices.size(), nonzero_share1_indices))
+    end
 
     if (!cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
-      compare_invalid_data(item.byte_data_q);
+      compare_invalid_data(req_bytes);
       return;
     end else begin
       // there must be a OP which causes the KMAC data req
-      `DV_CHECK_EQ(current_op_status, keymgr_pkg::OpWip)
+      `DV_CHECK_EQ(current_op_status, keymgr_dpe_pkg::OpWip)
     end
 
     case (op)
       keymgr_dpe_pkg::OpDpeAdvance: begin
+        bit invalid_hw_input;
+        bit invalid_op;
         // Invalid outputs and invalid operations should results in random data
         // for message data.
-        is_err = get_hw_invalid_input() || get_invalid_op();
-        `uvm_info(`gfn, $sformatf("What is is_err: %d", is_err), UVM_MEDIUM)
+        invalid_hw_input = get_hw_invalid_input();
+        invalid_op = get_invalid_op();
+        is_err = invalid_hw_input || invalid_op;
+        `uvm_info("advance_req",
+                  $sformatf("Invalid HW input %0b or invalid OP %0b, so is_err %0b",
+                            invalid_hw_input, invalid_op, is_err),
+                  UVM_MEDIUM)
         case (current_state)
           keymgr_dpe_pkg::StWorkDpeAvailable: begin
             if(boot_stage == keymgr_dpe_pkg::BootStageCreator) begin
               `uvm_info(`gfn,
-              $sformatf({"process_kmac_data_req: boot_stage %0d is_err %0d",
-               "compare_boot_stage_0_data"},
-               boot_stage, is_err), UVM_LOW)
+                        $sformatf({"process_kmac_data_req: boot_stage %0d ",
+                                   "is_err %0d compare_boot_stage_0_data"},
+                                   boot_stage, is_err),
+                        UVM_LOW)
               compare_boot_stage_0_data(
                 .exp_match(!is_err),
-                .byte_data_q(item.byte_data_q)
+                .byte_data_q(req_bytes)
               );
+            end else if (boot_stage == keymgr_dpe_pkg::BootStageCreatorInt) begin
+              `uvm_info(`gfn,
+                        $sformatf({"process_kmac_data_req: boot_stage %0d ",
+                                   "is_err %0d compare_boot_stage_1_data"},
+                                   boot_stage, is_err),
+                        UVM_LOW)
+              compare_boot_stage_1_data(
+                .exp_match(!is_err),
+                .byte_data_q(req_bytes)
+              );
+            end else if (boot_stage == keymgr_dpe_pkg::BootStageOwnerInt) begin
+              `uvm_info(`gfn,
+                        $sformatf({"process_kmac_data_req: boot_stage %0d ",
+                                   "is_err %0d compare_boot_stage_2_data"},
+                                   boot_stage, is_err),
+                        UVM_LOW)
+               compare_boot_stage_2_data(
+                .exp_match(!is_err),
+                .byte_data_q(req_bytes)
+               );
             end else if (boot_stage == keymgr_dpe_pkg::BootStageOwner) begin
               `uvm_info(`gfn,
-              $sformatf({"process_kmac_data_req: boot_stage %0d is_err %0d",
-               "compare_boot_stage_1_data"},
-               boot_stage, is_err), UVM_LOW)
-               compare_boot_stage_1_data(
+                        $sformatf({"process_kmac_data_req: boot_stage %0d ",
+                                   "is_err %0d compare_boot_stage_3_data"},
+                                   boot_stage, is_err),
+                        UVM_LOW)
+               compare_boot_stage_3_data(
                 .exp_match(!is_err),
-                .byte_data_q(item.byte_data_q)
+                .byte_data_q(req_bytes)
                );
             end else begin
               `uvm_info(`gfn,
-              $sformatf({"process_kmac_data_req: boot_stage %0d is_err %0d",
-               "compare_boot_stage_gte_2_data"},
-               boot_stage, is_err), UVM_LOW)
-               compare_boot_stage_gte_2_data(
+                        $sformatf({"process_kmac_data_req: boot_stage %0d ",
+                                   "is_err %0d compare_boot_stage_runtime_data"},
+                                   boot_stage, is_err),
+                        UVM_LOW)
+               compare_boot_stage_runtime_data(
                 .exp_match(!is_err),
-                .byte_data_q(item.byte_data_q)
+                .byte_data_q(req_bytes)
                );
             end
           end
@@ -210,13 +286,13 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           end
           default: `uvm_error(`gfn, $sformatf("Unexpected current_state: %0d", current_state))
         endcase
-        if (is_err) compare_invalid_data(item.byte_data_q);
+        if (is_err) compare_invalid_data(req_bytes);
       end
       keymgr_dpe_pkg::OpDpeGenSwOut, keymgr_dpe_pkg::OpDpeGenHwOut: begin
         case (current_state)
         keymgr_dpe_pkg::StWorkDpeAvailable: begin
-          if (get_is_kmac_data_correct()) compare_gen_out_data(item.byte_data_q);
-          else                            compare_invalid_data(item.byte_data_q);
+          if (get_is_kmac_data_correct()) compare_gen_out_data(req_bytes);
+          else                            compare_invalid_data(req_bytes);
         end
         keymgr_dpe_pkg::StWorkDpeReset,
         keymgr_dpe_pkg::StWorkDpeDisabled,
@@ -227,43 +303,64 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         end
         default: `uvm_error(`gfn, $sformatf("Unexpected current_state: %0d", current_state))
         endcase
-        if (is_err) compare_invalid_data(item.byte_data_q);
+        if (is_err) compare_invalid_data(req_bytes);
       end
       keymgr_dpe_pkg::OpDpeDisable: begin
-        compare_invalid_data(item.byte_data_q);
+        compare_invalid_data(req_bytes);
       end
       default: `uvm_fatal(`gfn, $sformatf("Unexpected operation: %0s", op.name))
     endcase
   endfunction
 
-  virtual function void process_kmac_data_rsp(kmac_app_item item);
+  function void write_kmac_txn(kmac_app_mon_item txn);
     keymgr_dpe_pkg::keymgr_dpe_ops_e op = get_operation();
     update_result_e update_result;
     bit process_update;
 
+    // If the scoreboard is disabled, ignore the KMAC transaction (containing the response) and
+    // return immediately.
+    if (!cfg.en_scb) return;
+
     // fault error is preserved until reset
-    if (!is_kmac_rsp_err) is_kmac_rsp_err = item.rsp_error;
-    if (!is_kmac_invalid_data) is_kmac_invalid_data = item.get_is_kmac_rsp_data_invalid();
+    if (!is_kmac_rsp_err) is_kmac_rsp_err = txn.m_rsp.m_error;
+    if (!is_kmac_invalid_data) is_kmac_invalid_data = txn.m_rsp.is_kmac_rsp_data_invalid();
 
     update_result = process_update_after_op_done();
 
-    `uvm_info(`gfn, $sformatf("process_kmac_data_rsp update_result %s for op %s in state %s with",
-         update_result.name, op.name, current_state.name), UVM_MEDIUM)
+    `uvm_info(`gfn,
+              $sformatf("process_kmac_data_rsp update_result %s for op %s in state %s with",
+                        update_result.name, op.name, current_state.name),
+              UVM_MEDIUM)
 
     case (update_result)
       // Should occur when a valid OpDpeAdvance is issued in the StWorkDpeAvailable state
       UpdateInternalKey: begin
         // flag a key slot comparison
         compare_internal_key_slot = 1;
-        // digest is 384 bits wide while internal key is only 256, need to truncate it
+        // digest is 512 bits wide while internal key is only 384, need to truncate it
         current_internal_key[current_key_slot.dst_slot].key =
-          {item.rsp_digest_share1[keymgr_pkg::KeyWidth-1:0],
-           item.rsp_digest_share0[keymgr_pkg::KeyWidth-1:0]};
+          {txn.m_rsp.m_digest_s1[InternalKeyWidth-1:0],
+           txn.m_rsp.m_digest_s0[InternalKeyWidth-1:0]};
 
-        // Boot stage should increment if we are in the creator or owner stage. If we are in the
-        // runtime stage, we do not increment the boot stage.
+        // Boot stage advances to the next stage, which depends on the number of boot stages
+        // - 4 stage configuration: Creator -> CreatorInt -> OwnerInt -> Owner -> Runtime
+        // - 2 stage configuration: Creator -> Owner -> Runtime
+        // If we are in the runtime stage, we do not increment the boot stage.
         case(current_internal_key[current_key_slot.src_slot].boot_stage)
           keymgr_dpe_pkg::BootStageCreator: begin
+            if (DvBootStages == 2) begin
+              current_internal_key[current_key_slot.dst_slot].boot_stage =
+                keymgr_dpe_pkg::BootStageOwner;
+            end else begin
+              current_internal_key[current_key_slot.dst_slot].boot_stage =
+                keymgr_dpe_pkg::BootStageCreatorInt;
+            end
+          end
+          keymgr_dpe_pkg::BootStageCreatorInt: begin
+            current_internal_key[current_key_slot.dst_slot].boot_stage =
+              keymgr_dpe_pkg::BootStageOwnerInt;
+          end
+          keymgr_dpe_pkg::BootStageOwnerInt: begin
             current_internal_key[current_key_slot.dst_slot].boot_stage =
               keymgr_dpe_pkg::BootStageOwner;
           end
@@ -286,6 +383,8 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           key_policy.exportable;
         current_internal_key[current_key_slot.dst_slot].key_policy.retain_parent =
           key_policy.retain_parent;
+        current_internal_key[current_key_slot.dst_slot].key_policy.allow_keygen =
+          key_policy.allow_keygen;
         // max version should also be set from the max_version signal that was populated
         // from the last max_key_ver_shadowed csr write before the "start" operation was enabled
         current_internal_key[current_key_slot.dst_slot].max_key_version = max_key_version;
@@ -302,10 +401,10 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
       // Should occur when a valid OpDpeGenSwOut is issued in the StWorkDpeAvailable state
       UpdateSwOut: begin
         if (!get_fault_err && !get_invalid_op()) begin
-          bit [keymgr_pkg::Shares-1:0][DIGEST_SHARE_WORD_NUM-1:0][TL_DW-1:0] sw_share_output;
-          // digest is 384 bits wide while SW output is only 256, need to truncate it
-          sw_share_output = {item.rsp_digest_share1[keymgr_pkg::KeyWidth-1:0],
-                             item.rsp_digest_share0[keymgr_pkg::KeyWidth-1:0]};
+          bit [keymgr_dpe_pkg::Shares-1:0][SW_OUTPUT_WORD_NUM-1:0][TL_DW-1:0] sw_share_output;
+          // digest is 512 bits wide while SW output is only 384, need to truncate it
+          sw_share_output = {txn.m_rsp.m_digest_s1[SW_OUTPUT_WIDTH-1:0],
+                             txn.m_rsp.m_digest_s0[SW_OUTPUT_WIDTH-1:0]};
           foreach (sw_share_output[i, j]) begin
             string csr_name = $sformatf("sw_share%0d_output_%0d", i, j);
             uvm_reg csr = ral.get_reg_by_name(csr_name);
@@ -318,11 +417,11 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
       end
       // Should occur when a valid OpDpeGenHwOut is issued in the StWorkDpeAvailable state
       UpdateHwOut: begin
-        kmac_digests_t key_shares = {item.rsp_digest_share1, item.rsp_digest_share0};
-        keymgr_pkg::keymgr_key_dest_e dest = keymgr_pkg::keymgr_key_dest_e'(
+        kmac_digests_t key_shares = {txn.m_rsp.m_digest_s1, txn.m_rsp.m_digest_s0};
+        keymgr_dpe_pkg::keymgr_dpe_key_dest_e dest = keymgr_dpe_pkg::keymgr_dpe_key_dest_e'(
             `gmv(ral.control_shadowed.dest_sel));
 
-        if (dest != keymgr_pkg::None && !get_fault_err() && !get_invalid_op()) begin
+        if (dest != keymgr_dpe_pkg::None && !get_fault_err() && !get_invalid_op()) begin
           cfg.keymgr_dpe_vif.update_sideload_key(key_shares, current_state, dest);
           `uvm_info(`gfn, $sformatf("Update sideload key 0x%0h for %s", key_shares, dest.name),
                     UVM_MEDIUM)
@@ -353,18 +452,18 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     // op_status is updated one cycle after done. If SW reads at this edge then it is still okay
     // to update this current_op_status as the status comparison can take OpWip as a legal value
     if (get_err_code() || get_fault_err()) begin
-      current_op_status = keymgr_pkg::OpDoneFail;
+      current_op_status = keymgr_dpe_pkg::OpDoneFail;
       `uvm_info(`gfn, $sformatf("current_op_status set to fail 2"), UVM_MEDIUM)
       `uvm_info(`gfn,
       $sformatf("process_update_after_op_done: op %0s state %s get_err_code %0dget_fault_err %0d",
       op.name, current_state.name, get_err_code(), get_fault_err()), UVM_LOW)
     end
     else begin
-      current_op_status = keymgr_pkg::OpDoneSuccess;
+      current_op_status = keymgr_dpe_pkg::OpDoneSuccess;
     end
 
     if (cfg.en_cov && cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
-      keymgr_pkg::keymgr_key_dest_e dest = keymgr_pkg::keymgr_key_dest_e'(
+      keymgr_dpe_pkg::keymgr_dpe_key_dest_e dest = keymgr_dpe_pkg::keymgr_dpe_key_dest_e'(
           `gmv(ral.control_shadowed.dest_sel));
       cov.state_and_op_cg.sample(current_state, op, current_op_status, current_cdi, dest);
     end
@@ -374,9 +473,9 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     if (cfg.en_cov && cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
       compare_op_e key_version_cmp;
 
-      if (`gmv(ral.key_version[0]) > get_current_max_version) begin
+      if (`gmv(ral.key_version) > get_current_max_version) begin
         key_version_cmp = CompareOpGt;
-      end else if (`gmv(ral.key_version[0]) == get_current_max_version) begin
+      end else if (`gmv(ral.key_version) == get_current_max_version) begin
         key_version_cmp = CompareOpEq;
       end else begin
         key_version_cmp = CompareOpLt;
@@ -459,21 +558,21 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     bit data_phase_read   = (!write && channel == DataChannel);
     bit data_phase_write  = (write && channel == DataChannel);
 
-    // if access was to a valid csr, get the csr handle
-    if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-      csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-      `DV_CHECK_NE_FATAL(csr, null)
-      `downcast(dv_reg, csr)
-    end
-    else begin
+    // Get a handle to the CSR being accessed.
+    csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
+    if (csr == null) begin
       `uvm_fatal(`gfn, $sformatf("Access unexpected addr 0x%0h", csr_addr))
+    end
+    if (!$cast(dv_reg, csr)) begin
+      `uvm_fatal(get_full_name(),
+                 $sformatf("Cannot cast register %0s to a dv_base_reg.", csr.get_name()))
     end
 
     // if incoming access is a write to a valid csr, then make updates right away
     if (addr_phase_write) begin
       // sample regwen and its locked CSRs
       if (cfg.en_cov && cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
-        bit cfg_regwen = (current_op_status == keymgr_pkg::OpWip);
+        bit cfg_regwen = (current_op_status == keymgr_dpe_pkg::OpWip);
         if (ral.cfg_regwen.locks_reg_or_fld(dv_reg)) begin
           if (csr.get_name() == "sideload_clear") begin
             cov.sideload_clear_cg.sample(`gmv(ral.sideload_clear.val),
@@ -482,6 +581,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                                         cfg.keymgr_dpe_vif.aes_sideload_status == SideLoadAvail,
                                         cfg.keymgr_dpe_vif.kmac_sideload_status == SideLoadAvail,
                                         cfg.keymgr_dpe_vif.otbn_sideload_status == SideLoadAvail,
+                                        cfg.keymgr_dpe_vif.hmac_sideload_status == SideLoadAvail,
                                         cfg_regwen);
           end else if (csr.get_name() != "control_shadowed") begin
             cov.sw_input_cg_wrap[csr.get_name()].sample(item.a_data, cfg_regwen);
@@ -495,7 +595,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
       end
 
       // if OP WIP or keymgr_dpe_en=0, will clear cfg_regwen and below csr can't be written
-      if ((current_op_status == keymgr_pkg::OpWip || !cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) &&
+      if ((current_op_status == keymgr_dpe_pkg::OpWip || !cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) &&
           ral.cfg_regwen.locks_reg_or_fld(dv_reg)) begin
         `uvm_info(`gfn, $sformatf("Reg write to %s is ignored due to cfg_regwen=0", csr.get_name()),
                   UVM_MEDIUM)
@@ -533,7 +633,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           // target key slot can be checked against our expected key slot values
           `uvm_info(`gfn, $sformatf("intr_state: status is %s compare_internal_key_slot %0d",
             current_op_status.name, compare_internal_key_slot), UVM_MEDIUM)
-          if (current_op_status == keymgr_pkg::OpDoneSuccess && compare_internal_key_slot) begin
+          if (current_op_status == keymgr_dpe_pkg::OpDoneSuccess && compare_internal_key_slot) begin
             cfg.keymgr_dpe_vif.compare_internal_key_slot(
               current_internal_key[current_key_slot.dst_slot],
               current_internal_key[current_key_slot.src_slot],
@@ -543,14 +643,14 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
             );
             compare_internal_key_slot = 0;
           end
-          if (current_op_status == keymgr_pkg::OpDoneSuccess && check_key_slot_erased) begin
+          if (current_op_status == keymgr_dpe_pkg::OpDoneSuccess && check_key_slot_erased) begin
             `DV_CHECK_NE(current_internal_key[current_key_slot.dst_slot].key, old_key)
             check_key_slot_erased = 0;
           end
           // compare all internal key slots valid to 0, and that key
           // values in the key slots are no longer equal to the previous
           // contents
-          if (current_op_status == keymgr_pkg::OpDoneSuccess &&
+          if (current_op_status == keymgr_dpe_pkg::OpDoneSuccess &&
               post_disable_compare_key_slots) begin
             foreach(current_internal_key[slot]) begin
               if (cfg.keymgr_dpe_vif.internal_key_slots[slot].valid) begin
@@ -567,23 +667,39 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
             // check sideload keys are preserved from available to disable state
             if (cfg.keymgr_dpe_vif.aes_key_exp != cfg.keymgr_dpe_vif.aes_key) begin
                 `uvm_error(`gfn,
-                  $sformatf({"After a disable aes sideload key was not preseved",
-                  "exp 'h%0h vs. act 'h%0h"},
-                  cfg.keymgr_dpe_vif.aes_key_exp, cfg.keymgr_dpe_vif.aes_key))
+                           $sformatf({"After a disable aes sideload key was not preserved ",
+                                      "exp 'h%0h vs. act 'h%0h"},
+                                      cfg.keymgr_dpe_vif.aes_key_exp, cfg.keymgr_dpe_vif.aes_key))
             end
 
             if (cfg.keymgr_dpe_vif.otbn_key_exp != cfg.keymgr_dpe_vif.otbn_key) begin
                 `uvm_error(`gfn,
-                  $sformatf({"After a disable otbn sideload key was not preseved",
-                    "exp 'h%0h vs. act 'h%0h"},
-                  cfg.keymgr_dpe_vif.otbn_key_exp, cfg.keymgr_dpe_vif.otbn_key))
+                           $sformatf({"After a disable otbn sideload key was not preserved ",
+                                      "exp 'h%0h vs. act 'h%0h"},
+                                      cfg.keymgr_dpe_vif.otbn_key_exp,
+                                      cfg.keymgr_dpe_vif.otbn_key))
             end
 
-            if (cfg.keymgr_dpe_vif.kmac_key_exp != cfg.keymgr_dpe_vif.kmac_key) begin
+            if (cfg.keymgr_dpe_vif.hmac_key_exp != cfg.keymgr_dpe_vif.hmac_key) begin
                 `uvm_error(`gfn,
-                  $sformatf({"After a disable kmac sideload key was not preseved",
-                  "exp 'h%0h vs. act 'h%0h"},
-                  cfg.keymgr_dpe_vif.kmac_key_exp, cfg.keymgr_dpe_vif.kmac_key))
+                           $sformatf({"After a disable hmac sideload key was not preserved ",
+                                      "exp 'h%0h vs. act 'h%0h"},
+                                      cfg.keymgr_dpe_vif.hmac_key_exp,
+                                      cfg.keymgr_dpe_vif.hmac_key))
+            end
+
+            // The DUT drives the internal key on kmac_key during each KMAC operation, then falls
+            // back to the KMAC sideload slot. keymgr_dpe_if mirrors this, but with no sideload key
+            // loaded it only clears kmac_key_exp.valid, so the key bits are stale. Compare them
+            // only while valid.
+            if (cfg.keymgr_dpe_vif.kmac_key_exp.valid != cfg.keymgr_dpe_vif.kmac_key.valid ||
+                (cfg.keymgr_dpe_vif.kmac_key_exp.valid &&
+                 cfg.keymgr_dpe_vif.kmac_key_exp.key != cfg.keymgr_dpe_vif.kmac_key.key)) begin
+                `uvm_error(`gfn,
+                           $sformatf({"After a disable kmac sideload key was not preserved ",
+                                      "exp 'h%0h vs. act 'h%0h"},
+                                      cfg.keymgr_dpe_vif.kmac_key_exp,
+                                      cfg.keymgr_dpe_vif.kmac_key))
             end
             post_disable_compare_key_slots = 0;
           end
@@ -610,8 +726,8 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         if (data_phase_read) begin
           bit [TL_DW-1:0] err_code = `gmv(ral.err_code);
 
-          `DV_CHECK_EQ(item.d_data[keymgr_pkg::ErrInvalidOp],
-                       err_code[keymgr_pkg::ErrInvalidOp])
+          `DV_CHECK_EQ(item.d_data[keymgr_dpe_pkg::ErrInvalidOp],
+                       err_code[keymgr_dpe_pkg::ErrInvalidOp])
 
           // skip checking ErrShadowUpdate as it's done in common direct sequence where we disable
           // the scb
@@ -619,17 +735,17 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           // when op error occurs with keymgr_dpe_en = 0,
           // input is meaningless. Design may or may not
           // assert ErrInvalidIn, which doesn't matter
-          if (!err_code[keymgr_pkg::ErrInvalidOp] && cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
-            `DV_CHECK_EQ(item.d_data[keymgr_pkg::ErrInvalidIn],
-                         err_code[keymgr_pkg::ErrInvalidIn])
+          if (!err_code[keymgr_dpe_pkg::ErrInvalidOp] && cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
+            `DV_CHECK_EQ(item.d_data[keymgr_dpe_pkg::ErrInvalidIn],
+                         err_code[keymgr_dpe_pkg::ErrInvalidIn])
           end
 
           if (cfg.en_cov) begin
-            if (err_code[keymgr_pkg::ErrInvalidOp]) begin
-              cov.err_code_cg.sample(keymgr_pkg::ErrInvalidOp);
+            if (err_code[keymgr_dpe_pkg::ErrInvalidOp]) begin
+              cov.err_code_cg.sample(keymgr_dpe_pkg::ErrInvalidOp);
             end
-            if (err_code[keymgr_pkg::ErrInvalidIn]) begin
-              cov.err_code_cg.sample(keymgr_pkg::ErrInvalidIn);
+            if (err_code[keymgr_dpe_pkg::ErrInvalidIn]) begin
+              cov.err_code_cg.sample(keymgr_dpe_pkg::ErrInvalidIn);
             end
           end
         end
@@ -655,9 +771,9 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         // as it's hard to know what exact
         // time OP will complete
         if (current_state != keymgr_dpe_pkg::StWorkDpeReset ||
-            current_op_status != keymgr_pkg::OpWip) begin
+            current_op_status != keymgr_dpe_pkg::OpWip) begin
           if (addr_phase_read) begin
-            addr_phase_cfg_regwen = current_op_status != keymgr_pkg::OpWip &&
+            addr_phase_cfg_regwen = current_op_status != keymgr_dpe_pkg::OpWip &&
                                cfg.keymgr_dpe_vif.get_keymgr_dpe_en();
           end else if (data_phase_read) begin
             `DV_CHECK_EQ(item.d_data, addr_phase_cfg_regwen)
@@ -668,9 +784,10 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         // Capture the latest key policy write
         // only valid when start is enabled
         if (addr_phase_write) begin
-          key_policy.allow_child   = item.a_data[0];
-          key_policy.exportable    = item.a_data[1];
-          key_policy.retain_parent = item.a_data[2];
+          key_policy.allow_child    = item.a_data[0];
+          key_policy.exportable     = item.a_data[1];
+          key_policy.retain_parent  = item.a_data[2];
+          key_policy.allow_keygen   = item.a_data[3];
           `uvm_info(`gfn,
             $sformatf("key_policy write with item.a_data 'h%h, key_policy = %p",
               item.a_data, key_policy), UVM_LOW)
@@ -687,7 +804,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
           if (start) begin
             get_key_slots();
-            current_op_status = keymgr_pkg::OpWip;
+            current_op_status = keymgr_dpe_pkg::OpWip;
 
             `uvm_info(`gfn, $sformatf("Start: At %s, %s is issued",
                current_state.name, op.name), UVM_LOW)
@@ -715,7 +832,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                   end
                   default: begin // !OpDpeAdvance
                     // any operation aside from advance will lead to a failed operation
-                    current_op_status = keymgr_pkg::OpDoneFail;
+                    current_op_status = keymgr_dpe_pkg::OpDoneFail;
                     // No KDF issued, done interrupt/alert is triggered in next cycle
                     void'(ral.intr_state.predict(.value(1 << int'(IntrOpDone))));
                     if (cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) fork
@@ -724,7 +841,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                         process_error_n_alert();
 
                         if (cfg.en_cov) begin
-                          keymgr_pkg::keymgr_key_dest_e dest = keymgr_pkg::keymgr_key_dest_e'(
+                          keymgr_dpe_pkg::keymgr_dpe_key_dest_e dest = keymgr_dpe_pkg::keymgr_dpe_key_dest_e'(
                               `gmv(ral.control_shadowed.dest_sel));
 
                           cov.state_and_op_cg.sample(current_state, op, current_op_status,
@@ -773,12 +890,12 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                     if (!get_invalid_op()) begin
                       old_key = current_internal_key[current_key_slot.dst_slot].key;
                       current_internal_key[current_key_slot.dst_slot] = '0;
-                      current_op_status = keymgr_pkg::OpDoneSuccess;
+                      current_op_status = keymgr_dpe_pkg::OpDoneSuccess;
                       // Only check if the destination key slot has been erased instead of the full
                       // key slot comparison
                       check_key_slot_erased = 1;
                     end else begin
-                      current_op_status = keymgr_pkg::OpDoneFail;
+                      current_op_status = keymgr_dpe_pkg::OpDoneFail;
                       `uvm_info(`gfn, $sformatf("current_op_status set to fail 1"), UVM_MEDIUM)
                     end
                     void'(ral.intr_state.predict(.value(1 << int'(IntrOpDone))));
@@ -796,12 +913,24 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                     void'(ral.intr_state.predict(.value(1 << int'(IntrOpDone))));
                     post_disable_compare_key_slots = 1;
                   end
-                  default: ;
+                  // TODO(#31746): Support `OpDpeLoadRootKey` in blocklevel dv
+                  default: begin
+                    // An unknown operation is rejected without touching the key slots
+                    current_op_status = keymgr_dpe_pkg::OpDoneFail;
+                    // No KDF issued, done interrupt/alert is triggered in next cycle
+                    void'(ral.intr_state.predict(.value(1 << int'(IntrOpDone))));
+                    if (cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) fork
+                      begin
+                        cfg.clk_rst_vif.wait_clks(1);
+                        process_error_n_alert();
+                      end
+                    join_none
+                  end
                 endcase
               end
               keymgr_dpe_pkg::StWorkDpeDisabled, keymgr_dpe_pkg::StWorkDpeInvalid: begin
                 // Any operation inside Disabled or Invalid state should lead to an error
-                current_op_status = keymgr_pkg::OpDoneFail;
+                current_op_status = keymgr_dpe_pkg::OpDoneFail;
                 // No KDF issued, done interrupt/alert is triggered in next cycle
                 void'(ral.intr_state.predict(.value(1 << int'(IntrOpDone))));
                 if (cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) fork
@@ -819,7 +948,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           end // start
         end else if (addr_phase_read) begin
           // start drops when op is done.
-          void'(csr.predict(.value(current_op_status == keymgr_pkg::OpWip),
+          void'(csr.predict(.value(current_op_status == keymgr_dpe_pkg::OpWip),
                             .kind(UVM_PREDICT_READ)));
         end
       end
@@ -834,7 +963,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
           // as it's updated internally and no
           // output to indicate that, skip checking it
           if (current_state != keymgr_dpe_pkg::StWorkDpeReset ||
-              current_op_status != keymgr_pkg::OpWip) begin
+              current_op_status != keymgr_dpe_pkg::OpWip) begin
             keymgr_dpe_pkg::keymgr_dpe_exposed_working_state_e act_state;
 
             `downcast(act_state, item.d_data)
@@ -862,18 +991,18 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
             // when current_op_status is equal to OpDoneSuccess
             if (cfg.keymgr_dpe_vif.get_keymgr_dpe_en()) begin
               `DV_CHECK_EQ(item.d_data inside {
-                 current_op_status, keymgr_pkg::OpDoneSuccess,
-                 keymgr_pkg::OpWip},
+                 current_op_status, keymgr_dpe_pkg::OpDoneSuccess,
+                 keymgr_dpe_pkg::OpWip},
                  1
               )
             end
             // advance OP completes
-            if (current_op_status == keymgr_pkg::OpWip &&
-                item.d_data inside {keymgr_pkg::OpDoneSuccess, keymgr_pkg::OpDoneFail}) begin
-              current_op_status = keymgr_pkg::keymgr_op_status_e'(item.d_data);
+            if (current_op_status == keymgr_dpe_pkg::OpWip &&
+                item.d_data inside {keymgr_dpe_pkg::OpDoneSuccess, keymgr_dpe_pkg::OpDoneFail}) begin
+              current_op_status = keymgr_dpe_pkg::keymgr_dpe_op_status_e'(item.d_data);
 
               if (cfg.en_cov) begin
-                keymgr_pkg::keymgr_key_dest_e dest = keymgr_pkg::keymgr_key_dest_e'(
+                keymgr_dpe_pkg::keymgr_dpe_key_dest_e dest = keymgr_dpe_pkg::keymgr_dpe_key_dest_e'(
                     `gmv(ral.control_shadowed.dest_sel));
 
                 cov.state_and_op_cg.sample(current_state, get_operation(), current_op_status,
@@ -908,7 +1037,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
             begin
               cfg.clk_rst_vif.wait_clks(1);
               cfg.keymgr_dpe_vif.clear_sideload_key(
-                  keymgr_pkg::keymgr_sideload_clr_e'(`gmv(ral.sideload_clear.val)));
+                  keymgr_dpe_pkg::keymgr_dpe_sideload_clr_e'(`gmv(ral.sideload_clear.val)));
             end
           join_none
         end
@@ -930,8 +1059,8 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         do_read_check = 1'b0;
 
         if (data_phase_read) begin
-          `DV_CHECK_EQ(item.d_data[keymgr_pkg::FaultKmacOp],  is_kmac_rsp_err)
-          `DV_CHECK_EQ(item.d_data[keymgr_pkg::FaultKmacOut], is_kmac_invalid_data)
+          `DV_CHECK_EQ(item.d_data[keymgr_dpe_pkg::FaultKmacOp],  is_kmac_rsp_err)
+          `DV_CHECK_EQ(item.d_data[keymgr_dpe_pkg::FaultKmacOut], is_kmac_invalid_data)
         end
       end
       "debug": begin
@@ -972,21 +1101,28 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   endtask
 
   virtual function void latch_otp_key();
-    key_shares_t otp_key;
-    if (cfg.keymgr_dpe_vif.otp_key.creator_root_key_share0_valid &&
-        cfg.keymgr_dpe_vif.otp_key.creator_root_key_share1_valid) begin
-      otp_key = {cfg.keymgr_dpe_vif.otp_key.creator_root_key_share1,
-                 cfg.keymgr_dpe_vif.otp_key.creator_root_key_share0};
+    internal_key_shares_t otp_key;
+    if (cfg.keymgr_dpe_vif.creator_root_key.share0_valid &&
+        cfg.keymgr_dpe_vif.creator_root_key.share1_valid) begin
+      otp_key = {cfg.keymgr_dpe_vif.creator_root_key.share1,
+                 cfg.keymgr_dpe_vif.creator_root_key.share0};
     end else begin
       if (cfg.en_cov) cov.invalid_hw_input_cg.sample(OtpRootKeyValidLow);
       `uvm_info(`gfn, "otp_key valid is low", UVM_LOW)
     end
     current_internal_key[current_key_slot.dst_slot].valid = 1;
     current_internal_key[current_key_slot.dst_slot].boot_stage = keymgr_dpe_pkg::BootStageCreator;
-    current_internal_key[current_key_slot.dst_slot].max_key_version = max_key_version;
+    current_internal_key[current_key_slot.dst_slot].max_key_version =
+        keymgr_dpe_pkg::DEFAULT_UDS_MAX_KEY_VERSION;
+    // This call loads the "true" UDS without the randomness present in the
+    // HW slot. The problem is that when this function is invoked (when writing into the start
+    // register for the first time) the randomness in the HW slot is not yet generated.
+    // The current workaround is to backdoor load the randomness from the hardware. This is done on
+    // the first advance call in the available state as the src_slot has the UDS loaded.
+    // TODO(#30758): Remove this backdoor load
     current_internal_key[current_key_slot.dst_slot].key = otp_key;
-    current_internal_key[current_key_slot.dst_slot].key_policy = '0;
-    current_internal_key[current_key_slot.dst_slot].key_policy.allow_child = 1;
+    current_internal_key[current_key_slot.dst_slot].key_policy =
+        keymgr_dpe_pkg::DEFAULT_UDS_POLICY;
     `uvm_info(`gfn,
       $sformatf("latch_otp_key: key %p",
       current_internal_key[current_key_slot.dst_slot]
@@ -996,6 +1132,15 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
       current_internal_key[current_key_slot.dst_slot].key,
       current_state
     );
+  endfunction
+
+  // Directly access the slot which holds the UDS with the xored randmoness
+  // Otherwise the scorebord would need to manually replicate the randomness
+  // generation.
+  // TODO(#30758): Remove this backdoor load
+  virtual function void backdoor_load_uds(int slot);
+    `uvm_info(`gfn, "Load UDS with randomness via backdoor", UVM_MEDIUM)
+    current_internal_key[slot].key = cfg.keymgr_dpe_ctrl_vif.get_key_of_slot(slot);
   endfunction
 
   virtual function bit [TL_DW-1:0] get_current_max_version(
@@ -1042,7 +1187,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
     // A detected fault causes the operation to transition into invalid,
     // which will report an invalid operation
-    return err[keymgr_pkg::ErrInvalidOp] || err[keymgr_pkg::ErrInvalidIn] ||
+    return err[keymgr_dpe_pkg::ErrInvalidOp] || err[keymgr_dpe_pkg::ErrInvalidIn] ||
       fault;
   endfunction
 
@@ -1052,9 +1197,9 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
     // A detected fault will cause us to transition to invalid where
     // operations are always error'd
-    err_code[keymgr_pkg::ErrInvalidOp] = get_invalid_op() | get_fault_err();
+    err_code[keymgr_dpe_pkg::ErrInvalidOp] = get_invalid_op() | get_fault_err();
 
-    err_code[keymgr_pkg::ErrInvalidIn] = get_hw_invalid_input() | get_sw_invalid_input();
+    err_code[keymgr_dpe_pkg::ErrInvalidIn] = get_hw_invalid_input() | get_sw_invalid_input();
 
     `uvm_info(`gfn, $sformatf({"op_err = %0d, rsp_err = %0d, hw_invalid = %0d, sw_invalid = %0d, ",
               "kmac_invalid_data = %0d"},
@@ -1071,11 +1216,12 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     key_policy : current_internal_key[current_key_slot.src_slot].key_policy;
     keymgr_dpe_pkg::keymgr_dpe_ops_e op = get_operation();
     `uvm_info(`gfn,
-    $sformatf({"get_invalid_op: op %s current_state: %s, ",
-        "current_internal_key[%0d] = %p"},
-        op.name, current_state.name, current_key_slot.src_slot,
-       current_internal_key[current_key_slot.src_slot]),
-       UVM_MEDIUM)
+              $sformatf({"get_invalid_op: op %s current_state: %s, src: %0d dst: %0d ",
+                         "current_internal_key = %p"},
+                         op.name, current_state.name, current_key_slot.src_slot,
+                         current_key_slot.dst_slot,
+                         current_internal_key[current_key_slot.src_slot]),
+              UVM_MEDIUM)
     case (current_state)
       keymgr_dpe_pkg::StWorkDpeReset : begin
         if (get_operation() != keymgr_dpe_pkg::OpDpeAdvance) begin
@@ -1101,7 +1247,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
             ) begin
               `uvm_info(`gfn,
                 $sformatf(
-                  {"get_invalid_op: op %s current_state: %s retain_parent == 1",
+                  {"get_invalid_op: op %s current_state: %s retain_parent == 1 ",
                   "dst_slot valid err"},
                   op.name, current_state.name), UVM_MEDIUM)
               return 1;
@@ -1122,6 +1268,13 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                   "src_slot valid == 0 err"}, op.name, current_state.name), UVM_MEDIUM)
               return 1;
             end
+            // Workaround to load the UDS with the xored randomness into the
+            // correct internal slot. The first (successful) advance call will
+            // use the UDS per default.
+            if (load_uds_with_randomness == 1'b0) begin
+              load_uds_with_randomness = 1'b1;
+              backdoor_load_uds(current_key_slot.src_slot);
+            end
             return 0;
           end
           keymgr_dpe_pkg::OpDpeGenSwOut, keymgr_dpe_pkg::OpDpeGenHwOut: begin
@@ -1131,7 +1284,14 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
                 op.name, current_state.name), UVM_MEDIUM)
               return 1;
             end
-            if (`gmv(ral.key_version[0]) >
+            if (!current_internal_key[current_key_slot.src_slot].key_policy.allow_keygen) begin
+              `uvm_info(`gfn,
+                        $sformatf("get_invalid_op: op %s current_state: %s allow_keygen == 0 err",
+                                  op.name, current_state.name),
+                        UVM_MEDIUM)
+              return 1;
+            end
+            if (`gmv(ral.key_version) >
                 current_internal_key[current_key_slot.src_slot].max_key_version) begin
               `uvm_info(`gfn, $sformatf("get_invalid_op: op %s current_state: %s key_version err",
                 op.name, current_state.name), UVM_MEDIUM)
@@ -1144,7 +1304,16 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
               return 1;
             return 0;
           end
+          keymgr_dpe_pkg::OpDpeDisable: begin
+            return 0;
+          end
+          keymgr_dpe_pkg::OpDpeLoadRootKey,
+          keymgr_dpe_pkg::OpDpeLoadSecondaryRootKey: begin
+            // TODO(#31746): Support `OpDpeLoad(Secondary)RootKey` in blocklevel dv
+            return 1;
+          end
           default: begin
+            return 1;
           end
         endcase
       end
@@ -1161,7 +1330,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     if (op inside {keymgr_dpe_pkg::OpDpeGenSwOut, keymgr_dpe_pkg::OpDpeGenHwOut}) begin
       if (current_state == keymgr_dpe_pkg::StWorkDpeAvailable &&
           current_internal_key[current_key_slot.src_slot].valid &&
-          `gmv(ral.key_version[0])<= get_current_max_version()
+          `gmv(ral.key_version)<= get_current_max_version()
       ) begin
         return 0;
       end else begin
@@ -1215,7 +1384,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         `uvm_info(`gfn, "HW invalid input on otp_device_id", UVM_LOW)
       end
 
-      for (int i = 0; i < keymgr_dpe_reg_pkg::NumRomDigestInputs; ++i) begin
+      for (int i = 0; i < DvNumRomDigestInputs; ++i) begin
         if (cfg.keymgr_dpe_vif.rom_digests[i].data inside {0, '1}) begin
           invalid_hw_input_type = RomDigestInvalid;
           void'(ral.debug.invalid_digest.predict(1));
@@ -1248,10 +1417,10 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
     if (current_state == keymgr_dpe_pkg::StWorkDpeAvailable) begin
       // need to check invalidOp as well as InvalidIn, because either would result
-      // in needing to check invalid data on the kmac_data_o
+      // in needing to check invalid data on the kmac_app_o
       return !(get_fault_err() |
-               err_code[keymgr_pkg::ErrInvalidIn]  |
-               err_code[keymgr_pkg::ErrInvalidOp]  |
+               err_code[keymgr_dpe_pkg::ErrInvalidIn]  |
+               err_code[keymgr_dpe_pkg::ErrInvalidOp]  |
                !cfg.keymgr_dpe_vif.get_keymgr_dpe_en());
     end else begin
       return 0;
@@ -1262,60 +1431,125 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   virtual function bit get_is_kmac_key_correct();
     bit [TL_DW-1:0] err_code = get_err_code();
     keymgr_dpe_pkg::keymgr_dpe_ops_e op = get_operation();
-    return !(err_code[keymgr_pkg::ErrInvalidOp]) && !get_fault_err();
+    return !(err_code[keymgr_dpe_pkg::ErrInvalidOp]) && !get_fault_err();
   endfunction
 
   virtual function void compare_boot_stage_0_data(
       bit exp_match,
-      const ref byte byte_data_q[$]
+      const ref byte unsigned byte_data_q[$]
   );
-    adv_creator_data_t exp, act;
     string str = $sformatf("src_slot: %0d\n", current_key_slot.src_slot);
 
-    if (exp_match) `DV_CHECK_EQ(byte_data_q.size, keymgr_dpe_pkg::DpeAdvDataWidth / 8)
-    act = {<<8{byte_data_q}};
-    exp.DiversificationKey = cfg.keymgr_dpe_vif.otp_key.creator_seed;
-
-    for (int i = 0; i < keymgr_dpe_reg_pkg::NumRomDigestInputs; ++i) begin
-      exp.RomDigests[i] = cfg.keymgr_dpe_vif.rom_digests[i].data;
-    end
-    exp.HealthMeasurement  = cfg.keymgr_dpe_vif.keymgr_dpe_div;
-    exp.DeviceIdentifier   = cfg.keymgr_dpe_vif.otp_device_id;
-    exp.HardwareRevisionSecret = keymgr_pkg::RndCnstRevisionSeedDefault;
-
-    get_sw_binding_mirrored_value(exp.SoftwareBinding);
-
-    // The order of the string creation must match the design
-    `CREATE_CMP_STR(DiversificationKey)
-    `CREATE_CMP_STR(RomDigests)
-    `CREATE_CMP_STR(HealthMeasurement)
-    `CREATE_CMP_STR(DeviceIdentifier)
-    `CREATE_CMP_STR(HardwareRevisionSecret)
-    `CREATE_CMP_STR(SoftwareBinding)
-
     if (exp_match) begin
-      `DV_CHECK_EQ(act, exp, str)
-    end else begin
-      `DV_CHECK_NE(act, exp, str)
+      `DV_CHECK_EQ(byte_data_q.size, DvDpeAdvDataWidth / 8)
     end
 
-    if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
+    if (DvBootStages == 2) begin
+      adv_creator_data_with_creator_seed_t exp, act;
+
+      `uvm_info(`gfn,
+                $sformatf({"compare_boot_stage_0_data src_slot %0d src_slot_val %p ",
+                           "with the creator seed"},
+                           current_key_slot.src_slot,
+                           current_internal_key[current_key_slot.src_slot]),
+                UVM_HIGH)
+
+      act = {<<8{byte_data_q}};
+
+      exp.CreatorRootSecret = cfg.keymgr_dpe_vif.creator_seed.seed;
+      for (int i = 0; i < DvNumRomDigestInputs; ++i) begin
+        exp.RomDigests[i] = cfg.keymgr_dpe_vif.rom_digests[i].data;
+      end
+      exp.HealthMeasurement  = cfg.keymgr_dpe_vif.keymgr_dpe_div;
+      exp.DeviceIdentifier   = cfg.keymgr_dpe_vif.otp_device_id;
+      exp.HardwareRevisionSecret = keymgr_dpe_pkg::RndCnstRevisionSeedDefault;
+
+      get_sw_binding_mirrored_value(exp.SoftwareBinding);
+
+      // The order of the string creation must match the design
+      `CREATE_CMP_STR(CreatorRootSecret)
+      for (int i = 0; i < DvNumRomDigestInputs; ++i) begin
+        `CREATE_CMP_STR(RomDigests[i])
+      end
+      `CREATE_CMP_STR(HealthMeasurement)
+      `CREATE_CMP_STR(DeviceIdentifier)
+      `CREATE_CMP_STR(HardwareRevisionSecret)
+      for (int i = 0; i < NumSwBindingReg; i++) begin
+        `CREATE_CMP_STR(SoftwareBinding[i])
+      end
+
+      if (exp_match) begin
+        `DV_CHECK_EQ(act, exp, str)
+      end else begin
+        `DV_CHECK_NE(act, exp, str)
+      end
+
+      if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
+    end else begin
+      adv_creator_data_without_creator_seed_t exp, act;
+
+      `uvm_info(`gfn,
+                $sformatf({"compare_boot_stage_0_data src_slot %0d src_slot_val %p ",
+                           "without the creator seed"},
+                           current_key_slot.src_slot,
+                           current_internal_key[current_key_slot.src_slot]),
+                UVM_HIGH)
+
+      act = {<<8{byte_data_q}};
+
+      for (int i = 0; i < DvNumRomDigestInputs; ++i) begin
+        exp.RomDigests[i] = cfg.keymgr_dpe_vif.rom_digests[i].data;
+      end
+      exp.HealthMeasurement  = cfg.keymgr_dpe_vif.keymgr_dpe_div;
+      exp.DeviceIdentifier   = cfg.keymgr_dpe_vif.otp_device_id;
+      exp.HardwareRevisionSecret = keymgr_dpe_pkg::RndCnstRevisionSeedDefault;
+
+      get_sw_binding_mirrored_value(exp.SoftwareBinding);
+
+      // The order of the string creation must match the design
+      `CREATE_CMP_STR(HardwareRevisionSecret)
+      `CREATE_CMP_STR(RomDigests)
+      `CREATE_CMP_STR(HealthMeasurement)
+      `CREATE_CMP_STR(DeviceIdentifier)
+      for (int i = 0; i < NumSwBindingReg; i++) begin
+        `CREATE_CMP_STR(SoftwareBinding[i])
+      end
+
+      if (exp_match) begin
+        `DV_CHECK_EQ(act, exp, str)
+      end else begin
+        `DV_CHECK_NE(act, exp, str)
+      end
+
+      if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
+    end
   endfunction
 
   virtual function void compare_boot_stage_1_data(
       bit exp_match,
-      const ref byte byte_data_q[$]
+      const ref byte unsigned byte_data_q[$]
     );
-    adv_owner_int_data_t exp, act;
+    adv_creator_int_data_t exp, act;
     string str = $sformatf("src_slot: %0d\n", current_key_slot.src_slot);
 
+    `uvm_info(`gfn,
+              $sformatf("compare_boot_stage_1_data src_slot %0d src_slot_val %p",
+                        current_key_slot.src_slot,
+                        current_internal_key[current_key_slot.src_slot]),
+              UVM_HIGH)
+
     act = {<<8{byte_data_q}};
-    exp.OwnerRootSecret = cfg.keymgr_dpe_vif.otp_key.owner_seed;
+    // If the field entropy is provisioned the design uses the secret directly,
+    // otherwise the netlist constant RndCnstFieldEntropySeed is used.
+    exp.FieldEntropy = keymgr_dpe_pkg::RndCnstFieldEntropySeedDefault;
+    if (cfg.keymgr_dpe_vif.field_entropy.secret_valid) begin
+      exp.FieldEntropy = cfg.keymgr_dpe_vif.field_entropy.secret;
+    end
     get_sw_binding_mirrored_value(exp.SoftwareBinding);
 
     `CREATE_CMP_STR(unused)
-    `CREATE_CMP_STR(OwnerRootSecret)
-    for (int i = 0; i < keymgr_dpe_reg_pkg::NumSwBindingReg; i++) begin
+    `CREATE_CMP_STR(FieldEntropy)
+    for (int i = 0; i < NumSwBindingReg; i++) begin
       `CREATE_CMP_STR(SoftwareBinding[i])
     end
 
@@ -1328,24 +1562,91 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
   endfunction
 
-  // For boot stages >= 2, we expect the same key material format
-  // being sent out to the kmac engine
-  virtual function void compare_boot_stage_gte_2_data(
-     bit exp_match,
-     const ref byte byte_data_q[$]
-   );
+  virtual function void compare_boot_stage_2_data(
+      bit exp_match,
+      const ref byte unsigned byte_data_q[$]
+    );
+    adv_owner_int_data_t exp, act;
+    string str = $sformatf("src_slot: %0d\n", current_key_slot.src_slot);
+
+    `uvm_info(`gfn,
+              $sformatf("compare_boot_stage_2_data src_slot %0d src_slot_val %p",
+                        current_key_slot.src_slot,
+                        current_internal_key[current_key_slot.src_slot]),
+              UVM_HIGH)
+
+    act = {<<8{byte_data_q}};
+    exp.CreatorRootSecret = cfg.keymgr_dpe_vif.creator_seed.seed;
+    get_sw_binding_mirrored_value(exp.SoftwareBinding);
+
+    `CREATE_CMP_STR(unused)
+    `CREATE_CMP_STR(CreatorRootSecret)
+    for (int i = 0; i < NumSwBindingReg; i++) begin
+      `CREATE_CMP_STR(SoftwareBinding[i])
+    end
+
+    if (exp_match) begin
+      `DV_CHECK_EQ(act, exp, str)
+    end else begin
+      `DV_CHECK_NE(act, exp, str)
+    end
+
+    if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
+  endfunction
+
+  virtual function void compare_boot_stage_3_data(
+      bit exp_match,
+      const ref byte unsigned byte_data_q[$]
+    );
     adv_owner_data_t exp, act;
     string str = $sformatf("src_slot: %0d\n", current_key_slot.src_slot);
 
-    act = {<<8{byte_data_q}};
+    `uvm_info(`gfn,
+              $sformatf("compare_boot_stage_3_data src_slot %0d src_slot_val %p",
+                        current_key_slot.src_slot,
+                        current_internal_key[current_key_slot.src_slot]),
+              UVM_HIGH)
 
-    `uvm_info(`gfn, $sformatf("compare_boot_stage_gte_2_data src_slot %0d src_slot_val %p",
-    current_key_slot.src_slot, current_internal_key[current_key_slot.src_slot]), UVM_MEDIUM)
+    act = {<<8{byte_data_q}};
+    exp.OwnerRootSecret = cfg.keymgr_dpe_vif.owner_seed.seed;
+    get_sw_binding_mirrored_value(exp.SoftwareBinding);
+
+    `CREATE_CMP_STR(unused)
+    `CREATE_CMP_STR(OwnerRootSecret)
+    for (int i = 0; i < NumSwBindingReg; i++) begin
+      `CREATE_CMP_STR(SoftwareBinding[i])
+    end
+
+    if (exp_match) begin
+      `DV_CHECK_EQ(act, exp, str)
+    end else begin
+      `DV_CHECK_NE(act, exp, str)
+    end
+
+    if (exp_match) adv_data_a_array[current_key_slot.src_slot][current_state] = act;
+  endfunction
+
+  // For boot stages >= 4, we expect the same key material format
+  // being sent out to the kmac engine
+  virtual function void compare_boot_stage_runtime_data(
+     bit exp_match,
+     const ref byte unsigned byte_data_q[$]
+   );
+    adv_runtime_data_t exp, act;
+    string str = $sformatf("src_slot: %0d\n", current_key_slot.src_slot);
+
+    `uvm_info(`gfn,
+              $sformatf("compare_boot_stage_runtime_data src_slot %0d src_slot_val %p",
+                        current_key_slot.src_slot,
+                        current_internal_key[current_key_slot.src_slot]),
+              UVM_HIGH)
+
+    act = {<<8{byte_data_q}};
 
     get_sw_binding_mirrored_value(exp.SoftwareBinding);
 
     `CREATE_CMP_STR(unused)
-    for (int i=0; i < keymgr_dpe_reg_pkg::NumSwBindingReg; i++) begin
+    for (int i=0; i < NumSwBindingReg; i++) begin
       `CREATE_CMP_STR(SoftwareBinding[i])
     end
 
@@ -1360,7 +1661,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
 
   // for invalid OP, should not output any meaningful data to KMAC. Check the outputs aren't
   // matching to any of existing meaningful data
-  virtual function void compare_invalid_data(const ref byte byte_data_q[$]);
+  virtual function void compare_invalid_data(const ref byte unsigned byte_data_q[$]);
     adv_owner_data_t act;
 
     act = {<<8{byte_data_q}};
@@ -1383,36 +1684,37 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     end
   endfunction
 
-  virtual function void compare_gen_out_data(const ref byte byte_data_q[$]);
+  virtual function void compare_gen_out_data(const ref byte unsigned byte_data_q[$]);
     gen_out_data_t exp, act;
     keymgr_dpe_pkg::keymgr_dpe_ops_e op = get_operation();
-    keymgr_pkg::keymgr_key_dest_e dest = keymgr_pkg::keymgr_key_dest_e'(
+    keymgr_dpe_pkg::keymgr_dpe_key_dest_e dest = keymgr_dpe_pkg::keymgr_dpe_key_dest_e'(
             `gmv(ral.control_shadowed.dest_sel));
     string str;
 
     act = {<<8{byte_data_q}};
 
-    exp.KeyVersion = `gmv(ral.key_version[0]);
+    exp.KeyVersion = `gmv(ral.key_version);
     for (int i = 0; i < keymgr_dpe_reg_pkg::NumSaltReg; i++) begin
       uvm_reg rg = ral.get_reg_by_name($sformatf("salt_%0d", i));
       exp.Salt[i] = `gmv(rg);
     end
 
     case (dest)
-      keymgr_pkg::Kmac: exp.KeyID = keymgr_pkg::RndCnstKmacSeedDefault;
-      keymgr_pkg::Aes:  exp.KeyID = keymgr_pkg::RndCnstAesSeedDefault;
-      keymgr_pkg::Otbn: exp.KeyID = keymgr_pkg::RndCnstOtbnSeedDefault;
-      keymgr_pkg::None: exp.KeyID = keymgr_pkg::RndCnstNoneSeedDefault;
+      keymgr_dpe_pkg::Kmac: exp.KeyID = keymgr_dpe_pkg::RndCnstKmacSeedDefault;
+      keymgr_dpe_pkg::Aes:  exp.KeyID = keymgr_dpe_pkg::RndCnstAesSeedDefault;
+      keymgr_dpe_pkg::Otbn: exp.KeyID = keymgr_dpe_pkg::RndCnstOtbnSeedDefault;
+      keymgr_dpe_pkg::Hmac: exp.KeyID = keymgr_dpe_pkg::RndCnstHmacSeedDefault;
+      keymgr_dpe_pkg::None: exp.KeyID = keymgr_dpe_pkg::RndCnstNoneSeedDefault;
       default: `uvm_fatal(`gfn, $sformatf("Unexpected dest_sel: %0s", dest.name))
     endcase
 
     case (op)
       keymgr_dpe_pkg::OpDpeGenSwOut: begin
-        exp.SoftwareExportConstant = keymgr_pkg::RndCnstSoftOutputSeedDefault;
+        exp.SoftwareExportConstant = keymgr_dpe_pkg::RndCnstSoftOutputSeedDefault;
         sw_data_a_array[current_state] = act;
       end
       keymgr_dpe_pkg::OpDpeGenHwOut: begin
-        exp.SoftwareExportConstant = keymgr_pkg::RndCnstHardOutputSeedDefault;
+        exp.SoftwareExportConstant = keymgr_dpe_pkg::RndCnstHardOutputSeedDefault;
         hw_data_a_array[current_state] = act;
       end
       default: `uvm_fatal(`gfn, $sformatf("Unexpected operation: %0s", op.name))
@@ -1431,21 +1733,18 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   endfunction
 
   virtual function void get_sw_binding_mirrored_value(
-        output bit [keymgr_dpe_reg_pkg::NumSwBindingReg-1:0][TL_DW-1:0] sw_binding
+        output bit [NumSwBindingReg-1:0][TL_DW-1:0] sw_binding
       );
 
-    for (int i = 0; i < keymgr_dpe_reg_pkg::NumSwBindingReg; i++) begin
+    for (int i = 0; i < NumSwBindingReg; i++) begin
       sw_binding[i] = `gmv(ral.sw_binding[i]);
     end
   endfunction
 
-  // if it's not defined operation, treat as OpDpeDisable
+  // Use a static cast so that unknown encodings are preserved, they are rejected by the DUT as
+  // invalid operations.
   virtual function keymgr_dpe_pkg::keymgr_dpe_ops_e get_operation();
-    keymgr_dpe_pkg::keymgr_dpe_ops_e op;
-    int op_int_val = `gmv(ral.control_shadowed.operation);
-
-    if (!$cast(op, op_int_val)) op = keymgr_dpe_pkg::OpDpeDisable;
-    return op;
+    return keymgr_dpe_pkg::keymgr_dpe_ops_e'(`gmv(ral.control_shadowed.operation));
   endfunction
 
   virtual function void get_key_slots();
@@ -1495,7 +1794,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         // err_code/alert is updated when KDF is done
         //if (current_design_state == keymgr_dpe_pkg::StWorkDpeInit) begin
         //  bit [TL_DW-1:0] err_code = get_err_code();
-        //  err_code[keymgr_pkg::ErrInvalidOp] = 1;
+        //  err_code[keymgr_dpe_pkg::ErrInvalidOp] = 1;
         //  // if it's StWorkDpeInit, the Advance OP is ongoing. alert will be sent after the OP
         //  set_exp_alert("recov_operation_err", .max_delay(RESET_ADV_CYCLES));
         //  void'(ral.err_code.predict(err_code));
@@ -1504,7 +1803,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
         //      wipe secret and move state to Invalid",
         //        UVM_LOW)
         //end
-        //else if (current_op_status != keymgr_pkg::OpWip) begin
+        //else if (current_op_status != keymgr_dpe_pkg::OpWip) begin
         //  update_state(.cyc_dly(2));
         //  `uvm_info(`gfn, "keymgr_dpe_en is Off, wipe secret and move state to Invalid", UVM_LOW)
         //end
@@ -1523,12 +1822,12 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
     super.reset(kind);
     // reset local fifos queues and variables
     current_state         = keymgr_dpe_pkg::StWorkDpeReset;
-    current_op_status     = keymgr_pkg::OpIdle;
+    current_op_status     = keymgr_dpe_pkg::OpIdle;
     is_kmac_rsp_err       = 0;
     is_kmac_invalid_data  = 0;
     is_sw_share_corrupted = 0;
-    req_fifo.flush();
-    rsp_fifo.flush();
+    load_uds_with_randomness = 0;
+    key_policy = 0;
     foreach (current_internal_key[slot]) begin
       current_internal_key[slot].key = '0;
       current_internal_key[slot].key_policy = '0;
@@ -1548,9 +1847,7 @@ class keymgr_dpe_scoreboard extends cip_base_scoreboard #(
   function void check_phase(uvm_phase phase);
     super.check_phase(phase);
     // post test checks - ensure that all local fifos and queues are empty
-    `DV_EOT_PRINT_TLM_FIFO_CONTENTS(kmac_app_item, req_fifo)
-    `DV_EOT_PRINT_TLM_FIFO_CONTENTS(kmac_app_item, rsp_fifo)
-    for (int slot = 0; slot < keymgr_dpe_pkg::DpeNumSlots; slot++) begin
+    for (int slot = 0; slot < keymgr_dpe_env_pkg::DvNumInstHwSlot; slot++) begin
       `DV_CHECK_EQ(cfg.keymgr_dpe_vif.internal_key_slots[slot].valid,
                    current_internal_key[slot].valid)
       if (current_internal_key[slot].valid) begin

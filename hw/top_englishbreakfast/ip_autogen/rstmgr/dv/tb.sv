@@ -43,12 +43,6 @@ module tb;
     .rst_n()
   );
 
-  wire clk_io_div2;
-  clk_rst_if io_div2_clk_rst_if (
-    .clk  (clk_io_div2),
-    .rst_n()
-  );
-
   wire clk_usb;
   clk_rst_if usb_clk_rst_if (
     .clk  (clk_usb),
@@ -58,7 +52,7 @@ module tb;
 
   tl_if tl_if (
     .clk,
-    .rst_n(rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::Domain0Sel])
+    .rst_n(rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::DomainMainSel])
   );
 
   rstmgr_if rstmgr_if (
@@ -71,7 +65,6 @@ module tb;
     clk_rst_if.set_active();
     aon_clk_rst_if.set_active();
     io_clk_rst_if.set_active();
-    io_div2_clk_rst_if.set_active();
     io_div4_clk_rst_if.set_active();
     main_clk_rst_if.set_active();
     usb_clk_rst_if.set_active();
@@ -84,10 +77,9 @@ module tb;
   // This is consistent with rstmgr being the only source of resets.
   rstmgr dut (
     .clk_i        (clk),
-    .rst_ni       (rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::Domain0Sel]),
+    .rst_ni       (rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::DomainMainSel]),
     .clk_aon_i    (clk_aon),
     .clk_io_i     (clk_io),
-    .clk_io_div2_i(clk_io_div2),
     .clk_io_div4_i(clk_io_div4),
     .clk_main_i   (clk_main),
     .clk_usb_i    (clk_usb),
@@ -124,8 +116,6 @@ module tb;
                                             aon_clk_rst_if);
     uvm_config_db#(virtual clk_rst_if)::set(null, "*.env", "io_clk_rst_vif",
                                             io_clk_rst_if);
-    uvm_config_db#(virtual clk_rst_if)::set(null, "*.env", "io_div2_clk_rst_vif",
-                                            io_div2_clk_rst_if);
     uvm_config_db#(virtual clk_rst_if)::set(null, "*.env", "io_div4_clk_rst_vif",
                                             io_div4_clk_rst_if);
     uvm_config_db#(virtual clk_rst_if)::set(null, "*.env", "main_clk_rst_vif",
@@ -148,7 +138,7 @@ module tb;
     // This may help any code that depends on clk_rst_vif.rst_n in the infrastructure: they won't
     // be able to change but at least the reset value will be true to the environment.
     clk_rst_if.drive_rst_n = 1'b0;
-    force clk_rst_if.rst_n = rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::Domain0Sel];
+    force clk_rst_if.rst_n = rstmgr_if.resets_o.rst_lc_io_div4_n[rstmgr_pkg::DomainMainSel];
   end
 
 endmodule

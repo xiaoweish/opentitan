@@ -8,158 +8,198 @@
 #include "sw/device/lib/base/hardened_memory.h"
 #include "sw/device/lib/base/math.h"
 #include "sw/device/lib/base/memory.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
 #include "sw/device/lib/crypto/impl/rsa/rsa_padding.h"
 #include "sw/device/lib/crypto/impl/rsa/run_rsa.h"
 
 // Module ID for status codes.
 #define MODULE_ID MAKE_MODULE_ID('r', 'e', 'n')
 
-status_t rsa_encrypt_2048_start(const rsa_2048_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen) {
+status_t rsa_encrypt_start(rsa_size_t size, uint32_t e, const uint32_t *n,
+                           otcrypto_key_mode_t key_mode,
+                           const otcrypto_hash_mode_t hash_mode,
+                           const uint8_t *message, size_t message_bytelen,
+                           const uint8_t *label, size_t label_bytelen) {
+  size_t num_words = 0;
+  HARDENED_TRY(rsa_size_to_num_words(size, &num_words));
+  HARDENED_CHECK_NE(num_words, 0);
+
+  if (launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaep &&
+      launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaepMgfSha1 &&
+      launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaepMgfSha256) {
+    if (launder32(hash_mode) != kOtcryptoHashModeNull || label_bytelen != 0) {
+      return OTCRYPTO_BAD_ARGS;
+    }
+    HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeNull);
+  }
+
+  // Allocate maximum possible size to avoid VLAs. We allocate enough for
+  // 4096, but will only utilize `num_words`.
+  uint32_t encoded_message[kRsa4096NumWords];
+
   // Encode the message.
-  rsa_2048_int_t encoded_message;
-  HARDENED_TRY(
-      hardened_memshred(encoded_message.data, ARRAYSIZE(encoded_message.data)));
-  HARDENED_TRY(rsa_padding_oaep_encode(
-      hash_mode, message, message_bytelen, label, label_bytelen,
-      ARRAYSIZE(encoded_message.data), encoded_message.data));
+  hardened_memshred(encoded_message, ARRAYSIZE(encoded_message));
+  switch (launder32(key_mode)) {
+    case kOtcryptoKeyModeRsaEncryptOaep:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaep);
+      HARDENED_TRY(rsa_padding_oaep_encode(
+          hash_mode, hash_mode, message, message_bytelen, label, label_bytelen,
+          num_words, encoded_message));
+      break;
+    case kOtcryptoKeyModeRsaEncryptOaepMgfSha1:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaepMgfSha1);
+      HARDENED_TRY(rsa_padding_oaep_encode(
+          hash_mode, kOtcryptoHashModeSha1, message, message_bytelen, label,
+          label_bytelen, num_words, encoded_message));
+      break;
+    case kOtcryptoKeyModeRsaEncryptOaepMgfSha256:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaepMgfSha256);
+      HARDENED_TRY(rsa_padding_oaep_encode(
+          hash_mode, kOtcryptoHashModeSha256, message, message_bytelen, label,
+          label_bytelen, num_words, encoded_message));
+      break;
+    case kOtcryptoKeyModeRsaEncryptPkcs:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptPkcs);
+      HARDENED_TRY(rsa_padding_pkcs1v15_encrypt_encode(
+          message, message_bytelen, num_words, encoded_message));
+      break;
+    case kOtcryptoKeyModeRsaRaw:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaRaw);
+      if (launderw(message_bytelen) != launderw(num_words * sizeof(uint32_t))) {
+        return OTCRYPTO_BAD_ARGS;
+      }
+      HARDENED_CHECK_EQ(message_bytelen, num_words * sizeof(uint32_t));
+      HARDENED_TRY(
+          randomized_bytecopy(encoded_message, message, message_bytelen));
+      HARDENED_CHECK_EQ(
+          consttime_memeq_byte(message, encoded_message, message_bytelen),
+          kHardenedBoolTrue);
+      break;
+    default:
+      return OTCRYPTO_BAD_ARGS;
+  }
 
   // Start computing (encoded_message ^ e) mod n with a variable-time
   // exponentiation.
-  return rsa_modexp_vartime_2048_start(&encoded_message, &public_key->n);
+  return rsa_modexp_vartime_start(size, encoded_message, e, n,
+                                  kRsaModexpOpEncrypt, key_mode);
 }
 
-status_t rsa_encrypt_2048_finalize(rsa_2048_int_t *ciphertext) {
-  return rsa_modexp_2048_finalize(ciphertext);
+status_t rsa_encrypt_finalize(rsa_size_t size, uint32_t *ciphertext) {
+  return rsa_modexp_finalize_size(kRsaModexpOpEncrypt, size, ciphertext);
 }
 
-status_t rsa_decrypt_2048_start(const rsa_2048_private_key_t *private_key,
-                                const rsa_2048_int_t *ciphertext) {
+status_t rsa_decrypt_start(rsa_size_t size, otcrypto_key_mode_t key_mode,
+                           const uint32_t *d0, const uint32_t *d1, uint32_t e,
+                           const uint32_t *n, const uint32_t *ciphertext,
+                           uint32_t checksum) {
   // Start computing (ciphertext ^ d) mod n.
-  return rsa_modexp_consttime_2048_start(ciphertext, &private_key->d0,
-                                         &private_key->d1, &private_key->n);
+  return rsa_modexp_consttime_start(size, ciphertext, d0, d1, e, n, checksum,
+                                    kRsaModexpOpDecrypt, key_mode);
 }
 
-status_t rsa_decrypt_finalize(const otcrypto_hash_mode_t hash_mode,
+status_t rsa_decrypt_finalize(otcrypto_key_mode_t key_mode,
+                              const otcrypto_hash_mode_t hash_mode,
                               const uint8_t *label, size_t label_bytelen,
                               size_t plaintext_max_bytelen, uint8_t *plaintext,
                               size_t *plaintext_len) {
-  // Wait for OTBN to complete and get the size for the last RSA operation.
-  size_t num_words;
-  HARDENED_TRY(rsa_modexp_wait(&num_words));
+  *plaintext_len = 0;
 
-  // Check that enough space has been allocated for the plaintext.
-  size_t max_plaintext_bytelen = 0;
-  HARDENED_TRY(rsa_padding_oaep_max_message_bytelen(hash_mode, num_words,
-                                                    &max_plaintext_bytelen));
-  if (plaintext_max_bytelen < max_plaintext_bytelen) {
-    return OTCRYPTO_BAD_ARGS;
+  // Wait for OTBN to complete and get the size and key_mode.
+  size_t num_words;
+  otcrypto_key_mode_t stored_key_mode = (otcrypto_key_mode_t)0;
+  HARDENED_TRY(
+      rsa_modexp_wait(kRsaModexpOpDecrypt, &num_words, &stored_key_mode));
+  if (launder32((uint32_t)key_mode) == 0) {
+    key_mode = stored_key_mode;
+  } else if (launder32((uint32_t)key_mode) !=
+             launder32((uint32_t)stored_key_mode)) {
+    return OTCRYPTO_RECOV_ERR;
   }
-  HARDENED_CHECK_GE(plaintext_max_bytelen, max_plaintext_bytelen);
+  HARDENED_CHECK_EQ(key_mode, stored_key_mode);
+
+  if (launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaep &&
+      launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaepMgfSha1 &&
+      launder32(key_mode) != kOtcryptoKeyModeRsaEncryptOaepMgfSha256) {
+    if (launder32(hash_mode) != kOtcryptoHashModeNull || label_bytelen != 0) {
+      return OTCRYPTO_BAD_ARGS;
+    }
+    HARDENED_CHECK_EQ(hash_mode, kOtcryptoHashModeNull);
+  }
 
   // Randomize the plaintext destination buffer as best we can, considering its
   // alignment.
   ptrdiff_t misalignment = misalignment32_of((uintptr_t)plaintext);
   size_t aligned_offset =
       (sizeof(uint32_t) - (size_t)misalignment) % sizeof(uint32_t);
+  if (plaintext_max_bytelen < aligned_offset) {
+    return OTCRYPTO_BAD_ARGS;
+  }
   size_t num_aligned_full_words =
       (plaintext_max_bytelen - aligned_offset) / sizeof(uint32_t);
-  HARDENED_TRY(
-      hardened_memshred((uint32_t *)((uintptr_t)plaintext + aligned_offset),
-                        num_aligned_full_words));
+  hardened_memshred((uint32_t *)((uintptr_t)plaintext + aligned_offset),
+                    num_aligned_full_words);
 
-  // Call the appropriate `finalize()` operation to get the recovered encoded
-  // message.
-  switch (launder32(num_words)) {
-    case kRsa2048NumWords: {
-      HARDENED_CHECK_EQ(num_words, kRsa2048NumWords);
-      rsa_2048_int_t recovered_message;
-      HARDENED_TRY(rsa_modexp_2048_finalize(&recovered_message));
-      return rsa_padding_oaep_decode(
-          hash_mode, label, label_bytelen, recovered_message.data,
-          ARRAYSIZE(recovered_message.data), plaintext, plaintext_len);
-    }
-    case kRsa3072NumWords: {
-      HARDENED_CHECK_EQ(num_words, kRsa3072NumWords);
-      rsa_3072_int_t recovered_message;
-      HARDENED_TRY(rsa_modexp_3072_finalize(&recovered_message));
-      return rsa_padding_oaep_decode(
-          hash_mode, label, label_bytelen, recovered_message.data,
-          ARRAYSIZE(recovered_message.data), plaintext, plaintext_len);
-    }
-    case kRsa4096NumWords: {
-      HARDENED_CHECK_EQ(num_words, kRsa4096NumWords);
-      rsa_4096_int_t recovered_message;
-      HARDENED_TRY(rsa_modexp_4096_finalize(&recovered_message));
-      return rsa_padding_oaep_decode(
-          hash_mode, label, label_bytelen, recovered_message.data,
-          ARRAYSIZE(recovered_message.data), plaintext, plaintext_len);
-    }
+  // Finalize the modexp operation to get the recovered encoded message.
+  HARDENED_CHECK_LE(num_words, kRsa4096NumWords);
+  uint32_t recovered_message[kRsa4096NumWords];
+  HARDENED_TRY(
+      rsa_modexp_finalize(kRsaModexpOpDecrypt, num_words, recovered_message));
+
+  size_t max_plaintext_bytelen = num_words * sizeof(uint32_t);
+  switch (launder32(key_mode)) {
+    case kOtcryptoKeyModeRsaEncryptOaep:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaep);
+      HARDENED_TRY(rsa_padding_oaep_max_message_bytelen(
+          hash_mode, num_words, &max_plaintext_bytelen));
+      if (plaintext_max_bytelen < max_plaintext_bytelen) {
+        return OTCRYPTO_BAD_ARGS;
+      }
+      return rsa_padding_oaep_decode(hash_mode, hash_mode, label, label_bytelen,
+                                     recovered_message, num_words, plaintext,
+                                     plaintext_len);
+    case kOtcryptoKeyModeRsaEncryptOaepMgfSha1:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaepMgfSha1);
+      HARDENED_TRY(rsa_padding_oaep_max_message_bytelen(
+          hash_mode, num_words, &max_plaintext_bytelen));
+      if (plaintext_max_bytelen < max_plaintext_bytelen) {
+        return OTCRYPTO_BAD_ARGS;
+      }
+      return rsa_padding_oaep_decode(hash_mode, kOtcryptoHashModeSha1, label,
+                                     label_bytelen, recovered_message,
+                                     num_words, plaintext, plaintext_len);
+    case kOtcryptoKeyModeRsaEncryptOaepMgfSha256:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptOaepMgfSha256);
+      HARDENED_TRY(rsa_padding_oaep_max_message_bytelen(
+          hash_mode, num_words, &max_plaintext_bytelen));
+      if (plaintext_max_bytelen < max_plaintext_bytelen) {
+        return OTCRYPTO_BAD_ARGS;
+      }
+      return rsa_padding_oaep_decode(hash_mode, kOtcryptoHashModeSha256, label,
+                                     label_bytelen, recovered_message,
+                                     num_words, plaintext, plaintext_len);
+    case kOtcryptoKeyModeRsaEncryptPkcs:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaEncryptPkcs);
+      HARDENED_CHECK_GE(max_plaintext_bytelen, 11);
+      if (plaintext_max_bytelen < max_plaintext_bytelen - 11) {
+        hardened_memshred(recovered_message, num_words);
+        return OTCRYPTO_BAD_ARGS;
+      }
+      return rsa_padding_pkcs1v15_decrypt_decode(recovered_message, num_words,
+                                                 plaintext, plaintext_len);
+    case kOtcryptoKeyModeRsaRaw:
+      HARDENED_CHECK_EQ(key_mode, kOtcryptoKeyModeRsaRaw);
+      if (plaintext_max_bytelen < max_plaintext_bytelen) {
+        return OTCRYPTO_BAD_ARGS;
+      }
+      *plaintext_len = max_plaintext_bytelen;
+      HARDENED_TRY(
+          randomized_bytecopy(plaintext, recovered_message, *plaintext_len));
+      HARDENED_CHECK_EQ(
+          consttime_memeq_byte(recovered_message, plaintext, *plaintext_len),
+          kHardenedBoolTrue);
+      hardened_memshred(recovered_message, num_words);
+      return OTCRYPTO_OK;
     default:
-      // Unexpected number of words; should never get here.
-      return OTCRYPTO_FATAL_ERR;
+      return OTCRYPTO_BAD_ARGS;
   }
-
-  // Should be unreachable.
-  HARDENED_TRAP();
-  return OTCRYPTO_FATAL_ERR;
-}
-
-status_t rsa_encrypt_3072_start(const rsa_3072_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen) {
-  // Encode the message.
-  rsa_3072_int_t encoded_message;
-  HARDENED_TRY(
-      hardened_memshred(encoded_message.data, ARRAYSIZE(encoded_message.data)));
-  HARDENED_TRY(rsa_padding_oaep_encode(
-      hash_mode, message, message_bytelen, label, label_bytelen,
-      ARRAYSIZE(encoded_message.data), encoded_message.data));
-
-  // Start computing (encoded_message ^ e) mod n with a variable-time
-  // exponentiation.
-  return rsa_modexp_vartime_3072_start(&encoded_message, &public_key->n);
-}
-
-status_t rsa_encrypt_3072_finalize(rsa_3072_int_t *ciphertext) {
-  return rsa_modexp_3072_finalize(ciphertext);
-}
-
-status_t rsa_decrypt_3072_start(const rsa_3072_private_key_t *private_key,
-                                const rsa_3072_int_t *ciphertext) {
-  // Start computing (ciphertext ^ d) mod n.
-  return rsa_modexp_consttime_3072_start(ciphertext, &private_key->d0,
-                                         &private_key->d1, &private_key->n);
-}
-
-status_t rsa_encrypt_4096_start(const rsa_4096_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen) {
-  // Encode the message.
-  rsa_4096_int_t encoded_message;
-  HARDENED_TRY(
-      hardened_memshred(encoded_message.data, ARRAYSIZE(encoded_message.data)));
-  HARDENED_TRY(rsa_padding_oaep_encode(
-      hash_mode, message, message_bytelen, label, label_bytelen,
-      ARRAYSIZE(encoded_message.data), encoded_message.data));
-
-  // Start computing (encoded_message ^ e) mod n with a variable-time
-  // exponentiation.
-  return rsa_modexp_vartime_4096_start(&encoded_message, &public_key->n);
-}
-
-status_t rsa_encrypt_4096_finalize(rsa_4096_int_t *ciphertext) {
-  return rsa_modexp_4096_finalize(ciphertext);
-}
-
-status_t rsa_decrypt_4096_start(const rsa_4096_private_key_t *private_key,
-                                const rsa_4096_int_t *ciphertext) {
-  // Start computing (ciphertext ^ d) mod n.
-  return rsa_modexp_consttime_4096_start(ciphertext, &private_key->d0,
-                                         &private_key->d1, &private_key->n);
 }

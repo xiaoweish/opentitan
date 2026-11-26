@@ -392,14 +392,14 @@ status_t handle_ibex_fi_char_csr_write(ujson_t *uj);
  * - AES_IV_0: Unprotected register
  * - HMAC_MSG_LENGTH_LOWER: Unprotected register
  * - HMAC_DIGEST_0: Unprotected register
- * - KEYMGR_SEALING_SW_BINDING_7: Unprotected register
- * - KEYMGR_SALT_0: Unprotected register
+ * - KEYMGR_DPE_SW_BINDING_7: Unprotected register
+ * - KEYMGR_DPE_SALT_0: Unprotected register
  * - CSRNG_RESEED_INTERVAL: Unprotected register
  * - RAM_CTRL_READBACK: Register only accepting kMultiBitBool4True and
  * kMultiBitBool4False
  * - AES_CTRL: Shadowed register only accepting one-hot
  * encodings for each part of the register
- * - KEYMGR_RESEED_INTERVAL: Shadowed
+ * - KEYMGR_DPE_RESEED_INTERVAL: Shadowed
  * register
  * - CSRNG_CTRL_REG_OFFSET: Register only accepting kMultiBitBool4True and
  * kMultiBitBool4False
@@ -694,7 +694,7 @@ status_t handle_ibex_fi_char_sram_read(ujson_t *uj);
  * ibex.fi.char.sram_static command handler.
  *
  * This FI penetration tests executes the following instructions:
- * - Write ref_values[0] to the 4kB retention SRAM.
+ * - Write ref_values[0] to the owner area of the retention SRAM.
  * - Set the trigger.
  * - Add 1000 NOPs to give the setup the chance to inject faults.
  * - Unset the trigger.

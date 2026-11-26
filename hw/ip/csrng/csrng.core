@@ -13,6 +13,7 @@ filesets:
       - lowrisc:prim:edge_detector
       - lowrisc:prim:assert
       - lowrisc:prim:lc_sync
+      - lowrisc:prim:mubi
       - lowrisc:prim:onehot
       - lowrisc:prim:sparse_fsm
       - lowrisc:ip:tlul
@@ -49,6 +50,12 @@ filesets:
     file_type: waiver
 
 
+  files_slang_waiver:
+    depend:
+      # common waivers
+      - lowrisc:lint:common
+      - lowrisc:lint:comportable
+
 parameters:
   SYNTHESIS:
     datatype: bool
@@ -60,6 +67,7 @@ targets:
     filesets:
       - tool_verilator  ? (files_verilator_waiver)
       - tool_ascentlint ? (files_ascentlint_waiver)
+      - tool_slang      ? (files_slang_waiver)
       - files_rtl
     toplevel: csrng
 

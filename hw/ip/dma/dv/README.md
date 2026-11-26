@@ -49,7 +49,7 @@ The following utilities provide generic helper tasks and functions to perform ac
 ### UVM RAL Model
 The DMA RAL model is created with the [`ralgen`](../../../dv/tools/ralgen/README.md) FuseSoC generator script automatically when the simulation is at the build stage.
 
-It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md).
+It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md):
 ```console
 $ $REPO_TOP/util/regtool.py $REPO_TOP/hw/ip/dma/data/dma.hjson -s --outdir <path_to_directory>
 ```
@@ -65,7 +65,7 @@ There are two main categories of derived sequences called `dma_handshake_<>` and
 To ensure high-quality constrained random stimuli, it is necessary to develop a functional coverage model.
 The following covergroups have been developed to prove that the test intent has been adequately met:
 * common covergroup for interrupts `hw/dv/sv/cip_lib/cip_base_env_cov.sv`: Cover interrupt value, interrupt enable, intr_test, interrupt pin
-* common covergroups for alerts `hw/dv/sv/alert_esc_agent/alert_esc_agent_cov.sv`: Cover alert handshake signaling
+* common covergroups for alerts `hw/dv/sv/alert_agent/alert_agent_cov.sv`: Cover alert handshake signaling
 * common covergroups for CSRs `hw/dv/sv/dv_base_reg/*cov.sv`: Cover lockable register fields
 * common covergroups for TL-UL accesses `hw/dv/sv/tl_agent/tl_agent_cov.sv`: Covert TL-UL A/D channel traffic
 * dma_config_cg `hw/ip/dma/dv/env/dma_env_cov.sv`: Cover the different DMA transfer configurations
@@ -91,9 +91,9 @@ Finally the scoreboard incorporates independent behavioral code for calculating 
 * Unknown checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset.
 
 ### Building and running tests
-The DMA IP has been verified using the in-house regression tool [`dvsim`](../../../../util/dvsim/README.md) for building and running tests/regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/ip/dma/dv/dma_sim_cfg.hjson -i dma_generic_smoke
+$ dvsim $REPO_TOP/hw/ip/dma/dv/dma_sim_cfg.hjson -i dma_generic_smoke
 ```
 
 ## Testplan

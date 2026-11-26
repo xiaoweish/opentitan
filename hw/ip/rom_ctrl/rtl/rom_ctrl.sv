@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 `include "prim_assert.sv"
+`include "prim_fifo_assert.svh"
 
 module rom_ctrl
   import rom_ctrl_reg_pkg::NumAlerts;
-  import prim_rom_pkg::rom_cfg_t;
+  import prim_rom_pkg::rom_cfg_req_t;
+  import prim_rom_pkg::rom_cfg_rsp_t;
 #(
   parameter                       BootRomInitFile = "",
   parameter logic [NumAlerts-1:0] AlertAsyncOn = {NumAlerts{1'b1}},
@@ -35,7 +37,8 @@ module rom_ctrl
   input  rst_ni,
 
   // ROM configuration parameters
-  input  rom_cfg_t rom_cfg_i,
+  input  rom_cfg_req_t rom_cfg_i,
+  output rom_cfg_rsp_t rom_cfg_o,
 
   input  tlul_pkg::tl_h2d_t rom_tl_i,
   output tlul_pkg::tl_d2h_t rom_tl_o,
@@ -126,21 +129,24 @@ module rom_ctrl
     // set 4 or 5 byte enables (4 for 32bit, 5 for 39bit)!
     localparam int NumBytes = (DataWidth + 7) / 8;
 
+    // ROM ctrl operates on unshared data and and accepts digest responses immediately.
     // SEC_CM: MEM.DIGEST
-    assign kmac_data_o = '{valid: kmac_rom_vld_outer,
-                           data: kmac_rom_data,
+    assign kmac_data_o = '{req_valid: kmac_rom_vld_outer,
+                           data_s0: kmac_rom_data,
+                           data_s1: '0,
                            strb: kmac_pkg::MsgStrbW'({NumBytes{1'b1}}),
-                           last: kmac_rom_last_outer};
+                           req_last: kmac_rom_last_outer,
+                           rsp_ready: 1'b1};
 
-    assign kmac_rom_rdy_outer = kmac_data_i.ready;
-    assign kmac_done = kmac_data_i.done;
-    assign kmac_digest = kmac_data_i.digest_share0[255:0] ^ kmac_data_i.digest_share1[255:0];
+    assign kmac_rom_rdy_outer = kmac_data_i.req_ready;
+    assign kmac_done = kmac_data_i.rsp_valid;
+    assign kmac_digest = kmac_data_i.digest_s0[255:0] ^ kmac_data_i.digest_s1[255:0];
     assign kmac_err = kmac_data_i.error;
 
     logic unused_kmac_digest;
     assign unused_kmac_digest = ^{
-      kmac_data_i.digest_share0[kmac_pkg::AppDigestW-1:256],
-      kmac_data_i.digest_share1[kmac_pkg::AppDigestW-1:256]
+      kmac_data_i.digest_s0[kmac_pkg::AppDigestW-1:256],
+      kmac_data_i.digest_s1[kmac_pkg::AppDigestW-1:256]
     };
 
   end : gen_kmac_scramble_enabled
@@ -160,6 +166,10 @@ module rom_ctrl
     assign unused_kmac_outputs = ^{kmac_rom_vld, kmac_rom_data, kmac_rom_last};
 
   end : gen_kmac_scramble_disabled
+
+  // A static KMAC interface has no finish response.
+  logic unused_kmac_finish_rsp;
+  assign unused_kmac_finish_rsp = kmac_data_i.rsp_finish;
 
   // TL interface ==============================================================
   // This buffer ensures that when we calculate bus_rom_prince_index by snooping on
@@ -185,6 +195,7 @@ module rom_ctrl
   tlul_adapter_sram #(
     .SramAw(RomIndexWidth),
     .SramDw(32),
+    .SramDepth(RomSizeWords),
     .Outstanding(2),
     .ByteAccess(0),
     .ErrOnWrite(1),
@@ -192,7 +203,7 @@ module rom_ctrl
     .EnableRspIntgGen(1),
     .EnableDataIntgGen(SecDisableScrambling),
     .EnableDataIntgPt(!SecDisableScrambling), // SEC_CM: BUS.INTEGRITY
-    .SecFifoPtr      (1)                      // SEC_CM: TLUL_FIFO.CTR.REDUN
+    .SecFifo(1)                               // SEC_CM: TLUL_FIFO.MEM.REDUN
   ) u_tl_adapter_rom (
     .clk_i,
     .rst_ni,
@@ -288,7 +299,8 @@ module rom_ctrl
       .rvalid_o      (rom_rvalid),
       .scr_rdata_o   (rom_scr_rdata),
       .clr_rdata_o   (rom_clr_rdata),
-      .cfg_i         (rom_cfg_i)
+      .cfg_i         (rom_cfg_i),
+      .cfg_o         (rom_cfg_o)
     );
 
   end : gen_rom_scramble_enabled
@@ -308,7 +320,8 @@ module rom_ctrl
       .addr_i   (rom_rom_index),
       .rvalid_o (rom_rvalid),
       .rdata_o  (rom_scr_rdata),
-      .cfg_i    (rom_cfg_i)
+      .cfg_i    (rom_cfg_i),
+      .cfg_o    (rom_cfg_o)
     );
 
     // There's no scrambling, so "scrambled" and "clear" rdata are equal.
@@ -556,12 +569,18 @@ module rom_ctrl
   `ASSERT_KNOWN_IF(KeymgrDataODataKnown_A, keymgr_data_o, keymgr_data_o.valid)
 
   // The valid signal for kmac_data_o should always be known when out of reset. The rest of the
-  // struct (data, strb and last) should be known whenever the valid signal is true.
-  `ASSERT_KNOWN(KmacDataOValidKnown_A, kmac_data_o.valid)
-  `ASSERT_KNOWN_IF(KmacDataODataKnown_A, kmac_data_o, kmac_data_o.valid)
+  // struct (data, strb and req_last) should be known whenever the valid signal is true.
+  `ASSERT_KNOWN(KmacDataOValidKnown_A, kmac_data_o.req_valid)
+  `ASSERT_KNOWN_IF(KmacDataODataKnown_A, kmac_data_o, kmac_data_o.req_valid)
+
+  // Check that kmac_data_o.req_last is "telling the truth": kmac_data_o.rsp_valid should drop on
+  // the cycle after the word that it decorates is transferred.
+  `ASSERT(KmacLastTrue_A,
+          kmac_data_o.req_valid && kmac_data_i.req_ready && kmac_data_o.req_last
+          |=> !kmac_data_o.req_valid)
 
   // Check that pwrmgr_data_o.good is stable when kmac_data_o.valid is asserted
-  `ASSERT(StabilityChkKmac_A, kmac_data_o.valid && $past(kmac_data_o.valid)
+  `ASSERT(StabilityChkKmac_A, kmac_data_o.req_valid && $past(kmac_data_o.req_valid)
           |-> $stable(pwrmgr_data_o.good))
 
   // Check that pwrmgr_data_o.good is stable when keymgr_data_o.valid is asserted
@@ -570,12 +589,11 @@ module rom_ctrl
 
   // Check that pwrmgr_data_o.done is never de-asserted once asserted
   `ASSERT(PwrmgrDataChk_A,
-          pwrmgr_data_o.done == prim_mubi_pkg::MuBi4True |=>
-          pwrmgr_data_o.done == prim_mubi_pkg::MuBi4True,
+          !$fell(pwrmgr_data_o.done == prim_mubi_pkg::MuBi4True),
           clk_i, !rst_ni || internal_alert)
 
   // Check that keymgr_data_o.valid is never de-asserted once asserted
-  `ASSERT(KeymgrValidChk_A, keymgr_data_o.valid |=> keymgr_data_o.valid,
+  `ASSERT(KeymgrValidChk_A, !$fell(keymgr_data_o.valid),
           clk_i, !rst_ni || internal_alert)
 
   // It should not be possible to read from the ROM unless the check has finished, implying that
@@ -606,29 +624,22 @@ module rom_ctrl
                                                     (gen_alert_tx[AlertFatalIdx].
                                                      u_alert_sender.alert_req_i))
 
-  // Alert assertions for redundant counters.
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(RspFifoWptrCheck_A,
-                                            u_tl_adapter_rom.u_rspfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_wptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(RspFifoRptrCheck_A,
-                                            u_tl_adapter_rom.u_rspfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_rptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(SramReqFifoWptrCheck_A,
-                                            u_tl_adapter_rom.u_sramreqfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_wptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(SramReqFifoRptrCheck_A,
-                                            u_tl_adapter_rom.u_sramreqfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_rptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(ReqFifoWptrCheck_A,
-                                            u_tl_adapter_rom.u_reqfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_wptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT_IN(ReqFifoRptrCheck_A,
-                                            u_tl_adapter_rom.u_reqfifo.gen_normal_fifo.
-                                            u_fifo_cnt.gen_secure_ptrs.u_rptr,
-                                            gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i)
+  // Alert assertions for the redundant fifos in the TL-UL adapter. Each fifo raises err_o if the
+  // main and shadow copies disagree. In this case, intg_error_o is set, which triggers a fatal
+  // alert.
+  `ASSERT_PRIM_FIFO_SYNC_ERROR_TRIGGERS_ALERT1_IN(
+    RspFifo,
+    u_tl_adapter_rom.gen_sec_u_rspfifo.u_rspfifo,
+    gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i
+  )
+  `ASSERT_PRIM_FIFO_SYNC_ERROR_TRIGGERS_ALERT1_IN(
+    SramReqFifo,
+    u_tl_adapter_rom.gen_sec_u_sramreqfifo.u_sramreqfifo,
+    gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i
+  )
+  `ASSERT_PRIM_FIFO_SYNC_ERROR_TRIGGERS_ALERT1_IN(
+    ReqFifo,
+    u_tl_adapter_rom.gen_sec_u_reqfifo.u_reqfifo,
+    gen_alert_tx[AlertFatalIdx].u_alert_sender.alert_req_i
+  )
 endmodule

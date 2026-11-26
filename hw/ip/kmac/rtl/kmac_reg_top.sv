@@ -61,9 +61,9 @@ module kmac_reg_top (
 
   // also check for spurious write enables
   logic reg_we_err;
-  logic [56:0] reg_we_check;
+  logic [57:0] reg_we_check;
   prim_reg_we_check #(
-    .OneHotWidth(57)
+    .OneHotWidth(58)
   ) u_prim_reg_we_check (
     .clk_i(clk_i),
     .rst_ni(rst_ni),
@@ -197,6 +197,8 @@ module kmac_reg_top (
   logic alert_test_we;
   logic alert_test_recov_operation_err_wd;
   logic alert_test_fatal_fault_err_wd;
+  logic alert_test_regwen_qs;
+  logic alert_test_regwen_wd;
   logic cfg_regwen_re;
   logic cfg_regwen_qs;
   logic cfg_shadowed_re;
@@ -225,10 +227,6 @@ module kmac_reg_top (
   logic cfg_shadowed_sideload_wd;
   logic cfg_shadowed_sideload_storage_err;
   logic cfg_shadowed_sideload_update_err;
-  logic [1:0] cfg_shadowed_entropy_mode_qs;
-  logic [1:0] cfg_shadowed_entropy_mode_wd;
-  logic cfg_shadowed_entropy_mode_storage_err;
-  logic cfg_shadowed_entropy_mode_update_err;
   logic cfg_shadowed_entropy_fast_process_qs;
   logic cfg_shadowed_entropy_fast_process_wd;
   logic cfg_shadowed_entropy_fast_process_storage_err;
@@ -237,10 +235,6 @@ module kmac_reg_top (
   logic cfg_shadowed_msg_mask_wd;
   logic cfg_shadowed_msg_mask_storage_err;
   logic cfg_shadowed_msg_mask_update_err;
-  logic cfg_shadowed_entropy_ready_qs;
-  logic cfg_shadowed_entropy_ready_wd;
-  logic cfg_shadowed_entropy_ready_storage_err;
-  logic cfg_shadowed_entropy_ready_update_err;
   logic cfg_shadowed_en_unsupported_modestrength_qs;
   logic cfg_shadowed_en_unsupported_modestrength_wd;
   logic cfg_shadowed_en_unsupported_modestrength_storage_err;
@@ -254,25 +248,40 @@ module kmac_reg_top (
   logic status_sha3_idle_qs;
   logic status_sha3_absorb_qs;
   logic status_sha3_squeeze_qs;
+  logic status_sha3_stopped_qs;
+  logic status_state_write_qs;
   logic [4:0] status_fifo_depth_qs;
   logic status_fifo_empty_qs;
   logic status_fifo_full_qs;
+  logic status_entropy_ready_qs;
+  logic status_entropy_reseeding_qs;
   logic status_alert_fatal_fault_qs;
   logic status_alert_recov_ctrl_update_err_qs;
-  logic entropy_period_we;
-  logic [9:0] entropy_period_prescaler_qs;
-  logic [9:0] entropy_period_prescaler_wd;
-  logic [15:0] entropy_period_wait_timer_qs;
-  logic [15:0] entropy_period_wait_timer_wd;
-  logic [9:0] entropy_refresh_hash_cnt_qs;
-  logic entropy_refresh_threshold_shadowed_re;
-  logic entropy_refresh_threshold_shadowed_we;
-  logic [9:0] entropy_refresh_threshold_shadowed_qs;
-  logic [9:0] entropy_refresh_threshold_shadowed_wd;
-  logic entropy_refresh_threshold_shadowed_storage_err;
-  logic entropy_refresh_threshold_shadowed_update_err;
+  logic entropy_cfg_lock_we;
+  logic entropy_cfg_lock_qs;
+  logic entropy_cfg_lock_wd;
+  logic entropy_cfg_regwen_qs;
+  logic entropy_cfg_shadowed_re;
+  logic entropy_cfg_shadowed_we;
+  logic entropy_cfg_shadowed_entropy_boot_mode_qs;
+  logic entropy_cfg_shadowed_entropy_boot_mode_wd;
+  logic entropy_cfg_shadowed_entropy_boot_mode_storage_err;
+  logic entropy_cfg_shadowed_entropy_boot_mode_update_err;
+  logic entropy_cfg_shadowed_entropy_mode_qs;
+  logic entropy_cfg_shadowed_entropy_mode_wd;
+  logic entropy_cfg_shadowed_entropy_mode_storage_err;
+  logic entropy_cfg_shadowed_entropy_mode_update_err;
+  logic entropy_cfg_shadowed_ignore_cmd_entropy_req_qs;
+  logic entropy_cfg_shadowed_ignore_cmd_entropy_req_wd;
+  logic entropy_cfg_shadowed_ignore_cmd_entropy_req_storage_err;
+  logic entropy_cfg_shadowed_ignore_cmd_entropy_req_update_err;
+  logic [9:0] entropy_cfg_shadowed_edn_mode_refresh_threshold_qs;
+  logic [9:0] entropy_cfg_shadowed_edn_mode_refresh_threshold_wd;
+  logic entropy_cfg_shadowed_edn_mode_refresh_threshold_storage_err;
+  logic entropy_cfg_shadowed_edn_mode_refresh_threshold_update_err;
   logic entropy_seed_we;
   logic [31:0] entropy_seed_wd;
+  logic [9:0] entropy_refresh_hash_cnt_qs;
   logic key_share0_0_we;
   logic [31:0] key_share0_0_wd;
   logic key_share0_1_we;
@@ -385,6 +394,7 @@ module kmac_reg_top (
   ) u_intr_state_kmac_done (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -412,6 +422,7 @@ module kmac_reg_top (
   ) u_intr_state_fifo_empty (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -439,6 +450,7 @@ module kmac_reg_top (
   ) u_intr_state_kmac_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -468,6 +480,7 @@ module kmac_reg_top (
   ) u_intr_enable_kmac_done (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -495,6 +508,7 @@ module kmac_reg_top (
   ) u_intr_enable_fifo_empty (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -522,6 +536,7 @@ module kmac_reg_top (
   ) u_intr_enable_kmac_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -596,14 +611,17 @@ module kmac_reg_top (
 
   // R[alert_test]: V(True)
   logic alert_test_qe;
-  logic [1:0] alert_test_flds_we;
+  logic [2:0] alert_test_flds_we;
   assign alert_test_qe = &alert_test_flds_we;
+  // Create REGWEN-gated WE signal
+  logic alert_test_gated_we;
+  assign alert_test_gated_we = alert_test_we && alert_test_regwen_qs;
   //   F[recov_operation_err]: 0:0
   prim_subreg_ext #(
     .DW    (1)
   ) u_alert_test_recov_operation_err (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_recov_operation_err_wd),
     .d      ('0),
     .qre    (),
@@ -619,7 +637,7 @@ module kmac_reg_top (
     .DW    (1)
   ) u_alert_test_fatal_fault_err (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_fatal_fault_err_wd),
     .d      ('0),
     .qre    (),
@@ -629,6 +647,34 @@ module kmac_reg_top (
     .qs     ()
   );
   assign reg2hw.alert_test.fatal_fault_err.qe = alert_test_qe;
+
+  //   F[regwen]: 31:31
+  prim_subreg #(
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessW0C),
+    .RESVAL  (1'h1),
+    .Mubi    (1'b0)
+  ) u_alert_test_regwen (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
+
+    // from register interface
+    .we     (alert_test_we),
+    .wd     (alert_test_regwen_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (alert_test_flds_we[2]),
+    .q      (),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (alert_test_regwen_qs)
+  );
 
 
   // R[cfg_regwen]: V(True)
@@ -648,17 +694,6 @@ module kmac_reg_top (
 
 
   // R[cfg_shadowed]: V(False)
-  logic cfg_shadowed_qe;
-  logic [10:0] cfg_shadowed_flds_we;
-  prim_flop #(
-    .Width(1),
-    .ResetValue(0)
-  ) u_cfg_shadowed0_qe (
-    .clk_i(clk_i),
-    .rst_ni(rst_ni),
-    .d_i(&cfg_shadowed_flds_we),
-    .q_o(cfg_shadowed_qe)
-  );
   // Create REGWEN-gated WE signal
   logic cfg_shadowed_gated_we;
   assign cfg_shadowed_gated_we = cfg_shadowed_we & cfg_regwen_qs;
@@ -683,7 +718,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[0]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.kmac_en.q),
     .ds     (),
 
@@ -697,7 +732,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_kmac_en_update_err),
     .err_storage (cfg_shadowed_kmac_en_storage_err)
   );
-  assign reg2hw.cfg_shadowed.kmac_en.qe = cfg_shadowed_qe;
 
   //   F[kstrength]: 3:1
   prim_subreg_shadow #(
@@ -720,7 +754,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[1]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.kstrength.q),
     .ds     (),
 
@@ -734,7 +768,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_kstrength_update_err),
     .err_storage (cfg_shadowed_kstrength_storage_err)
   );
-  assign reg2hw.cfg_shadowed.kstrength.qe = cfg_shadowed_qe;
 
   //   F[mode]: 5:4
   prim_subreg_shadow #(
@@ -757,7 +790,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[2]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.mode.q),
     .ds     (),
 
@@ -771,7 +804,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_mode_update_err),
     .err_storage (cfg_shadowed_mode_storage_err)
   );
-  assign reg2hw.cfg_shadowed.mode.qe = cfg_shadowed_qe;
 
   //   F[msg_endianness]: 8:8
   prim_subreg_shadow #(
@@ -794,7 +826,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[3]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.msg_endianness.q),
     .ds     (),
 
@@ -808,7 +840,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_msg_endianness_update_err),
     .err_storage (cfg_shadowed_msg_endianness_storage_err)
   );
-  assign reg2hw.cfg_shadowed.msg_endianness.qe = cfg_shadowed_qe;
 
   //   F[state_endianness]: 9:9
   prim_subreg_shadow #(
@@ -831,7 +862,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[4]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.state_endianness.q),
     .ds     (),
 
@@ -845,7 +876,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_state_endianness_update_err),
     .err_storage (cfg_shadowed_state_endianness_storage_err)
   );
-  assign reg2hw.cfg_shadowed.state_endianness.qe = cfg_shadowed_qe;
 
   //   F[sideload]: 12:12
   prim_subreg_shadow #(
@@ -868,7 +898,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[5]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.sideload.q),
     .ds     (),
 
@@ -882,44 +912,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_sideload_update_err),
     .err_storage (cfg_shadowed_sideload_storage_err)
   );
-  assign reg2hw.cfg_shadowed.sideload.qe = cfg_shadowed_qe;
-
-  //   F[entropy_mode]: 17:16
-  prim_subreg_shadow #(
-    .DW      (2),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (2'h0),
-    .Mubi    (1'b0)
-  ) u_cfg_shadowed_entropy_mode (
-    .clk_i   (clk_i),
-    .rst_ni  (rst_ni),
-    .rst_shadowed_ni (rst_shadowed_ni),
-
-    // from register interface
-    .re     (cfg_shadowed_re),
-    .we     (cfg_shadowed_gated_we),
-    .wd     (cfg_shadowed_entropy_mode_wd),
-
-    // from internal hardware
-    .de     (1'b0),
-    .d      ('0),
-
-    // to internal hardware
-    .qe     (cfg_shadowed_flds_we[6]),
-    .q      (reg2hw.cfg_shadowed.entropy_mode.q),
-    .ds     (),
-
-    // to register interface (read)
-    .qs     (cfg_shadowed_entropy_mode_qs),
-
-    // Shadow register phase. Relevant for hwext only.
-    .phase  (),
-
-    // Shadow register error conditions
-    .err_update  (cfg_shadowed_entropy_mode_update_err),
-    .err_storage (cfg_shadowed_entropy_mode_storage_err)
-  );
-  assign reg2hw.cfg_shadowed.entropy_mode.qe = cfg_shadowed_qe;
 
   //   F[entropy_fast_process]: 19:19
   prim_subreg_shadow #(
@@ -942,7 +934,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[7]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.entropy_fast_process.q),
     .ds     (),
 
@@ -956,7 +948,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_entropy_fast_process_update_err),
     .err_storage (cfg_shadowed_entropy_fast_process_storage_err)
   );
-  assign reg2hw.cfg_shadowed.entropy_fast_process.qe = cfg_shadowed_qe;
 
   //   F[msg_mask]: 20:20
   prim_subreg_shadow #(
@@ -979,7 +970,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[8]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.msg_mask.q),
     .ds     (),
 
@@ -993,44 +984,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_msg_mask_update_err),
     .err_storage (cfg_shadowed_msg_mask_storage_err)
   );
-  assign reg2hw.cfg_shadowed.msg_mask.qe = cfg_shadowed_qe;
-
-  //   F[entropy_ready]: 24:24
-  prim_subreg_shadow #(
-    .DW      (1),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (1'h0),
-    .Mubi    (1'b0)
-  ) u_cfg_shadowed_entropy_ready (
-    .clk_i   (clk_i),
-    .rst_ni  (rst_ni),
-    .rst_shadowed_ni (rst_shadowed_ni),
-
-    // from register interface
-    .re     (cfg_shadowed_re),
-    .we     (cfg_shadowed_gated_we),
-    .wd     (cfg_shadowed_entropy_ready_wd),
-
-    // from internal hardware
-    .de     (1'b0),
-    .d      ('0),
-
-    // to internal hardware
-    .qe     (cfg_shadowed_flds_we[9]),
-    .q      (reg2hw.cfg_shadowed.entropy_ready.q),
-    .ds     (),
-
-    // to register interface (read)
-    .qs     (cfg_shadowed_entropy_ready_qs),
-
-    // Shadow register phase. Relevant for hwext only.
-    .phase  (),
-
-    // Shadow register error conditions
-    .err_update  (cfg_shadowed_entropy_ready_update_err),
-    .err_storage (cfg_shadowed_entropy_ready_storage_err)
-  );
-  assign reg2hw.cfg_shadowed.entropy_ready.qe = cfg_shadowed_qe;
 
   //   F[en_unsupported_modestrength]: 26:26
   prim_subreg_shadow #(
@@ -1053,7 +1006,7 @@ module kmac_reg_top (
     .d      ('0),
 
     // to internal hardware
-    .qe     (cfg_shadowed_flds_we[10]),
+    .qe     (),
     .q      (reg2hw.cfg_shadowed.en_unsupported_modestrength.q),
     .ds     (),
 
@@ -1067,7 +1020,6 @@ module kmac_reg_top (
     .err_update  (cfg_shadowed_en_unsupported_modestrength_update_err),
     .err_storage (cfg_shadowed_en_unsupported_modestrength_storage_err)
   );
-  assign reg2hw.cfg_shadowed.en_unsupported_modestrength.qe = cfg_shadowed_qe;
 
 
   // R[cmd]: V(True)
@@ -1185,6 +1137,36 @@ module kmac_reg_top (
     .qs     (status_sha3_squeeze_qs)
   );
 
+  //   F[sha3_stopped]: 3:3
+  prim_subreg_ext #(
+    .DW    (1)
+  ) u_status_sha3_stopped (
+    .re     (status_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.status.sha3_stopped.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (status_sha3_stopped_qs)
+  );
+
+  //   F[state_write]: 4:4
+  prim_subreg_ext #(
+    .DW    (1)
+  ) u_status_state_write (
+    .re     (status_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.status.state_write.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (status_state_write_qs)
+  );
+
   //   F[fifo_depth]: 12:8
   prim_subreg_ext #(
     .DW    (5)
@@ -1230,7 +1212,37 @@ module kmac_reg_top (
     .qs     (status_fifo_full_qs)
   );
 
-  //   F[alert_fatal_fault]: 16:16
+  //   F[entropy_ready]: 20:20
+  prim_subreg_ext #(
+    .DW    (1)
+  ) u_status_entropy_ready (
+    .re     (status_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.status.entropy_ready.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (status_entropy_ready_qs)
+  );
+
+  //   F[entropy_reseeding]: 21:21
+  prim_subreg_ext #(
+    .DW    (1)
+  ) u_status_entropy_reseeding (
+    .re     (status_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.status.entropy_reseeding.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (status_entropy_reseeding_qs)
+  );
+
+  //   F[alert_fatal_fault]: 28:28
   prim_subreg_ext #(
     .DW    (1)
   ) u_status_alert_fatal_fault (
@@ -1245,7 +1257,7 @@ module kmac_reg_top (
     .qs     (status_alert_fatal_fault_qs)
   );
 
-  //   F[alert_recov_ctrl_update_err]: 17:17
+  //   F[alert_recov_ctrl_update_err]: 29:29
   prim_subreg_ext #(
     .DW    (1)
   ) u_status_alert_recov_ctrl_update_err (
@@ -1261,23 +1273,20 @@ module kmac_reg_top (
   );
 
 
-  // R[entropy_period]: V(False)
-  // Create REGWEN-gated WE signal
-  logic entropy_period_gated_we;
-  assign entropy_period_gated_we = entropy_period_we & cfg_regwen_qs;
-  //   F[prescaler]: 9:0
+  // R[entropy_cfg_lock]: V(False)
   prim_subreg #(
-    .DW      (10),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (10'h0),
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessW1S),
+    .RESVAL  (1'h0),
     .Mubi    (1'b0)
-  ) u_entropy_period_prescaler (
+  ) u_entropy_cfg_lock (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
-    .we     (entropy_period_gated_we),
-    .wd     (entropy_period_prescaler_wd),
+    .we     (entropy_cfg_lock_we),
+    .wd     (entropy_cfg_lock_wd),
 
     // from internal hardware
     .de     (1'b0),
@@ -1285,58 +1294,32 @@ module kmac_reg_top (
 
     // to internal hardware
     .qe     (),
-    .q      (reg2hw.entropy_period.prescaler.q),
+    .q      (reg2hw.entropy_cfg_lock.q),
     .ds     (),
 
     // to register interface (read)
-    .qs     (entropy_period_prescaler_qs)
-  );
-
-  //   F[wait_timer]: 31:16
-  prim_subreg #(
-    .DW      (16),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (16'h0),
-    .Mubi    (1'b0)
-  ) u_entropy_period_wait_timer (
-    .clk_i   (clk_i),
-    .rst_ni  (rst_ni),
-
-    // from register interface
-    .we     (entropy_period_gated_we),
-    .wd     (entropy_period_wait_timer_wd),
-
-    // from internal hardware
-    .de     (1'b0),
-    .d      ('0),
-
-    // to internal hardware
-    .qe     (),
-    .q      (reg2hw.entropy_period.wait_timer.q),
-    .ds     (),
-
-    // to register interface (read)
-    .qs     (entropy_period_wait_timer_qs)
+    .qs     (entropy_cfg_lock_qs)
   );
 
 
-  // R[entropy_refresh_hash_cnt]: V(False)
+  // R[entropy_cfg_regwen]: V(False)
   prim_subreg #(
-    .DW      (10),
+    .DW      (1),
     .SwAccess(prim_subreg_pkg::SwAccessRO),
-    .RESVAL  (10'h0),
+    .RESVAL  (1'h1),
     .Mubi    (1'b0)
-  ) u_entropy_refresh_hash_cnt (
+  ) u_entropy_cfg_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
     .wd     ('0),
 
     // from internal hardware
-    .de     (hw2reg.entropy_refresh_hash_cnt.de),
-    .d      (hw2reg.entropy_refresh_hash_cnt.d),
+    .de     (hw2reg.entropy_cfg_regwen.de),
+    .d      (hw2reg.entropy_cfg_regwen.d),
 
     // to internal hardware
     .qe     (),
@@ -1344,29 +1327,29 @@ module kmac_reg_top (
     .ds     (),
 
     // to register interface (read)
-    .qs     (entropy_refresh_hash_cnt_qs)
+    .qs     (entropy_cfg_regwen_qs)
   );
 
 
-  // R[entropy_refresh_threshold_shadowed]: V(False)
+  // R[entropy_cfg_shadowed]: V(False)
   // Create REGWEN-gated WE signal
-  logic entropy_refresh_threshold_shadowed_gated_we;
-  assign entropy_refresh_threshold_shadowed_gated_we =
-    entropy_refresh_threshold_shadowed_we & cfg_regwen_qs;
+  logic entropy_cfg_shadowed_gated_we;
+  assign entropy_cfg_shadowed_gated_we = entropy_cfg_shadowed_we & entropy_cfg_regwen_qs;
+  //   F[entropy_boot_mode]: 0:0
   prim_subreg_shadow #(
-    .DW      (10),
-    .SwAccess(prim_subreg_pkg::SwAccessRW),
-    .RESVAL  (10'h0),
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessW0C),
+    .RESVAL  (1'h1),
     .Mubi    (1'b0)
-  ) u_entropy_refresh_threshold_shadowed (
+  ) u_entropy_cfg_shadowed_entropy_boot_mode (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
     .rst_shadowed_ni (rst_shadowed_ni),
 
     // from register interface
-    .re     (entropy_refresh_threshold_shadowed_re),
-    .we     (entropy_refresh_threshold_shadowed_gated_we),
-    .wd     (entropy_refresh_threshold_shadowed_wd),
+    .re     (entropy_cfg_shadowed_re),
+    .we     (entropy_cfg_shadowed_gated_we),
+    .wd     (entropy_cfg_shadowed_entropy_boot_mode_wd),
 
     // from internal hardware
     .de     (1'b0),
@@ -1374,18 +1357,126 @@ module kmac_reg_top (
 
     // to internal hardware
     .qe     (),
-    .q      (reg2hw.entropy_refresh_threshold_shadowed.q),
+    .q      (reg2hw.entropy_cfg_shadowed.entropy_boot_mode.q),
     .ds     (),
 
     // to register interface (read)
-    .qs     (entropy_refresh_threshold_shadowed_qs),
+    .qs     (entropy_cfg_shadowed_entropy_boot_mode_qs),
 
     // Shadow register phase. Relevant for hwext only.
     .phase  (),
 
     // Shadow register error conditions
-    .err_update  (entropy_refresh_threshold_shadowed_update_err),
-    .err_storage (entropy_refresh_threshold_shadowed_storage_err)
+    .err_update  (entropy_cfg_shadowed_entropy_boot_mode_update_err),
+    .err_storage (entropy_cfg_shadowed_entropy_boot_mode_storage_err)
+  );
+
+  //   F[entropy_mode]: 1:1
+  prim_subreg_shadow #(
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessRW),
+    .RESVAL  (1'h0),
+    .Mubi    (1'b0)
+  ) u_entropy_cfg_shadowed_entropy_mode (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .rst_shadowed_ni (rst_shadowed_ni),
+
+    // from register interface
+    .re     (entropy_cfg_shadowed_re),
+    .we     (entropy_cfg_shadowed_gated_we),
+    .wd     (entropy_cfg_shadowed_entropy_mode_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (),
+    .q      (reg2hw.entropy_cfg_shadowed.entropy_mode.q),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (entropy_cfg_shadowed_entropy_mode_qs),
+
+    // Shadow register phase. Relevant for hwext only.
+    .phase  (),
+
+    // Shadow register error conditions
+    .err_update  (entropy_cfg_shadowed_entropy_mode_update_err),
+    .err_storage (entropy_cfg_shadowed_entropy_mode_storage_err)
+  );
+
+  //   F[ignore_cmd_entropy_req]: 2:2
+  prim_subreg_shadow #(
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessRW),
+    .RESVAL  (1'h0),
+    .Mubi    (1'b0)
+  ) u_entropy_cfg_shadowed_ignore_cmd_entropy_req (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .rst_shadowed_ni (rst_shadowed_ni),
+
+    // from register interface
+    .re     (entropy_cfg_shadowed_re),
+    .we     (entropy_cfg_shadowed_gated_we),
+    .wd     (entropy_cfg_shadowed_ignore_cmd_entropy_req_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (),
+    .q      (reg2hw.entropy_cfg_shadowed.ignore_cmd_entropy_req.q),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (entropy_cfg_shadowed_ignore_cmd_entropy_req_qs),
+
+    // Shadow register phase. Relevant for hwext only.
+    .phase  (),
+
+    // Shadow register error conditions
+    .err_update  (entropy_cfg_shadowed_ignore_cmd_entropy_req_update_err),
+    .err_storage (entropy_cfg_shadowed_ignore_cmd_entropy_req_storage_err)
+  );
+
+  //   F[edn_mode_refresh_threshold]: 25:16
+  prim_subreg_shadow #(
+    .DW      (10),
+    .SwAccess(prim_subreg_pkg::SwAccessRW),
+    .RESVAL  (10'h0),
+    .Mubi    (1'b0)
+  ) u_entropy_cfg_shadowed_edn_mode_refresh_threshold (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .rst_shadowed_ni (rst_shadowed_ni),
+
+    // from register interface
+    .re     (entropy_cfg_shadowed_re),
+    .we     (entropy_cfg_shadowed_gated_we),
+    .wd     (entropy_cfg_shadowed_edn_mode_refresh_threshold_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (),
+    .q      (reg2hw.entropy_cfg_shadowed.edn_mode_refresh_threshold.q),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (entropy_cfg_shadowed_edn_mode_refresh_threshold_qs),
+
+    // Shadow register phase. Relevant for hwext only.
+    .phase  (),
+
+    // Shadow register error conditions
+    .err_update  (entropy_cfg_shadowed_edn_mode_refresh_threshold_update_err),
+    .err_storage (entropy_cfg_shadowed_edn_mode_refresh_threshold_storage_err)
   );
 
 
@@ -1407,6 +1498,35 @@ module kmac_reg_top (
     .qs     ()
   );
   assign reg2hw.entropy_seed.qe = entropy_seed_qe;
+
+
+  // R[entropy_refresh_hash_cnt]: V(False)
+  prim_subreg #(
+    .DW      (10),
+    .SwAccess(prim_subreg_pkg::SwAccessRO),
+    .RESVAL  (10'h0),
+    .Mubi    (1'b0)
+  ) u_entropy_refresh_hash_cnt (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
+
+    // from register interface
+    .we     (1'b0),
+    .wd     ('0),
+
+    // from internal hardware
+    .de     (hw2reg.entropy_refresh_hash_cnt.de),
+    .d      (hw2reg.entropy_refresh_hash_cnt.d),
+
+    // to internal hardware
+    .qe     (),
+    .q      (),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (entropy_refresh_hash_cnt_qs)
+  );
 
 
   // Subregister 0 of Multireg key_share0
@@ -2189,6 +2309,7 @@ module kmac_reg_top (
   ) u_key_len (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (key_len_gated_we),
@@ -2221,6 +2342,7 @@ module kmac_reg_top (
   ) u_prefix_0 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_0_gated_we),
@@ -2253,6 +2375,7 @@ module kmac_reg_top (
   ) u_prefix_1 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_1_gated_we),
@@ -2285,6 +2408,7 @@ module kmac_reg_top (
   ) u_prefix_2 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_2_gated_we),
@@ -2317,6 +2441,7 @@ module kmac_reg_top (
   ) u_prefix_3 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_3_gated_we),
@@ -2349,6 +2474,7 @@ module kmac_reg_top (
   ) u_prefix_4 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_4_gated_we),
@@ -2381,6 +2507,7 @@ module kmac_reg_top (
   ) u_prefix_5 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_5_gated_we),
@@ -2413,6 +2540,7 @@ module kmac_reg_top (
   ) u_prefix_6 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_6_gated_we),
@@ -2445,6 +2573,7 @@ module kmac_reg_top (
   ) u_prefix_7 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_7_gated_we),
@@ -2477,6 +2606,7 @@ module kmac_reg_top (
   ) u_prefix_8 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_8_gated_we),
@@ -2509,6 +2639,7 @@ module kmac_reg_top (
   ) u_prefix_9 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_9_gated_we),
@@ -2541,6 +2672,7 @@ module kmac_reg_top (
   ) u_prefix_10 (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (prefix_10_gated_we),
@@ -2569,6 +2701,7 @@ module kmac_reg_top (
   ) u_err_code (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2589,7 +2722,7 @@ module kmac_reg_top (
 
 
 
-  logic [56:0] addr_hit;
+  logic [57:0] addr_hit;
   always_comb begin
     addr_hit[ 0] = (reg_addr == KMAC_INTR_STATE_OFFSET);
     addr_hit[ 1] = (reg_addr == KMAC_INTR_ENABLE_OFFSET);
@@ -2599,55 +2732,56 @@ module kmac_reg_top (
     addr_hit[ 5] = (reg_addr == KMAC_CFG_SHADOWED_OFFSET);
     addr_hit[ 6] = (reg_addr == KMAC_CMD_OFFSET);
     addr_hit[ 7] = (reg_addr == KMAC_STATUS_OFFSET);
-    addr_hit[ 8] = (reg_addr == KMAC_ENTROPY_PERIOD_OFFSET);
-    addr_hit[ 9] = (reg_addr == KMAC_ENTROPY_REFRESH_HASH_CNT_OFFSET);
-    addr_hit[10] = (reg_addr == KMAC_ENTROPY_REFRESH_THRESHOLD_SHADOWED_OFFSET);
+    addr_hit[ 8] = (reg_addr == KMAC_ENTROPY_CFG_LOCK_OFFSET);
+    addr_hit[ 9] = (reg_addr == KMAC_ENTROPY_CFG_REGWEN_OFFSET);
+    addr_hit[10] = (reg_addr == KMAC_ENTROPY_CFG_SHADOWED_OFFSET);
     addr_hit[11] = (reg_addr == KMAC_ENTROPY_SEED_OFFSET);
-    addr_hit[12] = (reg_addr == KMAC_KEY_SHARE0_0_OFFSET);
-    addr_hit[13] = (reg_addr == KMAC_KEY_SHARE0_1_OFFSET);
-    addr_hit[14] = (reg_addr == KMAC_KEY_SHARE0_2_OFFSET);
-    addr_hit[15] = (reg_addr == KMAC_KEY_SHARE0_3_OFFSET);
-    addr_hit[16] = (reg_addr == KMAC_KEY_SHARE0_4_OFFSET);
-    addr_hit[17] = (reg_addr == KMAC_KEY_SHARE0_5_OFFSET);
-    addr_hit[18] = (reg_addr == KMAC_KEY_SHARE0_6_OFFSET);
-    addr_hit[19] = (reg_addr == KMAC_KEY_SHARE0_7_OFFSET);
-    addr_hit[20] = (reg_addr == KMAC_KEY_SHARE0_8_OFFSET);
-    addr_hit[21] = (reg_addr == KMAC_KEY_SHARE0_9_OFFSET);
-    addr_hit[22] = (reg_addr == KMAC_KEY_SHARE0_10_OFFSET);
-    addr_hit[23] = (reg_addr == KMAC_KEY_SHARE0_11_OFFSET);
-    addr_hit[24] = (reg_addr == KMAC_KEY_SHARE0_12_OFFSET);
-    addr_hit[25] = (reg_addr == KMAC_KEY_SHARE0_13_OFFSET);
-    addr_hit[26] = (reg_addr == KMAC_KEY_SHARE0_14_OFFSET);
-    addr_hit[27] = (reg_addr == KMAC_KEY_SHARE0_15_OFFSET);
-    addr_hit[28] = (reg_addr == KMAC_KEY_SHARE1_0_OFFSET);
-    addr_hit[29] = (reg_addr == KMAC_KEY_SHARE1_1_OFFSET);
-    addr_hit[30] = (reg_addr == KMAC_KEY_SHARE1_2_OFFSET);
-    addr_hit[31] = (reg_addr == KMAC_KEY_SHARE1_3_OFFSET);
-    addr_hit[32] = (reg_addr == KMAC_KEY_SHARE1_4_OFFSET);
-    addr_hit[33] = (reg_addr == KMAC_KEY_SHARE1_5_OFFSET);
-    addr_hit[34] = (reg_addr == KMAC_KEY_SHARE1_6_OFFSET);
-    addr_hit[35] = (reg_addr == KMAC_KEY_SHARE1_7_OFFSET);
-    addr_hit[36] = (reg_addr == KMAC_KEY_SHARE1_8_OFFSET);
-    addr_hit[37] = (reg_addr == KMAC_KEY_SHARE1_9_OFFSET);
-    addr_hit[38] = (reg_addr == KMAC_KEY_SHARE1_10_OFFSET);
-    addr_hit[39] = (reg_addr == KMAC_KEY_SHARE1_11_OFFSET);
-    addr_hit[40] = (reg_addr == KMAC_KEY_SHARE1_12_OFFSET);
-    addr_hit[41] = (reg_addr == KMAC_KEY_SHARE1_13_OFFSET);
-    addr_hit[42] = (reg_addr == KMAC_KEY_SHARE1_14_OFFSET);
-    addr_hit[43] = (reg_addr == KMAC_KEY_SHARE1_15_OFFSET);
-    addr_hit[44] = (reg_addr == KMAC_KEY_LEN_OFFSET);
-    addr_hit[45] = (reg_addr == KMAC_PREFIX_0_OFFSET);
-    addr_hit[46] = (reg_addr == KMAC_PREFIX_1_OFFSET);
-    addr_hit[47] = (reg_addr == KMAC_PREFIX_2_OFFSET);
-    addr_hit[48] = (reg_addr == KMAC_PREFIX_3_OFFSET);
-    addr_hit[49] = (reg_addr == KMAC_PREFIX_4_OFFSET);
-    addr_hit[50] = (reg_addr == KMAC_PREFIX_5_OFFSET);
-    addr_hit[51] = (reg_addr == KMAC_PREFIX_6_OFFSET);
-    addr_hit[52] = (reg_addr == KMAC_PREFIX_7_OFFSET);
-    addr_hit[53] = (reg_addr == KMAC_PREFIX_8_OFFSET);
-    addr_hit[54] = (reg_addr == KMAC_PREFIX_9_OFFSET);
-    addr_hit[55] = (reg_addr == KMAC_PREFIX_10_OFFSET);
-    addr_hit[56] = (reg_addr == KMAC_ERR_CODE_OFFSET);
+    addr_hit[12] = (reg_addr == KMAC_ENTROPY_REFRESH_HASH_CNT_OFFSET);
+    addr_hit[13] = (reg_addr == KMAC_KEY_SHARE0_0_OFFSET);
+    addr_hit[14] = (reg_addr == KMAC_KEY_SHARE0_1_OFFSET);
+    addr_hit[15] = (reg_addr == KMAC_KEY_SHARE0_2_OFFSET);
+    addr_hit[16] = (reg_addr == KMAC_KEY_SHARE0_3_OFFSET);
+    addr_hit[17] = (reg_addr == KMAC_KEY_SHARE0_4_OFFSET);
+    addr_hit[18] = (reg_addr == KMAC_KEY_SHARE0_5_OFFSET);
+    addr_hit[19] = (reg_addr == KMAC_KEY_SHARE0_6_OFFSET);
+    addr_hit[20] = (reg_addr == KMAC_KEY_SHARE0_7_OFFSET);
+    addr_hit[21] = (reg_addr == KMAC_KEY_SHARE0_8_OFFSET);
+    addr_hit[22] = (reg_addr == KMAC_KEY_SHARE0_9_OFFSET);
+    addr_hit[23] = (reg_addr == KMAC_KEY_SHARE0_10_OFFSET);
+    addr_hit[24] = (reg_addr == KMAC_KEY_SHARE0_11_OFFSET);
+    addr_hit[25] = (reg_addr == KMAC_KEY_SHARE0_12_OFFSET);
+    addr_hit[26] = (reg_addr == KMAC_KEY_SHARE0_13_OFFSET);
+    addr_hit[27] = (reg_addr == KMAC_KEY_SHARE0_14_OFFSET);
+    addr_hit[28] = (reg_addr == KMAC_KEY_SHARE0_15_OFFSET);
+    addr_hit[29] = (reg_addr == KMAC_KEY_SHARE1_0_OFFSET);
+    addr_hit[30] = (reg_addr == KMAC_KEY_SHARE1_1_OFFSET);
+    addr_hit[31] = (reg_addr == KMAC_KEY_SHARE1_2_OFFSET);
+    addr_hit[32] = (reg_addr == KMAC_KEY_SHARE1_3_OFFSET);
+    addr_hit[33] = (reg_addr == KMAC_KEY_SHARE1_4_OFFSET);
+    addr_hit[34] = (reg_addr == KMAC_KEY_SHARE1_5_OFFSET);
+    addr_hit[35] = (reg_addr == KMAC_KEY_SHARE1_6_OFFSET);
+    addr_hit[36] = (reg_addr == KMAC_KEY_SHARE1_7_OFFSET);
+    addr_hit[37] = (reg_addr == KMAC_KEY_SHARE1_8_OFFSET);
+    addr_hit[38] = (reg_addr == KMAC_KEY_SHARE1_9_OFFSET);
+    addr_hit[39] = (reg_addr == KMAC_KEY_SHARE1_10_OFFSET);
+    addr_hit[40] = (reg_addr == KMAC_KEY_SHARE1_11_OFFSET);
+    addr_hit[41] = (reg_addr == KMAC_KEY_SHARE1_12_OFFSET);
+    addr_hit[42] = (reg_addr == KMAC_KEY_SHARE1_13_OFFSET);
+    addr_hit[43] = (reg_addr == KMAC_KEY_SHARE1_14_OFFSET);
+    addr_hit[44] = (reg_addr == KMAC_KEY_SHARE1_15_OFFSET);
+    addr_hit[45] = (reg_addr == KMAC_KEY_LEN_OFFSET);
+    addr_hit[46] = (reg_addr == KMAC_PREFIX_0_OFFSET);
+    addr_hit[47] = (reg_addr == KMAC_PREFIX_1_OFFSET);
+    addr_hit[48] = (reg_addr == KMAC_PREFIX_2_OFFSET);
+    addr_hit[49] = (reg_addr == KMAC_PREFIX_3_OFFSET);
+    addr_hit[50] = (reg_addr == KMAC_PREFIX_4_OFFSET);
+    addr_hit[51] = (reg_addr == KMAC_PREFIX_5_OFFSET);
+    addr_hit[52] = (reg_addr == KMAC_PREFIX_6_OFFSET);
+    addr_hit[53] = (reg_addr == KMAC_PREFIX_7_OFFSET);
+    addr_hit[54] = (reg_addr == KMAC_PREFIX_8_OFFSET);
+    addr_hit[55] = (reg_addr == KMAC_PREFIX_9_OFFSET);
+    addr_hit[56] = (reg_addr == KMAC_PREFIX_10_OFFSET);
+    addr_hit[57] = (reg_addr == KMAC_ERR_CODE_OFFSET);
   end
 
   assign addrmiss = (reg_re || reg_we) ? ~|addr_hit : 1'b0 ;
@@ -2711,7 +2845,8 @@ module kmac_reg_top (
                (addr_hit[53] & (|(KMAC_PERMIT[53] & ~reg_be))) |
                (addr_hit[54] & (|(KMAC_PERMIT[54] & ~reg_be))) |
                (addr_hit[55] & (|(KMAC_PERMIT[55] & ~reg_be))) |
-               (addr_hit[56] & (|(KMAC_PERMIT[56] & ~reg_be)))));
+               (addr_hit[56] & (|(KMAC_PERMIT[56] & ~reg_be))) |
+               (addr_hit[57] & (|(KMAC_PERMIT[57] & ~reg_be)))));
   end
 
   // Generate write-enables
@@ -2739,6 +2874,8 @@ module kmac_reg_top (
   assign alert_test_recov_operation_err_wd = reg_wdata[0];
 
   assign alert_test_fatal_fault_err_wd = reg_wdata[1];
+
+  assign alert_test_regwen_wd = reg_wdata[31];
   assign cfg_regwen_re = addr_hit[4] & reg_re & !reg_error;
   assign cfg_shadowed_re = addr_hit[5] & reg_re & !reg_error;
   assign cfg_shadowed_we = addr_hit[5] & reg_we & !reg_error;
@@ -2755,13 +2892,9 @@ module kmac_reg_top (
 
   assign cfg_shadowed_sideload_wd = reg_wdata[12];
 
-  assign cfg_shadowed_entropy_mode_wd = reg_wdata[17:16];
-
   assign cfg_shadowed_entropy_fast_process_wd = reg_wdata[19];
 
   assign cfg_shadowed_msg_mask_wd = reg_wdata[20];
-
-  assign cfg_shadowed_entropy_ready_wd = reg_wdata[24];
 
   assign cfg_shadowed_en_unsupported_modestrength_wd = reg_wdata[26];
   assign cmd_we = addr_hit[6] & reg_we & !reg_error;
@@ -2774,148 +2907,152 @@ module kmac_reg_top (
 
   assign cmd_err_processed_wd = reg_wdata[10];
   assign status_re = addr_hit[7] & reg_re & !reg_error;
-  assign entropy_period_we = addr_hit[8] & reg_we & !reg_error;
+  assign entropy_cfg_lock_we = addr_hit[8] & reg_we & !reg_error;
 
-  assign entropy_period_prescaler_wd = reg_wdata[9:0];
+  assign entropy_cfg_lock_wd = reg_wdata[0];
+  assign entropy_cfg_shadowed_re = addr_hit[10] & reg_re & !reg_error;
+  assign entropy_cfg_shadowed_we = addr_hit[10] & reg_we & !reg_error;
 
-  assign entropy_period_wait_timer_wd = reg_wdata[31:16];
-  assign entropy_refresh_threshold_shadowed_re = addr_hit[10] & reg_re & !reg_error;
-  assign entropy_refresh_threshold_shadowed_we = addr_hit[10] & reg_we & !reg_error;
+  assign entropy_cfg_shadowed_entropy_boot_mode_wd = reg_wdata[0];
 
-  assign entropy_refresh_threshold_shadowed_wd = reg_wdata[9:0];
+  assign entropy_cfg_shadowed_entropy_mode_wd = reg_wdata[1];
+
+  assign entropy_cfg_shadowed_ignore_cmd_entropy_req_wd = reg_wdata[2];
+
+  assign entropy_cfg_shadowed_edn_mode_refresh_threshold_wd = reg_wdata[25:16];
   assign entropy_seed_we = addr_hit[11] & reg_we & !reg_error;
 
   assign entropy_seed_wd = reg_wdata[31:0];
-  assign key_share0_0_we = addr_hit[12] & reg_we & !reg_error;
+  assign key_share0_0_we = addr_hit[13] & reg_we & !reg_error;
 
   assign key_share0_0_wd = reg_wdata[31:0];
-  assign key_share0_1_we = addr_hit[13] & reg_we & !reg_error;
+  assign key_share0_1_we = addr_hit[14] & reg_we & !reg_error;
 
   assign key_share0_1_wd = reg_wdata[31:0];
-  assign key_share0_2_we = addr_hit[14] & reg_we & !reg_error;
+  assign key_share0_2_we = addr_hit[15] & reg_we & !reg_error;
 
   assign key_share0_2_wd = reg_wdata[31:0];
-  assign key_share0_3_we = addr_hit[15] & reg_we & !reg_error;
+  assign key_share0_3_we = addr_hit[16] & reg_we & !reg_error;
 
   assign key_share0_3_wd = reg_wdata[31:0];
-  assign key_share0_4_we = addr_hit[16] & reg_we & !reg_error;
+  assign key_share0_4_we = addr_hit[17] & reg_we & !reg_error;
 
   assign key_share0_4_wd = reg_wdata[31:0];
-  assign key_share0_5_we = addr_hit[17] & reg_we & !reg_error;
+  assign key_share0_5_we = addr_hit[18] & reg_we & !reg_error;
 
   assign key_share0_5_wd = reg_wdata[31:0];
-  assign key_share0_6_we = addr_hit[18] & reg_we & !reg_error;
+  assign key_share0_6_we = addr_hit[19] & reg_we & !reg_error;
 
   assign key_share0_6_wd = reg_wdata[31:0];
-  assign key_share0_7_we = addr_hit[19] & reg_we & !reg_error;
+  assign key_share0_7_we = addr_hit[20] & reg_we & !reg_error;
 
   assign key_share0_7_wd = reg_wdata[31:0];
-  assign key_share0_8_we = addr_hit[20] & reg_we & !reg_error;
+  assign key_share0_8_we = addr_hit[21] & reg_we & !reg_error;
 
   assign key_share0_8_wd = reg_wdata[31:0];
-  assign key_share0_9_we = addr_hit[21] & reg_we & !reg_error;
+  assign key_share0_9_we = addr_hit[22] & reg_we & !reg_error;
 
   assign key_share0_9_wd = reg_wdata[31:0];
-  assign key_share0_10_we = addr_hit[22] & reg_we & !reg_error;
+  assign key_share0_10_we = addr_hit[23] & reg_we & !reg_error;
 
   assign key_share0_10_wd = reg_wdata[31:0];
-  assign key_share0_11_we = addr_hit[23] & reg_we & !reg_error;
+  assign key_share0_11_we = addr_hit[24] & reg_we & !reg_error;
 
   assign key_share0_11_wd = reg_wdata[31:0];
-  assign key_share0_12_we = addr_hit[24] & reg_we & !reg_error;
+  assign key_share0_12_we = addr_hit[25] & reg_we & !reg_error;
 
   assign key_share0_12_wd = reg_wdata[31:0];
-  assign key_share0_13_we = addr_hit[25] & reg_we & !reg_error;
+  assign key_share0_13_we = addr_hit[26] & reg_we & !reg_error;
 
   assign key_share0_13_wd = reg_wdata[31:0];
-  assign key_share0_14_we = addr_hit[26] & reg_we & !reg_error;
+  assign key_share0_14_we = addr_hit[27] & reg_we & !reg_error;
 
   assign key_share0_14_wd = reg_wdata[31:0];
-  assign key_share0_15_we = addr_hit[27] & reg_we & !reg_error;
+  assign key_share0_15_we = addr_hit[28] & reg_we & !reg_error;
 
   assign key_share0_15_wd = reg_wdata[31:0];
-  assign key_share1_0_we = addr_hit[28] & reg_we & !reg_error;
+  assign key_share1_0_we = addr_hit[29] & reg_we & !reg_error;
 
   assign key_share1_0_wd = reg_wdata[31:0];
-  assign key_share1_1_we = addr_hit[29] & reg_we & !reg_error;
+  assign key_share1_1_we = addr_hit[30] & reg_we & !reg_error;
 
   assign key_share1_1_wd = reg_wdata[31:0];
-  assign key_share1_2_we = addr_hit[30] & reg_we & !reg_error;
+  assign key_share1_2_we = addr_hit[31] & reg_we & !reg_error;
 
   assign key_share1_2_wd = reg_wdata[31:0];
-  assign key_share1_3_we = addr_hit[31] & reg_we & !reg_error;
+  assign key_share1_3_we = addr_hit[32] & reg_we & !reg_error;
 
   assign key_share1_3_wd = reg_wdata[31:0];
-  assign key_share1_4_we = addr_hit[32] & reg_we & !reg_error;
+  assign key_share1_4_we = addr_hit[33] & reg_we & !reg_error;
 
   assign key_share1_4_wd = reg_wdata[31:0];
-  assign key_share1_5_we = addr_hit[33] & reg_we & !reg_error;
+  assign key_share1_5_we = addr_hit[34] & reg_we & !reg_error;
 
   assign key_share1_5_wd = reg_wdata[31:0];
-  assign key_share1_6_we = addr_hit[34] & reg_we & !reg_error;
+  assign key_share1_6_we = addr_hit[35] & reg_we & !reg_error;
 
   assign key_share1_6_wd = reg_wdata[31:0];
-  assign key_share1_7_we = addr_hit[35] & reg_we & !reg_error;
+  assign key_share1_7_we = addr_hit[36] & reg_we & !reg_error;
 
   assign key_share1_7_wd = reg_wdata[31:0];
-  assign key_share1_8_we = addr_hit[36] & reg_we & !reg_error;
+  assign key_share1_8_we = addr_hit[37] & reg_we & !reg_error;
 
   assign key_share1_8_wd = reg_wdata[31:0];
-  assign key_share1_9_we = addr_hit[37] & reg_we & !reg_error;
+  assign key_share1_9_we = addr_hit[38] & reg_we & !reg_error;
 
   assign key_share1_9_wd = reg_wdata[31:0];
-  assign key_share1_10_we = addr_hit[38] & reg_we & !reg_error;
+  assign key_share1_10_we = addr_hit[39] & reg_we & !reg_error;
 
   assign key_share1_10_wd = reg_wdata[31:0];
-  assign key_share1_11_we = addr_hit[39] & reg_we & !reg_error;
+  assign key_share1_11_we = addr_hit[40] & reg_we & !reg_error;
 
   assign key_share1_11_wd = reg_wdata[31:0];
-  assign key_share1_12_we = addr_hit[40] & reg_we & !reg_error;
+  assign key_share1_12_we = addr_hit[41] & reg_we & !reg_error;
 
   assign key_share1_12_wd = reg_wdata[31:0];
-  assign key_share1_13_we = addr_hit[41] & reg_we & !reg_error;
+  assign key_share1_13_we = addr_hit[42] & reg_we & !reg_error;
 
   assign key_share1_13_wd = reg_wdata[31:0];
-  assign key_share1_14_we = addr_hit[42] & reg_we & !reg_error;
+  assign key_share1_14_we = addr_hit[43] & reg_we & !reg_error;
 
   assign key_share1_14_wd = reg_wdata[31:0];
-  assign key_share1_15_we = addr_hit[43] & reg_we & !reg_error;
+  assign key_share1_15_we = addr_hit[44] & reg_we & !reg_error;
 
   assign key_share1_15_wd = reg_wdata[31:0];
-  assign key_len_we = addr_hit[44] & reg_we & !reg_error;
+  assign key_len_we = addr_hit[45] & reg_we & !reg_error;
 
   assign key_len_wd = reg_wdata[2:0];
-  assign prefix_0_we = addr_hit[45] & reg_we & !reg_error;
+  assign prefix_0_we = addr_hit[46] & reg_we & !reg_error;
 
   assign prefix_0_wd = reg_wdata[31:0];
-  assign prefix_1_we = addr_hit[46] & reg_we & !reg_error;
+  assign prefix_1_we = addr_hit[47] & reg_we & !reg_error;
 
   assign prefix_1_wd = reg_wdata[31:0];
-  assign prefix_2_we = addr_hit[47] & reg_we & !reg_error;
+  assign prefix_2_we = addr_hit[48] & reg_we & !reg_error;
 
   assign prefix_2_wd = reg_wdata[31:0];
-  assign prefix_3_we = addr_hit[48] & reg_we & !reg_error;
+  assign prefix_3_we = addr_hit[49] & reg_we & !reg_error;
 
   assign prefix_3_wd = reg_wdata[31:0];
-  assign prefix_4_we = addr_hit[49] & reg_we & !reg_error;
+  assign prefix_4_we = addr_hit[50] & reg_we & !reg_error;
 
   assign prefix_4_wd = reg_wdata[31:0];
-  assign prefix_5_we = addr_hit[50] & reg_we & !reg_error;
+  assign prefix_5_we = addr_hit[51] & reg_we & !reg_error;
 
   assign prefix_5_wd = reg_wdata[31:0];
-  assign prefix_6_we = addr_hit[51] & reg_we & !reg_error;
+  assign prefix_6_we = addr_hit[52] & reg_we & !reg_error;
 
   assign prefix_6_wd = reg_wdata[31:0];
-  assign prefix_7_we = addr_hit[52] & reg_we & !reg_error;
+  assign prefix_7_we = addr_hit[53] & reg_we & !reg_error;
 
   assign prefix_7_wd = reg_wdata[31:0];
-  assign prefix_8_we = addr_hit[53] & reg_we & !reg_error;
+  assign prefix_8_we = addr_hit[54] & reg_we & !reg_error;
 
   assign prefix_8_wd = reg_wdata[31:0];
-  assign prefix_9_we = addr_hit[54] & reg_we & !reg_error;
+  assign prefix_9_we = addr_hit[55] & reg_we & !reg_error;
 
   assign prefix_9_wd = reg_wdata[31:0];
-  assign prefix_10_we = addr_hit[55] & reg_we & !reg_error;
+  assign prefix_10_we = addr_hit[56] & reg_we & !reg_error;
 
   assign prefix_10_wd = reg_wdata[31:0];
 
@@ -2929,55 +3066,56 @@ module kmac_reg_top (
     reg_we_check[5] = cfg_shadowed_gated_we;
     reg_we_check[6] = cmd_we;
     reg_we_check[7] = 1'b0;
-    reg_we_check[8] = entropy_period_gated_we;
+    reg_we_check[8] = entropy_cfg_lock_we;
     reg_we_check[9] = 1'b0;
-    reg_we_check[10] = entropy_refresh_threshold_shadowed_gated_we;
+    reg_we_check[10] = entropy_cfg_shadowed_gated_we;
     reg_we_check[11] = entropy_seed_we;
-    reg_we_check[12] = key_share0_0_gated_we;
-    reg_we_check[13] = key_share0_1_gated_we;
-    reg_we_check[14] = key_share0_2_gated_we;
-    reg_we_check[15] = key_share0_3_gated_we;
-    reg_we_check[16] = key_share0_4_gated_we;
-    reg_we_check[17] = key_share0_5_gated_we;
-    reg_we_check[18] = key_share0_6_gated_we;
-    reg_we_check[19] = key_share0_7_gated_we;
-    reg_we_check[20] = key_share0_8_gated_we;
-    reg_we_check[21] = key_share0_9_gated_we;
-    reg_we_check[22] = key_share0_10_gated_we;
-    reg_we_check[23] = key_share0_11_gated_we;
-    reg_we_check[24] = key_share0_12_gated_we;
-    reg_we_check[25] = key_share0_13_gated_we;
-    reg_we_check[26] = key_share0_14_gated_we;
-    reg_we_check[27] = key_share0_15_gated_we;
-    reg_we_check[28] = key_share1_0_gated_we;
-    reg_we_check[29] = key_share1_1_gated_we;
-    reg_we_check[30] = key_share1_2_gated_we;
-    reg_we_check[31] = key_share1_3_gated_we;
-    reg_we_check[32] = key_share1_4_gated_we;
-    reg_we_check[33] = key_share1_5_gated_we;
-    reg_we_check[34] = key_share1_6_gated_we;
-    reg_we_check[35] = key_share1_7_gated_we;
-    reg_we_check[36] = key_share1_8_gated_we;
-    reg_we_check[37] = key_share1_9_gated_we;
-    reg_we_check[38] = key_share1_10_gated_we;
-    reg_we_check[39] = key_share1_11_gated_we;
-    reg_we_check[40] = key_share1_12_gated_we;
-    reg_we_check[41] = key_share1_13_gated_we;
-    reg_we_check[42] = key_share1_14_gated_we;
-    reg_we_check[43] = key_share1_15_gated_we;
-    reg_we_check[44] = key_len_gated_we;
-    reg_we_check[45] = prefix_0_gated_we;
-    reg_we_check[46] = prefix_1_gated_we;
-    reg_we_check[47] = prefix_2_gated_we;
-    reg_we_check[48] = prefix_3_gated_we;
-    reg_we_check[49] = prefix_4_gated_we;
-    reg_we_check[50] = prefix_5_gated_we;
-    reg_we_check[51] = prefix_6_gated_we;
-    reg_we_check[52] = prefix_7_gated_we;
-    reg_we_check[53] = prefix_8_gated_we;
-    reg_we_check[54] = prefix_9_gated_we;
-    reg_we_check[55] = prefix_10_gated_we;
-    reg_we_check[56] = 1'b0;
+    reg_we_check[12] = 1'b0;
+    reg_we_check[13] = key_share0_0_gated_we;
+    reg_we_check[14] = key_share0_1_gated_we;
+    reg_we_check[15] = key_share0_2_gated_we;
+    reg_we_check[16] = key_share0_3_gated_we;
+    reg_we_check[17] = key_share0_4_gated_we;
+    reg_we_check[18] = key_share0_5_gated_we;
+    reg_we_check[19] = key_share0_6_gated_we;
+    reg_we_check[20] = key_share0_7_gated_we;
+    reg_we_check[21] = key_share0_8_gated_we;
+    reg_we_check[22] = key_share0_9_gated_we;
+    reg_we_check[23] = key_share0_10_gated_we;
+    reg_we_check[24] = key_share0_11_gated_we;
+    reg_we_check[25] = key_share0_12_gated_we;
+    reg_we_check[26] = key_share0_13_gated_we;
+    reg_we_check[27] = key_share0_14_gated_we;
+    reg_we_check[28] = key_share0_15_gated_we;
+    reg_we_check[29] = key_share1_0_gated_we;
+    reg_we_check[30] = key_share1_1_gated_we;
+    reg_we_check[31] = key_share1_2_gated_we;
+    reg_we_check[32] = key_share1_3_gated_we;
+    reg_we_check[33] = key_share1_4_gated_we;
+    reg_we_check[34] = key_share1_5_gated_we;
+    reg_we_check[35] = key_share1_6_gated_we;
+    reg_we_check[36] = key_share1_7_gated_we;
+    reg_we_check[37] = key_share1_8_gated_we;
+    reg_we_check[38] = key_share1_9_gated_we;
+    reg_we_check[39] = key_share1_10_gated_we;
+    reg_we_check[40] = key_share1_11_gated_we;
+    reg_we_check[41] = key_share1_12_gated_we;
+    reg_we_check[42] = key_share1_13_gated_we;
+    reg_we_check[43] = key_share1_14_gated_we;
+    reg_we_check[44] = key_share1_15_gated_we;
+    reg_we_check[45] = key_len_gated_we;
+    reg_we_check[46] = prefix_0_gated_we;
+    reg_we_check[47] = prefix_1_gated_we;
+    reg_we_check[48] = prefix_2_gated_we;
+    reg_we_check[49] = prefix_3_gated_we;
+    reg_we_check[50] = prefix_4_gated_we;
+    reg_we_check[51] = prefix_5_gated_we;
+    reg_we_check[52] = prefix_6_gated_we;
+    reg_we_check[53] = prefix_7_gated_we;
+    reg_we_check[54] = prefix_8_gated_we;
+    reg_we_check[55] = prefix_9_gated_we;
+    reg_we_check[56] = prefix_10_gated_we;
+    reg_we_check[57] = 1'b0;
   end
 
   // Read data return
@@ -3005,6 +3143,7 @@ module kmac_reg_top (
       addr_hit[3]: begin
         reg_rdata_next[0] = '0;
         reg_rdata_next[1] = '0;
+        reg_rdata_next[31] = alert_test_regwen_qs;
       end
 
       addr_hit[4]: begin
@@ -3018,10 +3157,8 @@ module kmac_reg_top (
         reg_rdata_next[8] = cfg_shadowed_msg_endianness_qs;
         reg_rdata_next[9] = cfg_shadowed_state_endianness_qs;
         reg_rdata_next[12] = cfg_shadowed_sideload_qs;
-        reg_rdata_next[17:16] = cfg_shadowed_entropy_mode_qs;
         reg_rdata_next[19] = cfg_shadowed_entropy_fast_process_qs;
         reg_rdata_next[20] = cfg_shadowed_msg_mask_qs;
-        reg_rdata_next[24] = cfg_shadowed_entropy_ready_qs;
         reg_rdata_next[26] = cfg_shadowed_en_unsupported_modestrength_qs;
       end
 
@@ -3036,24 +3173,30 @@ module kmac_reg_top (
         reg_rdata_next[0] = status_sha3_idle_qs;
         reg_rdata_next[1] = status_sha3_absorb_qs;
         reg_rdata_next[2] = status_sha3_squeeze_qs;
+        reg_rdata_next[3] = status_sha3_stopped_qs;
+        reg_rdata_next[4] = status_state_write_qs;
         reg_rdata_next[12:8] = status_fifo_depth_qs;
         reg_rdata_next[14] = status_fifo_empty_qs;
         reg_rdata_next[15] = status_fifo_full_qs;
-        reg_rdata_next[16] = status_alert_fatal_fault_qs;
-        reg_rdata_next[17] = status_alert_recov_ctrl_update_err_qs;
+        reg_rdata_next[20] = status_entropy_ready_qs;
+        reg_rdata_next[21] = status_entropy_reseeding_qs;
+        reg_rdata_next[28] = status_alert_fatal_fault_qs;
+        reg_rdata_next[29] = status_alert_recov_ctrl_update_err_qs;
       end
 
       addr_hit[8]: begin
-        reg_rdata_next[9:0] = entropy_period_prescaler_qs;
-        reg_rdata_next[31:16] = entropy_period_wait_timer_qs;
+        reg_rdata_next[0] = entropy_cfg_lock_qs;
       end
 
       addr_hit[9]: begin
-        reg_rdata_next[9:0] = entropy_refresh_hash_cnt_qs;
+        reg_rdata_next[0] = entropy_cfg_regwen_qs;
       end
 
       addr_hit[10]: begin
-        reg_rdata_next[9:0] = entropy_refresh_threshold_shadowed_qs;
+        reg_rdata_next[0] = entropy_cfg_shadowed_entropy_boot_mode_qs;
+        reg_rdata_next[1] = entropy_cfg_shadowed_entropy_mode_qs;
+        reg_rdata_next[2] = entropy_cfg_shadowed_ignore_cmd_entropy_req_qs;
+        reg_rdata_next[25:16] = entropy_cfg_shadowed_edn_mode_refresh_threshold_qs;
       end
 
       addr_hit[11]: begin
@@ -3061,7 +3204,7 @@ module kmac_reg_top (
       end
 
       addr_hit[12]: begin
-        reg_rdata_next[31:0] = '0;
+        reg_rdata_next[9:0] = entropy_refresh_hash_cnt_qs;
       end
 
       addr_hit[13]: begin
@@ -3189,54 +3332,58 @@ module kmac_reg_top (
       end
 
       addr_hit[44]: begin
-        reg_rdata_next[2:0] = '0;
+        reg_rdata_next[31:0] = '0;
       end
 
       addr_hit[45]: begin
-        reg_rdata_next[31:0] = prefix_0_qs;
+        reg_rdata_next[2:0] = '0;
       end
 
       addr_hit[46]: begin
-        reg_rdata_next[31:0] = prefix_1_qs;
+        reg_rdata_next[31:0] = prefix_0_qs;
       end
 
       addr_hit[47]: begin
-        reg_rdata_next[31:0] = prefix_2_qs;
+        reg_rdata_next[31:0] = prefix_1_qs;
       end
 
       addr_hit[48]: begin
-        reg_rdata_next[31:0] = prefix_3_qs;
+        reg_rdata_next[31:0] = prefix_2_qs;
       end
 
       addr_hit[49]: begin
-        reg_rdata_next[31:0] = prefix_4_qs;
+        reg_rdata_next[31:0] = prefix_3_qs;
       end
 
       addr_hit[50]: begin
-        reg_rdata_next[31:0] = prefix_5_qs;
+        reg_rdata_next[31:0] = prefix_4_qs;
       end
 
       addr_hit[51]: begin
-        reg_rdata_next[31:0] = prefix_6_qs;
+        reg_rdata_next[31:0] = prefix_5_qs;
       end
 
       addr_hit[52]: begin
-        reg_rdata_next[31:0] = prefix_7_qs;
+        reg_rdata_next[31:0] = prefix_6_qs;
       end
 
       addr_hit[53]: begin
-        reg_rdata_next[31:0] = prefix_8_qs;
+        reg_rdata_next[31:0] = prefix_7_qs;
       end
 
       addr_hit[54]: begin
-        reg_rdata_next[31:0] = prefix_9_qs;
+        reg_rdata_next[31:0] = prefix_8_qs;
       end
 
       addr_hit[55]: begin
-        reg_rdata_next[31:0] = prefix_10_qs;
+        reg_rdata_next[31:0] = prefix_9_qs;
       end
 
       addr_hit[56]: begin
+        reg_rdata_next[31:0] = prefix_10_qs;
+      end
+
+      addr_hit[57]: begin
         reg_rdata_next[31:0] = err_code_qs;
       end
 
@@ -3277,12 +3424,13 @@ module kmac_reg_top (
     cfg_shadowed_msg_endianness_storage_err,
     cfg_shadowed_state_endianness_storage_err,
     cfg_shadowed_sideload_storage_err,
-    cfg_shadowed_entropy_mode_storage_err,
     cfg_shadowed_entropy_fast_process_storage_err,
     cfg_shadowed_msg_mask_storage_err,
-    cfg_shadowed_entropy_ready_storage_err,
     cfg_shadowed_en_unsupported_modestrength_storage_err,
-    entropy_refresh_threshold_shadowed_storage_err
+    entropy_cfg_shadowed_entropy_boot_mode_storage_err,
+    entropy_cfg_shadowed_entropy_mode_storage_err,
+    entropy_cfg_shadowed_ignore_cmd_entropy_req_storage_err,
+    entropy_cfg_shadowed_edn_mode_refresh_threshold_storage_err
   };
   assign shadowed_update_err_o = |{
     cfg_shadowed_kmac_en_update_err,
@@ -3291,12 +3439,13 @@ module kmac_reg_top (
     cfg_shadowed_msg_endianness_update_err,
     cfg_shadowed_state_endianness_update_err,
     cfg_shadowed_sideload_update_err,
-    cfg_shadowed_entropy_mode_update_err,
     cfg_shadowed_entropy_fast_process_update_err,
     cfg_shadowed_msg_mask_update_err,
-    cfg_shadowed_entropy_ready_update_err,
     cfg_shadowed_en_unsupported_modestrength_update_err,
-    entropy_refresh_threshold_shadowed_update_err
+    entropy_cfg_shadowed_entropy_boot_mode_update_err,
+    entropy_cfg_shadowed_entropy_mode_update_err,
+    entropy_cfg_shadowed_ignore_cmd_entropy_req_update_err,
+    entropy_cfg_shadowed_edn_mode_refresh_threshold_update_err
   };
 
   // register busy

@@ -11,53 +11,52 @@
  * Instruction and data bus are 32 bit wide TileLink-UL (TL-UL).
  */
 module rv_core_ibex
+  import ibex_pkg::*;
   import rv_core_ibex_pkg::*;
   import rv_core_ibex_reg_pkg::*;
 #(
-  parameter logic [NumAlerts-1:0]   AlertAsyncOn        = {NumAlerts{1'b1}},
+  parameter logic [NumAlerts-1:0]           AlertAsyncOn                = {NumAlerts{1'b1}},
   // Number of cycles a differential skew is tolerated on the alert and escalation signal
-  parameter int unsigned            AlertSkewCycles     = 1,
-  parameter bit                     PMPEnable           = 1'b1,
-  parameter int unsigned            PMPGranularity      = 0,
-  parameter int unsigned            PMPNumRegions       = 16,
-  parameter int unsigned            MHPMCounterNum      = 10,
-  parameter int unsigned            MHPMCounterWidth    = 32,
-  parameter ibex_pkg::pmp_cfg_t     PMPRstCfg[16]       = ibex_pkg::PmpCfgRst,
-  parameter logic [33:0]            PMPRstAddr[16]      = ibex_pkg::PmpAddrRst,
-  parameter ibex_pkg::pmp_mseccfg_t PMPRstMsecCfg       = ibex_pkg::PmpMseccfgRst,
-  parameter bit                     RV32E               = 0,
-  parameter ibex_pkg::rv32m_e       RV32M               = ibex_pkg::RV32MSingleCycle,
-  parameter ibex_pkg::rv32b_e       RV32B               = ibex_pkg::RV32BOTEarlGrey,
-  parameter ibex_pkg::rv32zc_e      RV32ZC              = ibex_pkg::RV32ZcaZcbZcmp,
-  parameter ibex_pkg::regfile_e     RegFile             = ibex_pkg::RegFileFF,
-  parameter bit                     BranchTargetALU     = 1'b1,
-  parameter bit                     WritebackStage      = 1'b1,
-  parameter bit                     ICache              = 1'b1,
-  parameter bit                     ICacheECC           = 1'b1,
-  parameter bit                     ICacheScramble      = 1'b1,
-  parameter int unsigned            ICacheNWays         = 2,
-  parameter bit                     BranchPredictor     = 1'b0,
-  parameter bit                     DbgTriggerEn        = 1'b1,
-  parameter int unsigned            DbgHwBreakNum       = 4,
-  parameter bit                     SecureIbex          = 1'b1,
-  parameter int unsigned            LockstepOffset      = 1,
-  parameter ibex_pkg::lfsr_seed_t   RndCnstLfsrSeed     = ibex_pkg::RndCnstLfsrSeedDefault,
-  parameter ibex_pkg::lfsr_perm_t   RndCnstLfsrPerm     = ibex_pkg::RndCnstLfsrPermDefault,
-  parameter int unsigned            DmBaseAddr          = 32'h1A110000,
-  parameter int unsigned            DmAddrMask          = 32'h00000FFF,
-  parameter int unsigned            DmHaltAddr          = 32'h1A110800,
-  parameter int unsigned            DmExceptionAddr     = 32'h1A110808,
-  parameter bit                     PipeLine            = 1'b0,
-  parameter bit                     InstructionPipeline = 1'b0,
-  parameter logic [ibex_pkg::SCRAMBLE_KEY_W-1:0] RndCnstIbexKeyDefault =
-      ibex_pkg::RndCnstIbexKeyDefault,
-  parameter logic [ibex_pkg::SCRAMBLE_NONCE_W-1:0] RndCnstIbexNonceDefault =
-      ibex_pkg::RndCnstIbexNonceDefault,
-  parameter int unsigned                    NEscalationSeverities = 4,
-  parameter int unsigned                    WidthPingCounter      = 16,
-  parameter logic [tlul_pkg::RsvdWidth-1:0] TlulHostUserRsvdBits   = 0,
-  parameter logic [31:0]            CsrMvendorId                   = 32'b0,
-  parameter logic [31:0]            CsrMimpId                      = 32'b0
+  parameter int unsigned                    AlertSkewCycles             = 1,
+  parameter bit                             PMPEnable                   = 1'b1,
+  parameter int unsigned                    PMPGranularity              = 0,
+  parameter int unsigned                    PMPNumRegions               = 16,
+  parameter int unsigned                    MHPMCounterNum              = 10,
+  parameter int unsigned                    MHPMCounterWidth            = 32,
+  parameter pmp_cfg_t                       PMPRstCfg[PMP_MAX_REGIONS]  = PmpCfgRst,
+  parameter logic [PMP_ADDR_MSB:0]          PMPRstAddr[PMP_MAX_REGIONS] = PmpAddrRst,
+  parameter pmp_mseccfg_t                   PMPRstMsecCfg               = PmpMseccfgRst,
+  parameter bit                             RV32E                       = 0,
+  parameter rv32m_e                         RV32M                       = RV32MSingleCycle,
+  parameter rv32b_e                         RV32B                       = RV32BFull,
+  parameter rv32zc_e                        RV32ZC                      = RV32ZcaZcbZcmp,
+  parameter regfile_e                       RegFile                     = RegFileFF,
+  parameter bit                             BranchTargetALU             = 1'b1,
+  parameter bit                             WritebackStage              = 1'b1,
+  parameter bit                             ICache                      = 1'b1,
+  parameter bit                             ICacheECC                   = 1'b1,
+  parameter bit                             ICacheScramble              = 1'b1,
+  parameter int unsigned                    ICacheNWays                 = 2,
+  parameter bit                             BranchPredictor             = 1'b0,
+  parameter bit                             DbgTriggerEn                = 1'b1,
+  parameter int unsigned                    DbgHwBreakNum               = 4,
+  parameter bit                             SecureIbex                  = 1'b1,
+  parameter int unsigned                    LockstepOffset              = 1,
+  parameter lfsr_seed_t                     RndCnstLfsrSeed             = RndCnstLfsrSeedDefault,
+  parameter lfsr_perm_t                     RndCnstLfsrPerm             = RndCnstLfsrPermDefault,
+  parameter int unsigned                    DmBaseAddr                  = 32'h1A110000,
+  parameter int unsigned                    DmAddrMask                  = 32'h00000FFF,
+  parameter int unsigned                    DmHaltAddr                  = 32'h1A110800,
+  parameter int unsigned                    DmExceptionAddr             = 32'h1A110808,
+  parameter bit                             PipeLine                    = 1'b0,
+  parameter bit                             InstructionPipeline         = 1'b0,
+  parameter logic [SCRAMBLE_KEY_W-1:0]      RndCnstIbexKey              = RndCnstIbexKeyDefault,
+  parameter logic [SCRAMBLE_NONCE_W-1:0]    RndCnstIbexNonce            = RndCnstIbexNonceDefault,
+  parameter int unsigned                    NEscalationSeverities       = 4,
+  parameter int unsigned                    WidthPingCounter            = 16,
+  parameter logic [tlul_pkg::RsvdWidth-1:0] TlulHostUserRsvdBits        = 0,
+  parameter logic [31:0]                    CsrMvendorId                = 32'b0,
+  parameter logic [31:0]                    CsrMimpId                   = 32'b0
 ) (
   // Clock and Reset
   input  logic        clk_i,
@@ -71,10 +70,10 @@ module rv_core_ibex
   // Reset feedback to rstmgr
   output logic        rst_cpu_n_o,
 
-  input  prim_ram_1p_pkg::ram_1p_cfg_t                       ram_cfg_icache_tag_i,
-  output prim_ram_1p_pkg::ram_1p_cfg_rsp_t [ICacheNWays-1:0] ram_cfg_rsp_icache_tag_o,
-  input  prim_ram_1p_pkg::ram_1p_cfg_t                       ram_cfg_icache_data_i,
-  output prim_ram_1p_pkg::ram_1p_cfg_rsp_t [ICacheNWays-1:0] ram_cfg_rsp_icache_data_o,
+  input  prim_ram_1p_pkg::ram_1p_cfg_req_t [ICacheNWays-1:0] ram_cfg_icache_tag_i,
+  output prim_ram_1p_pkg::ram_1p_cfg_rsp_t [ICacheNWays-1:0] ram_cfg_icache_tag_o,
+  input  prim_ram_1p_pkg::ram_1p_cfg_req_t [ICacheNWays-1:0] ram_cfg_icache_data_i,
+  output prim_ram_1p_pkg::ram_1p_cfg_rsp_t [ICacheNWays-1:0] ram_cfg_icache_data_o,
 
   input  logic [31:0] hart_id_i,
   input  logic [31:0] boot_addr_i,
@@ -127,9 +126,6 @@ module rv_core_ibex
   input rst_otp_ni,
   output otp_ctrl_pkg::sram_otp_key_req_t icache_otp_key_o,
   input  otp_ctrl_pkg::sram_otp_key_rsp_t icache_otp_key_i,
-
-  // fpga build info
-  input [31:0] fpga_info_i,
 
   // interrupts and alerts
   input  prim_alert_pkg::alert_rx_t [NumAlerts-1:0] alert_rx_i,
@@ -186,7 +182,7 @@ module rv_core_ibex
   logic [6:0]  shadow_core_data_wdata_intg;
 
   // Lockstep interface
-  logic [3:0]  core_lockstep_cmp_en;
+  ibex_pkg::ibex_mubi_t core_lockstep_cmp_en;
 
   // Pipeline interfaces
   tl_h2d_t tl_i_ibex2fifo;
@@ -201,29 +197,37 @@ module rv_core_ibex
   logic tlul_lc_gate_core_d_error;
 
 `ifdef RVFI
-  logic        rvfi_valid;
-  logic [63:0] rvfi_order;
-  logic [31:0] rvfi_insn;
-  logic        rvfi_trap;
-  logic        rvfi_halt;
-  logic        rvfi_intr;
-  logic [ 1:0] rvfi_mode;
-  logic [ 1:0] rvfi_ixl;
-  logic [ 4:0] rvfi_rs1_addr;
-  logic [ 4:0] rvfi_rs2_addr;
-  logic [ 4:0] rvfi_rs3_addr;
-  logic [31:0] rvfi_rs1_rdata;
-  logic [31:0] rvfi_rs2_rdata;
-  logic [31:0] rvfi_rs3_rdata;
-  logic [ 4:0] rvfi_rd_addr;
-  logic [31:0] rvfi_rd_wdata;
-  logic [31:0] rvfi_pc_rdata;
-  logic [31:0] rvfi_pc_wdata;
-  logic [31:0] rvfi_mem_addr;
-  logic [ 3:0] rvfi_mem_rmask;
-  logic [ 3:0] rvfi_mem_wmask;
-  logic [31:0] rvfi_mem_rdata;
-  logic [31:0] rvfi_mem_wdata;
+  logic                   rvfi_valid;
+  logic [63:0]            rvfi_order;
+  logic [31:0]            rvfi_insn;
+  logic                   rvfi_trap;
+  logic                   rvfi_halt;
+  logic                   rvfi_intr;
+  logic [ 1:0]            rvfi_mode;
+  logic [ 1:0]            rvfi_ixl;
+  logic [ 4:0]            rvfi_rs1_addr;
+  logic [ 4:0]            rvfi_rs2_addr;
+  logic [ 4:0]            rvfi_rs3_addr;
+  logic [31:0]            rvfi_rs1_rdata;
+  logic [31:0]            rvfi_rs2_rdata;
+  logic [31:0]            rvfi_rs3_rdata;
+  logic [ 4:0]            rvfi_rd_addr;
+  logic [31:0]            rvfi_rd_wdata;
+  logic [31:0]            rvfi_pc_rdata;
+  logic [31:0]            rvfi_pc_wdata;
+  logic [31:0]            rvfi_mem_addr;
+  logic [ 3:0]            rvfi_mem_rmask;
+  logic [ 3:0]            rvfi_mem_wmask;
+  logic [31:0]            rvfi_mem_rdata;
+  logic [31:0]            rvfi_mem_wdata;
+  logic                   rvfi_ext_expanded_insn_valid;
+  logic [15:0]            rvfi_ext_expanded_insn;
+  ibex_cheriot_pkg::cap_t rvfi_rs1_rcap;
+  ibex_cheriot_pkg::cap_t rvfi_rs2_rcap;
+  ibex_cheriot_pkg::cap_t rvfi_rd_wcap;
+  logic                   rvfi_mem_is_cap;
+  ibex_cheriot_pkg::cap_t rvfi_mem_rcap;
+  ibex_cheriot_pkg::cap_t rvfi_mem_wcap;
 `endif
 
   import tlul_pkg::tl_h2d_t;
@@ -420,8 +424,17 @@ module rv_core_ibex
                                                   lc_ctrl_pkg::lc_tx_and_hi(lc_cpu_en[0],
                                                                             pwrmgr_cpu_en[0]));
 
+  prim_mubi_pkg::mubi4_t mcounteren_writable_mubi4;
+  ibex_pkg::ibex_mubi_t mcounteren_writable_ibex;
+  assign mcounteren_writable_mubi4 = prim_mubi_pkg::mubi4_t'(reg2hw.mcounteren_writable.q);
+  // Convert the mubi4 to ibex_mubi. They are both four bit, but with different encodings.
+  // SEC_CM: MCOUNTEREN_WRITABLE.CTRL.MUBI
+  assign mcounteren_writable_ibex = mcounteren_writable_mubi4 == prim_mubi_pkg::MuBi4True ?
+                                    ibex_pkg::IbexMuBiOn : ibex_pkg::IbexMuBiOff;
+
   ibex_pkg::crash_dump_t crash_dump;
   ibex_top #(
+    .BaseIsa                     ( ibex_pkg::BaseIsaRV32I   ),
     .PMPEnable                   ( PMPEnable                ),
     .PMPGranularity              ( PMPGranularity           ),
     .PMPNumRegions               ( PMPNumRegions            ),
@@ -456,12 +469,13 @@ module rv_core_ibex
     // SEC_CM: PC.CTRL_FLOW.CONSISTENCY, CTRL_FLOW.UNPREDICTABLE, CORE.DATA_REG_SW.SCA
     // SEC_CM: EXCEPTION.CTRL_FLOW.GLOBAL_ESC, EXCEPTION.CTRL_FLOW.LOCAL_ESC
     // SEC_CM: DATA_REG_SW.INTEGRITY, DATA_REG_SW.GLITCH_DETECT
+    // SEC_CM: ICACHE.MEM.ADDR_INFECTION
     .SecureIbex                  ( SecureIbex               ),
     .LockstepOffset              ( LockstepOffset           ),
     .RndCnstLfsrSeed             ( RndCnstLfsrSeed          ),
     .RndCnstLfsrPerm             ( RndCnstLfsrPerm          ),
-    .RndCnstIbexKey              ( RndCnstIbexKeyDefault    ),
-    .RndCnstIbexNonce            ( RndCnstIbexNonceDefault  ),
+    .RndCnstIbexKey              ( RndCnstIbexKey           ),
+    .RndCnstIbexNonce            ( RndCnstIbexNonce         ),
     .DmBaseAddr                  ( DmBaseAddr               ),
     .DmAddrMask                  ( DmAddrMask               ),
     .DmHaltAddr                  ( DmHaltAddr               ),
@@ -477,12 +491,15 @@ module rv_core_ibex
     .scan_rst_ni,
 
     .ram_cfg_icache_tag_i,
-    .ram_cfg_rsp_icache_tag_o,
+    .ram_cfg_icache_tag_o,
     .ram_cfg_icache_data_i,
-    .ram_cfg_rsp_icache_data_o,
+    .ram_cfg_icache_data_o,
 
     .hart_id_i,
     .boot_addr_i,
+
+    .cheriot_enable_i     (ibex_pkg::IbexMuBiOff),
+    .trvk_heap_base_addr_i('0), // Unused, CHERIoT not available
 
     .instr_req_o        (main_core_instr_req),
     .instr_gnt_i        (main_core_instr_gnt_ibex),
@@ -500,9 +517,19 @@ module rv_core_ibex
     .data_addr_o        (main_core_data_addr),
     .data_wdata_o       (main_core_data_wdata),
     .data_wdata_intg_o  (main_core_data_wdata_intg),
+    .data_tag_o         (),
     .data_rdata_i       (main_core_data_rdata),
     .data_rdata_intg_i  (main_core_data_rdata_intg),
+    .data_tag_i         ('0),
     .data_err_i         (main_core_data_err),
+
+    .trvk_revbm_req_o       (),
+    .trvk_revbm_gnt_i       ('0),
+    .trvk_revbm_rvalid_i    ('0),
+    .trvk_revbm_addr_o      (),
+    .trvk_revbm_rdata_i     ('0),
+    .trvk_revbm_rdata_intg_i('0),
+    .trvk_revbm_err_i       ('0),
 
     .irq_software_i     ( irq_software     ),
     .irq_timer_i        ( irq_timer        ),
@@ -546,22 +573,33 @@ module rv_core_ibex
     .rvfi_mem_wmask,
     .rvfi_mem_rdata,
     .rvfi_mem_wdata,
+    // CHERIoT capability RVFI signals
+    .rvfi_rs1_rcap,
+    .rvfi_rs2_rcap,
+    .rvfi_rd_wcap,
+    .rvfi_mem_is_cap,
+    .rvfi_mem_rcap,
+    .rvfi_mem_wcap,
     // Unused ports from the RVFI interface
-    .rvfi_ext_pre_mip         (),
-    .rvfi_ext_post_mip        (),
-    .rvfi_ext_nmi             (),
-    .rvfi_ext_nmi_int         (),
-    .rvfi_ext_debug_req       (),
-    .rvfi_ext_debug_mode      (),
-    .rvfi_ext_rf_wr_suppress  (),
-    .rvfi_ext_mcycle          (),
-    .rvfi_ext_mhpmcounters    (),
-    .rvfi_ext_mhpmcountersh   (),
-    .rvfi_ext_ic_scr_key_valid(),
-    .rvfi_ext_irq_valid       (),
+    .rvfi_ext_pre_mip            (),
+    .rvfi_ext_post_mip           (),
+    .rvfi_ext_nmi                (),
+    .rvfi_ext_nmi_int            (),
+    .rvfi_ext_debug_req          (),
+    .rvfi_ext_debug_mode         (),
+    .rvfi_ext_rf_wr_suppress     (),
+    .rvfi_ext_mcycle             (),
+    .rvfi_ext_mhpmcounters       (),
+    .rvfi_ext_mhpmcountersh      (),
+    .rvfi_ext_ic_scr_key_valid   (),
+    .rvfi_ext_irq_valid          (),
+    .rvfi_ext_expanded_insn_valid(),
+    .rvfi_ext_expanded_insn      (),
+    .rvfi_ext_expanded_insn_last (),
 `endif
     // SEC_CM: FETCH.CTRL.LC_GATED
     .fetch_enable_i         (fetch_enable),
+    .mcounteren_writable_i  (mcounteren_writable_ibex),
     .alert_minor_o          (alert_minor),
     .alert_major_internal_o (alert_major_internal),
     .alert_major_bus_o      (alert_major_bus),
@@ -765,6 +803,7 @@ module rv_core_ibex
     .spare_rsp_i (1'b0),
     .spare_rsp_o ());
 
+  // SEC_CM: CORED_TLUL.BUS.LC_GATED
   // Gate any pending requests on escalation
   tlul_lc_gate #(
     .Outstanding(NumOutstandingReqs),
@@ -790,6 +829,8 @@ module rv_core_ibex
     .clk_i,
     .rst_ni,
 
+    .cheriot_enable_i (ibex_pkg::IbexMuBiOff),
+
     .hart_id_i,
 
     .rvfi_valid,
@@ -814,7 +855,15 @@ module rv_core_ibex
     .rvfi_mem_rmask,
     .rvfi_mem_wmask,
     .rvfi_mem_rdata,
-    .rvfi_mem_wdata
+    .rvfi_mem_wdata,
+    .rvfi_rs1_rcap,
+    .rvfi_rs2_rcap,
+    .rvfi_rd_wcap,
+    .rvfi_mem_is_cap,
+    .rvfi_mem_rcap,
+    .rvfi_mem_wcap,
+    .rvfi_ext_expanded_insn_valid,
+    .rvfi_ext_expanded_insn
   );
 `endif
 
@@ -1000,10 +1049,7 @@ module rv_core_ibex
   logic unused_reg2hw;
   assign unused_reg2hw = |reg2hw.rnd_data.q;
 
-
-  // fpga build info hook-up
-  assign hw2reg.fpga_info.d = fpga_info_i;
-
+  // SEC_CM: TLUL_ADAPTER.LOGIC.SHADOW
   if (SecureIbex) begin : gen_tlul_lockstep
     /////////////////////////////////////////////////////
     // Shadow Core instruction and data region config. //
@@ -1086,7 +1132,8 @@ module rv_core_ibex
 
     assign unused_reg2hw_shadow = ^{reg2hw_shadow.alert_test, reg2hw_shadow.nmi_enable,
                                     reg2hw_shadow.nmi_state, reg2hw_shadow.rnd_data,
-                                    reg2hw_shadow.sw_fatal_err, reg2hw_shadow.sw_recov_err};
+                                    reg2hw_shadow.sw_fatal_err, reg2hw_shadow.sw_recov_err,
+                                    reg2hw_shadow.mcounteren_writable};
 
     /////////////////////////////////////////////////////////////////
     // Shadow Core Data Address Translation Unit and TL-UL Adapter //
@@ -1405,6 +1452,23 @@ module rv_core_ibex
   );
 
   `ASSERT_INIT(ICacheNWaysCorrect_A, ICacheNWays == ibex_pkg::IC_NUM_WAYS)
+
+  // X checks for top-level outputs
+  `ASSERT_KNOWN(RstCpuNOKnown_A, rst_cpu_n_o)
+  `ASSERT_KNOWN(RamCfgIcacheTagOKnown_A, ram_cfg_icache_tag_o)
+  `ASSERT_KNOWN(RamCfgIcacheDataOKnown_A, ram_cfg_icache_data_o)
+  `ASSERT_KNOWN(CoreiTlHAValidKnown_A, corei_tl_h_o.a_valid)
+  `ASSERT_KNOWN(CoreiTlHDReadyKnown_A, corei_tl_h_o.d_ready)
+  `ASSERT_KNOWN(CoredTlHAValidKnown_A, cored_tl_h_o.a_valid)
+  `ASSERT_KNOWN(CoredTlHDReadyKnown_A, cored_tl_h_o.d_ready)
+  `ASSERT_KNOWN(EscRxOKnown_A, esc_rx_o, clk_esc_i, !rst_esc_ni)
+  `ASSERT_KNOWN(CrashDumpOKnown_A, crash_dump_o)
+  `ASSERT_KNOWN(PwrmgrOKnown_A, pwrmgr_o)
+  `ASSERT_KNOWN(CfgTlDAReadyKnown_A, cfg_tl_d_o.a_ready)
+  `ASSERT_KNOWN(CfgTlDDValidKnown_A, cfg_tl_d_o.d_valid)
+  `ASSERT_KNOWN(EdnOKnown_A, edn_o, clk_edn_i, !rst_edn_ni)
+  `ASSERT_KNOWN(IcacheOtpKeyOKnown_A, icache_otp_key_o, clk_otp_i, !rst_otp_ni)
+  `ASSERT_KNOWN(AlertTxOKnown_A, alert_tx_o)
 
   // Assertions for CPU enable
   // Allow 2 or 3 cycles for input to enable due to synchronizers

@@ -117,6 +117,11 @@
           else:
             fsig_name = '{}.{}'.format(fsig_pfx, fld_name)
 
+        # The inregwen field is internal
+        if (not isinstance(r, MultiRegister) and sr.inregwen is not None
+                and sr.is_homogeneous(inregwen=True)):
+          fsig_name = fsig_pfx
+
         finst_names[(sr, field)] = (fsig_name, finst_name)
 
 %>
@@ -142,6 +147,14 @@ module ${mod_name}${' (' if not racl_support else ''}
   input ${clock.clock},
   input ${clock.reset},
 % endfor
+% if rb.reinit_list:
+
+  // Register reinit inputs
+% for reinit in rb.reinit_list:
+  input  ${reinit.name},
+% endfor
+
+% endif
   input  tlul_pkg::tl_h2d_t tl_i,
   output tlul_pkg::tl_d2h_t tl_o,
 % if num_wins != 0:
@@ -566,6 +579,7 @@ ${field_sig_decl(f, sig_name, r.hwext, r.shadowed, r.async_clk)}\
 <%
       r0, srs = r0_srs[r]
       reg_name = r0.name.lower()
+      fld_count = 0
 %>\
     % for sr_idx, sr in enumerate(srs):
 <%
@@ -635,6 +649,11 @@ ${reg_hdr}
       if reg.name == sr.regwen and reg.fields[0].mubi:
         we_expr = f'''{we_signal} &
           prim_mubi_pkg::mubi{reg.fields[0].bits.width()}_test_true_strict(prim_mubi_pkg::mubi{reg.fields[0].bits.width()}_t\'({sr.regwen.lower()}_qs))'''
+  elif sr.inregwen:
+    # In-register write-enable: gate by the registered value (qs) of the control
+    # field that lives within this same register.
+    inregwen_qs = f'{sr_name}_{sr.inregwen.lower()}_qs'
+    we_expr = f'{we_signal} && {inregwen_qs}'
   else:
     we_expr = we_signal
 
@@ -645,7 +664,7 @@ ${reg_hdr}
   % endif
   ## Only create this helper signal if there actually is a REGWEN gate.
   ## Otherwise the WE signal is connected directly to the register.
-  % if sr.regwen and sr.needs_we():
+  % if (sr.regwen or sr.inregwen) and sr.needs_we():
   // Create REGWEN-gated WE signal
   logic ${we_expr_regwen_gated};
 <%
@@ -660,9 +679,24 @@ ${reg_hdr}
 <%
           fld_name = field.name.lower()
           fsig_name, finst_name = finst_names[(sr, field)]
+
+          reinit = r.reinit and r.get_n_bits(["q"])
+          if isinstance(r, MultiRegister):
+            sig_idx = fld_count if r.is_homogeneous() else sr_idx
+            fsig_pfx = '{}[{}]'.format(reg_name, sig_idx)
+            reinit = reinit and (r.is_homogeneous() or fidx == 0)
+            fld_count += 1
+          else:
+            fsig_pfx = reg_name
+            reinit = reinit and fidx == 0
 %>\
         % if len(sr.fields) > 1:
   //   F[${fld_name}]: ${field.bits.msb}:${field.bits.lsb}
+        % endif
+        % if reinit:
+  // Reinit
+  assign reg2hw.${fsig_pfx}.reinit = ${r.reinit};
+
         % endif
 ${finst_gen(sr, field, finst_name, fsig_name, fidx)}
       % endfor
@@ -756,9 +790,10 @@ ${finst_gen(sr, field, finst_name, fsig_name, fidx)}
 
   % if regs_flat:
 <%
-    # We want to signal wr_err if reg_be (the byte enable signal) is true for
-    # any bytes that aren't supported by a register. That's true if a
-    # addr_hit[i] and a bit is set in reg_be but not in *_PERMIT[i].
+    # Although partial writes are possible on the bus, the registers have a single write-enable bit.
+    # As such, all fields in the target register must be completely covered by the bytes being
+    # written. If a bit is high in *_PERMIT[i], this means that the corresponding byte contributes
+    # some field in register i.
 
     wr_addr_hit = 'racl_addr_hit_write' if racl_support else 'addr_hit'
     wr_err_terms = ['({wr_addr_hit}[{idx}] & (|({mod}_PERMIT[{idx}] & ~reg_be)))'
@@ -1004,13 +1039,22 @@ ${bits.msb}\
     rst_expr = reg.async_clk[1].reset if reg.async_clk else reg_rst_expr
     re_expr = f'{clk_base_name}{reg_name}_re' if field.swaccess.allows_read() or reg.shadowed else "1'b0"
 
+    # The inregwen control field is stored inside the reg block even for registers marked as `hwext`
+    is_inregwen_ctrl = (reg.inregwen is not None and
+                         field.name == reg.inregwen)
+    field_is_ext = reg.hwext and not is_inregwen_ctrl
+
     # software inputs to field instance, write enable, read enable, write data
     if field.swaccess.allows_write():
       # We usually use the REG_we signal, but use REG_re for RC fields
       # (which get updated on a read, not a write)
       we_suffix = 're' if field.swaccess.swrd() == SwRdAccess.RC else 'we'
-      # If this is a REGWEN gated field, need to use the gated WE signal.
-      gated_suffix = '_gated' if reg.regwen else ''
+      # If this is a REGWEN gated field, need to use the gated WE signal. For
+      # an inregwen register every field is gated EXCEPT the control bit itself
+      # (which must stay writable so software can engage/release the lock).
+      gated = bool(reg.regwen) or (reg.inregwen is not None and
+                                   not is_inregwen_ctrl)
+      gated_suffix = '_gated' if gated else ''
       we_expr = f'{clk_base_name}{reg_name}{gated_suffix}_{we_suffix}'
 
       # when async, pick from the cdc handled data
@@ -1059,7 +1103,7 @@ ${bits.msb}\
     ds_expr = f'{clk_base_name}{finst_name}_ds{async_suffix}' if reg.async_clk and reg.is_hw_writable() else ''
 
 %>\
-  % if reg.hwext:       ## if hwext, instantiate prim_subreg_ext
+  % if field_is_ext:    ## if hwext (and not an inregwen control bit), instantiate prim_subreg_ext
 <%
     subreg_block = "prim_subreg_ext"
 %>\
@@ -1096,6 +1140,18 @@ ${bits.msb}\
       % if reg.async_clk and reg.shadowed:
   logic async_${finst_name}_err_update;
   logic async_${finst_name}_err_storage;
+  logic deglitched_${finst_name}_err_storage;
+
+  // flop storage error to filter combinational glitches before sending it across CDC
+  prim_flop #(
+    .Width(1),
+    .ResetValue('0)
+  ) u_${finst_name}_err_storage_deglitch (
+    .clk_i (${reg.async_clk[1].clock}),
+    .rst_ni(${reg.async_clk[1].reset}),
+    .d_i   (async_${finst_name}_err_storage),
+    .q_o   (deglitched_${finst_name}_err_storage)
+  );
 
   // storage error is persistent and can be sampled at any time
   prim_flop_2sync #(
@@ -1104,7 +1160,7 @@ ${bits.msb}\
   ) u_${finst_name}_err_storage_sync (
     .clk_i,
     .rst_ni,
-    .d_i(async_${finst_name}_err_storage),
+    .d_i(deglitched_${finst_name}_err_storage),
     .q_o(${finst_name}_storage_err)
   );
 
@@ -1134,6 +1190,13 @@ ${bits.msb}\
       % endif
       % if reg.shadowed and not reg.hwext:
     .rst_shadowed_ni (rst_shadowed_ni),
+      % endif
+      % if not reg.shadowed:
+        % if reg.reinit is None:
+    .reinit_i(1'b0),
+        % else:
+    .reinit_i(${reg.reinit}),
+        % endif
       % endif
 
     // from register interface

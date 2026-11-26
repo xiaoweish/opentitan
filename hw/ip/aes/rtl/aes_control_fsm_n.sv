@@ -36,6 +36,7 @@ module aes_control_fsm_n
   input  prs_rate_e                               prng_reseed_rate_i,
   input  logic                                    manual_operation_i,
   input  logic                                    key_touch_forces_reseed_i,
+  input  logic                                    keep_start_trigger_high_i,
   input  logic                                    ctrl_gcm_qe_i,
   output logic                                    ctrl_gcm_we_o,
   input  logic                                    ctrl_gcm_phase_i,
@@ -114,6 +115,7 @@ module aes_control_fsm_n
 
   // Trigger register
   output logic                                    start_we_o,
+  output logic                                    key_iv_data_in_clear_o,
   output logic                                    key_iv_data_in_clear_we_o,
   output logic                                    data_out_clear_we_o,
   output logic                                    prng_reseed_o,
@@ -148,6 +150,7 @@ module aes_control_fsm_n
     prng_reseed_rate_i,
     manual_operation_i,
     key_touch_forces_reseed_i,
+    keep_start_trigger_high_i,
     ctrl_gcm_qe_i,
     ctrl_gcm_phase_i,
     gcm_phase_i,
@@ -192,6 +195,7 @@ module aes_control_fsm_n
     prng_reseed_rate_i,
     manual_operation_i,
     key_touch_forces_reseed_i,
+    keep_start_trigger_high_i,
     ctrl_gcm_qe_i,
     ctrl_gcm_phase_i,
     gcm_phase_i,
@@ -243,6 +247,7 @@ module aes_control_fsm_n
   prs_rate_e                               prng_reseed_rate;
   logic                                    manual_operation;
   logic                                    key_touch_forces_reseed;
+  logic                                    keep_start_trigger_high;
   logic                                    ctrl_gcm_qe;
   logic                                    ctrl_gcm_phase;
   gcm_phase_e                              gcm_phase;
@@ -284,6 +289,7 @@ module aes_control_fsm_n
           prng_reseed_rate,
           manual_operation,
           key_touch_forces_reseed,
+          keep_start_trigger_high,
           ctrl_gcm_qe,
           ctrl_gcm_phase,
           gcm_phase_raw,
@@ -349,6 +355,7 @@ module aes_control_fsm_n
   logic                                    prng_update;
   logic                                    prng_reseed_req;
   logic                                    start_we;
+  logic                                    key_iv_data_in_clear_out_buf;
   logic                                    key_iv_data_in_clear_we;
   logic                                    data_out_clear_we;
   logic                                    prng_reseed_out_buf;
@@ -390,6 +397,7 @@ module aes_control_fsm_n
     .prng_reseed_rate_i        ( prng_reseed_rate              ),
     .manual_operation_i        ( manual_operation              ),
     .key_touch_forces_reseed_i ( key_touch_forces_reseed       ),
+    .keep_start_trigger_high_i ( keep_start_trigger_high       ),
     .ctrl_gcm_qe_i             ( ctrl_gcm_qe                   ),
     .ctrl_gcm_we_o             ( ctrl_gcm_we                   ),
     .ctrl_gcm_phase_i          ( ctrl_gcm_phase                ),
@@ -458,6 +466,7 @@ module aes_control_fsm_n
     .prng_reseed_ack_i         ( prng_reseed_ack               ),
 
     .start_we_o                ( start_we                      ),
+    .key_iv_data_in_clear_o    ( key_iv_data_in_clear_out_buf  ),
     .key_iv_data_in_clear_we_o ( key_iv_data_in_clear_we       ),
     .data_out_clear_we_o       ( data_out_clear_we             ),
     .prng_reseed_o             ( prng_reseed_out_buf           ),
@@ -512,6 +521,7 @@ module aes_control_fsm_n
     prng_update_o,
     prng_reseed_req_o,
     start_we_o,
+    key_iv_data_in_clear_o,
     key_iv_data_in_clear_we_o,
     data_out_clear_we_o,
     prng_reseed_o,
@@ -564,6 +574,7 @@ module aes_control_fsm_n
     prng_update,
     prng_reseed_req,
     start_we,
+    key_iv_data_in_clear_out_buf,
     key_iv_data_in_clear_we,
     data_out_clear_we,
     prng_reseed_out_buf,
@@ -620,6 +631,7 @@ module aes_control_fsm_n
           prng_update_o,
           prng_reseed_req_o,
           start_we_o,
+          key_iv_data_in_clear_o,
           key_iv_data_in_clear_we_o,
           data_out_clear_we_o,
           prng_reseed_o,

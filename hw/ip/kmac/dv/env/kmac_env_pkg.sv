@@ -19,7 +19,7 @@ package kmac_env_pkg;
   import kmac_app_agent_pkg::*;
   import kmac_ral_pkg::*;
   import kmac_pkg::*;
-  import keymgr_pkg::*;
+  import keymgr_dpe_pkg::*;
   import key_sideload_agent_pkg::*;
   import sec_cm_pkg::*;
 
@@ -71,10 +71,10 @@ package kmac_env_pkg;
 
   parameter uint NUM_EDN = 1;
 
-  // Earlgrey has 3 application interfaces
-  parameter uint NUM_APP_INTF = 3;
+  parameter uint NUM_APP_INTF = 4;
   parameter app_config_t APP_CFG[NUM_APP_INTF] =
-    '{kmac_pkg::AppCfgKeyMgr, kmac_pkg::AppCfgLcCtrl, kmac_pkg::AppCfgRomCtrl};
+    '{kmac_pkg::AppCfgKeyMgr, kmac_pkg::AppCfgLcCtrl,
+      kmac_pkg::AppCfgRomCtrl, kmac_pkg::AppCfgOtbn};
 
   /////////////////////////////
   // Timing Model Parameters //
@@ -108,15 +108,22 @@ package kmac_env_pkg;
     KmacStrengthLSB = 1,
     KmacStrengthMSB = 3,
     KmacModeLSB = 4,
-    KmacModeMSB = 5, KmacMsgEndian = 8,
+    KmacModeMSB = 5,
+    KmacMsgEndian = 8,
     KmacStateEndian = 9,
     KmacSideload = 12,
-    KmacEntropyModeLSB = 16,
-    KmacEntropyModeMSB = 17,
     KmacFastEntropy = 19,
-    KmacEntropyReady = 24,
     KmacErrProcessed = 25
   } kmac_cfg_e;
+
+  // ENTROPY_CFG csr bit positions
+  typedef enum int {
+    KmacEntropyBootMode = 0,
+    KmacEntropyMode = 1,
+    KmacEntropyIgnoreCmdEntropyReq = 2,
+    KmacEntropyEdnModeRefreshThresholdLSB = 16,
+    KmacEntropyEdnModeRefreshThresholdMSB = 25
+  } kmac_entropy_cfg_e;
 
   // STATUS csr bit positions
   typedef enum int {
@@ -126,15 +133,10 @@ package kmac_env_pkg;
     KmacStatusFifoDepthLSB = 8,
     KmacStatusFifoDepthMSB = 12,
     KmacStatusFifoEmpty = 14,
-    KmacStatusFifoFull = 15
+    KmacStatusFifoFull = 15,
+    KmacStatusEntropyReady = 20,
+    KmacStatusEntropyReseeding = 21
   } kmac_status_e;
-
-  typedef enum int {
-    KmacPrescaler = 0,
-    EntropyPeriodReserved = 10,
-    KmacWaitTimer = 16
-  } kmac_entropy_period_e;
-
 
   typedef enum int {
     KmacCmdIdx = 5,
@@ -145,7 +147,8 @@ package kmac_env_pkg;
   typedef enum int {
     AppKeymgr,
     AppLc,
-    AppRom
+    AppRom,
+    AppOtbn
   } kmac_app_e;
 
   // state values of the App FSM
@@ -156,8 +159,10 @@ package kmac_env_pkg;
     StAppOutLen             = 10'b1011001111,
     StAppProcess            = 10'b1000100110,
     StAppWait               = 10'b0010010110,
+    StAppPushDigest         = 10'b0000000001,
+    StAppFinish             = 10'b0000000010,
     StSw                    = 10'b0111111111,
-    StKeyMgrErrKeyNotValid  = 10'b1001110100,
+    StErrorKeyNotValid      = 10'b1001110100,
     StError                 = 10'b1101011101
   } kmac_app_st_e;
 

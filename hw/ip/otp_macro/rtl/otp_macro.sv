@@ -476,17 +476,17 @@ module otp_macro
   ) u_prim_ram_1p_adv (
     .clk_i,
     .rst_ni,
-    .req_i    ( req                    ),
-    .write_i  ( wren                   ),
-    .addr_i   ( addr                   ),
-    .wdata_i  ( wdata_rmw              ),
-    .wmask_i  ( {Width+EccWidth{1'b1}} ),
-    .rdata_o  ( rdata_ecc              ),
-    .rvalid_o ( rvalid                 ),
-    .rerror_o (                        ),
-    .cfg_i    ( '0                     ),
-    .cfg_rsp_o(                        ),
-    .alert_o  (                        )
+    .req_i   ( req                                     ),
+    .write_i ( wren                                    ),
+    .addr_i  ( addr                                    ),
+    .wdata_i ( wdata_rmw                               ),
+    .wmask_i ( {Width+EccWidth{1'b1}}                  ),
+    .rdata_o ( rdata_ecc                               ),
+    .rvalid_o( rvalid                                  ),
+    .rerror_o(                                         ),
+    .cfg_i   ( prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT ),
+    .cfg_o   (                                         ),
+    .alert_o (                                         )
   );
 
   // Currently it is assumed that no wrap arounds can occur.
@@ -542,6 +542,13 @@ module otp_macro
 
   `ASSERT_KNOWN(OtpAstPwrSeqKnown_A, pwr_seq_o)
   `ASSERT_KNOWN(OtpMacroTlOutKnown_A, prim_tl_o)
+  `ASSERT_KNOWN(OtpObsKnown_A, otp_obs_o)
+  `ASSERT_KNOWN(OtpTestOKnown_A, test_o)
+  `ASSERT_KNOWN(CioTestKnown_A, cio_test_o)
+  `ASSERT_KNOWN(CioTestEnKnown_A, cio_test_en_o)
+  `ASSERT_KNOWN(OtpOKnown_A, otp_o)
+  `ASSERT_KNOWN(RaclErrorValidKnown_A, racl_error_o.valid)
+  `ASSERT_KNOWN(CfgRspKnown_A, cfg_rsp_o)
 
   // Assertions for countermeasures inside otp_macro are done in three parts
   // - Assert invalid conditions propagate to otp_o.fatal_alert

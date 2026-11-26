@@ -31,7 +31,7 @@ interface csrng_if (input clk, input rst_n);
   assign cmd_push_if.h_data    = (if_mode == dv_utils_pkg::Device) ? cmd_req.csrng_req_bus : 'z;
   assign cmd_rsp.csrng_rsp_ack = (if_mode == dv_utils_pkg::Device) ? cmd_rsp_int.csrng_rsp_ack : 'z;
   assign cmd_rsp.csrng_rsp_sts = (if_mode == dv_utils_pkg::Device) ?
-                                 cmd_rsp_int.csrng_rsp_sts : CMD_STS_UNDRIVEN;
+                                 cmd_rsp_int.csrng_rsp_sts : csrng_cmd_sts_e'('z);
 
   assign genbits_push_if.ready = (if_mode == dv_utils_pkg::Device) ? cmd_req.genbits_ready : 'z;
   assign cmd_rsp.genbits_valid = (if_mode == dv_utils_pkg::Device) ? genbits_push_if.valid : 'z;
@@ -73,12 +73,15 @@ interface csrng_if (input clk, input rst_n);
   task automatic wait_cmd_ack_or_rst_n();
     // Immediately return if reset is currently not inactive.
     if (rst_n !== 1'b1) return;
-    // Otherwise wait for cmd_ack or negedge of reset, whichever comes first.
-    fork
-      wait_cmd_ack();
-      do @(clk); while (rst_n === 1'b1); // @(negedge rst_n) does not trigger for some reason
-    join_any
-    disable fork;
+    // Otherwise wait for cmd_ack or negedge of reset, whichever comes first. The isolation fork
+    // makes sure that `disable fork` doesn't kill other processes spawned by the caller.
+    fork begin : isolation_fork
+      fork
+        wait_cmd_ack();
+        do @(clk); while (rst_n === 1'b1); // @(negedge rst_n) does not trigger for some reason
+      join_any
+      disable fork;
+    end join
   endtask
 
 endinterface

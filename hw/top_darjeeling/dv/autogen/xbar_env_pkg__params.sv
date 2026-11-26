@@ -44,7 +44,7 @@ tl_device_t xbar_devices[$] = '{
         '{32'h21160000, 32'h211600ff}
     }},
     '{"csrng", '{
-        '{32'h21150000, 32'h2115007f}
+        '{32'h21150000, 32'h211500ff}
     }},
     '{"edn0", '{
         '{32'h21170000, 32'h2117007f}
@@ -59,7 +59,7 @@ tl_device_t xbar_devices[$] = '{
         '{32'h21130000, 32'h2113ffff}
     }},
     '{"keymgr_dpe", '{
-        '{32'h21140000, 32'h211400ff}
+        '{32'h21140000, 32'h211401ff}
     }},
     '{"rv_core_ibex__cfg", '{
         '{32'h211f0000, 32'h211f07ff}
@@ -115,7 +115,7 @@ tl_device_t xbar_devices[$] = '{
     '{"i2c0", '{
         '{32'h30080000, 32'h3008007f}
     }},
-    '{"gpio", '{
+    '{"gpio0", '{
         '{32'h30000000, 32'h300000ff}
     }},
     '{"spi_host0", '{
@@ -127,16 +127,16 @@ tl_device_t xbar_devices[$] = '{
     '{"rv_timer", '{
         '{32'h30100000, 32'h301001ff}
     }},
-    '{"pwrmgr_aon", '{
+    '{"pwrmgr", '{
         '{32'h30400000, 32'h3040007f}
     }},
-    '{"rstmgr_aon", '{
+    '{"rstmgr", '{
         '{32'h30410000, 32'h3041007f}
     }},
-    '{"clkmgr_aon", '{
+    '{"clkmgr", '{
         '{32'h30420000, 32'h3042003f}
     }},
-    '{"pinmux_aon", '{
+    '{"pinmux", '{
         '{32'h30460000, 32'h304607ff}
     }},
     '{"otp_ctrl__core", '{
@@ -151,13 +151,13 @@ tl_device_t xbar_devices[$] = '{
     '{"alert_handler", '{
         '{32'h30160000, 32'h301607ff}
     }},
-    '{"sram_ctrl_ret_aon__regs", '{
+    '{"sram_ctrl_ret__regs", '{
         '{32'h30500000, 32'h3050003f}
     }},
-    '{"sram_ctrl_ret_aon__ram", '{
+    '{"sram_ctrl_ret__ram", '{
         '{32'h30600000, 32'h30600fff}
     }},
-    '{"aon_timer_aon", '{
+    '{"aon_timer", '{
         '{32'h30470000, 32'h3047003f}
     }},
     '{"ast", '{
@@ -231,22 +231,22 @@ tl_host_t xbar_hosts[$] = '{
         "sram_ctrl_main__ram",
         "uart0",
         "i2c0",
-        "gpio",
+        "gpio0",
         "spi_host0",
         "spi_device",
         "rv_timer",
-        "pwrmgr_aon",
-        "rstmgr_aon",
-        "clkmgr_aon",
-        "pinmux_aon",
+        "pwrmgr",
+        "rstmgr",
+        "clkmgr",
+        "pinmux",
         "otp_ctrl__core",
         "otp_macro__prim",
         "lc_ctrl__regs",
         "alert_handler",
         "ast",
-        "sram_ctrl_ret_aon__ram",
-        "sram_ctrl_ret_aon__regs",
-        "aon_timer_aon",
+        "sram_ctrl_ret__ram",
+        "sram_ctrl_ret__regs",
+        "aon_timer",
         "soc_dbg_ctrl__core",
         "aes",
         "entropy_src",
@@ -286,22 +286,22 @@ tl_host_t xbar_hosts[$] = '{
         "sram_ctrl_main__ram",
         "uart0",
         "i2c0",
-        "gpio",
+        "gpio0",
         "spi_host0",
         "spi_device",
         "rv_timer",
-        "pwrmgr_aon",
-        "rstmgr_aon",
-        "clkmgr_aon",
-        "pinmux_aon",
+        "pwrmgr",
+        "rstmgr",
+        "clkmgr",
+        "pinmux",
         "otp_ctrl__core",
         "otp_macro__prim",
         "lc_ctrl__regs",
         "alert_handler",
         "ast",
-        "sram_ctrl_ret_aon__ram",
-        "sram_ctrl_ret_aon__regs",
-        "aon_timer_aon",
+        "sram_ctrl_ret__ram",
+        "sram_ctrl_ret__regs",
+        "aon_timer",
         "soc_dbg_ctrl__core",
         "aes",
         "entropy_src",
@@ -342,22 +342,22 @@ tl_host_t xbar_hosts[$] = '{
         "soc_proxy__ctn",
         "uart0",
         "i2c0",
-        "gpio",
+        "gpio0",
         "spi_host0",
         "spi_device",
         "rv_timer",
-        "pwrmgr_aon",
-        "rstmgr_aon",
-        "clkmgr_aon",
-        "pinmux_aon",
+        "pwrmgr",
+        "rstmgr",
+        "clkmgr",
+        "pinmux",
         "otp_ctrl__core",
         "otp_macro__prim",
         "lc_ctrl__regs",
         "alert_handler",
         "ast",
-        "sram_ctrl_ret_aon__ram",
-        "sram_ctrl_ret_aon__regs",
-        "aon_timer_aon",
+        "sram_ctrl_ret__ram",
+        "sram_ctrl_ret__regs",
+        "aon_timer",
         "soc_dbg_ctrl__core"}}
     ,
     '{"mbx0__sram", 4, '{

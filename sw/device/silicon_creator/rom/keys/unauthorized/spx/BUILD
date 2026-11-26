@@ -4,12 +4,7 @@
 
 package(default_visibility = ["//visibility:public"])
 
-load("//rules:signing.bzl", "keyset")
-
-filegroup(
-    name = "unauthorized_0_spx",
-    srcs = ["unauthorized_0_spx.pem"],
-)
+load("@opentitan_signing_infra//signing:defs.bzl", "keyset")
 
 keyset(
     name = "spx_keyset",

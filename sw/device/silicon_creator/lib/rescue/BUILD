@@ -6,6 +6,8 @@ load(
     "@bazel_skylib//lib:dicts.bzl",
     "dicts",
 )
+load("//hw/top:defs.bzl", "opentitan_require_ip")
+load("//rules:cross_platform.bzl", "dual_cc_device_library_of", "dual_cc_library", "dual_inputs")
 load(
     "//rules/opentitan:defs.bzl",
     "EARLGREY_SILICON_OWNER_ROM_EXT_ENVS",
@@ -20,11 +22,10 @@ package(default_visibility = ["//visibility:public"])
 
 RESCUE_DEPS = [
     "//hw/top/dt",
-    "//hw/top:flash_ctrl_c_regs",
     "//sw/device/lib/base:macros",
     "//sw/device/lib/base:memory",
     "//sw/device/silicon_creator/lib:manifest",
-    "//sw/device/silicon_creator/lib/drivers:flash_ctrl",
+    "//sw/device/silicon_creator/lib:nvm_ctrl",
     "//sw/device/silicon_creator/lib/drivers:lifecycle",
     "//sw/device/silicon_creator/lib/drivers:pinmux",
     "//sw/device/silicon_creator/lib/drivers:retention_sram",
@@ -59,15 +60,58 @@ cc_library(
     ] + RESCUE_DEPS,
 )
 
-cc_library(
-    name = "xmodem",
-    srcs = ["xmodem.c"],
-    hdrs = ["xmodem.h"],
-    deps = [
-        "//sw/device/lib/base:hardened",
-        "//sw/device/silicon_creator/lib:error",
-        "//sw/device/silicon_creator/lib/drivers:uart",
+cc_test(
+    name = "rescue_xmodem_unittest",
+    srcs = [
+        "device_host.c",
+        "rescue.c",
+        "rescue_xmodem.c",
+        "rescue_xmodem_unittest.cc",
     ],
+    # Mocks flash_ctrl directly and predates RRAM support (TODO(#30967)).
+    target_compatible_with = opentitan_require_ip("flash_ctrl"),
+    deps = [
+        ":rescue",
+        ":xmodem",
+        "//sw/device/lib/base:macros",
+        "//sw/device/lib/base:memory",
+        "//sw/device/silicon_creator/lib:manifest",
+        "//sw/device/silicon_creator/lib:nvm_ctrl",
+        "//sw/device/silicon_creator/lib/drivers:ibex",
+        "//sw/device/silicon_creator/lib/drivers:lifecycle",
+        "//sw/device/silicon_creator/lib/drivers:pinmux",
+        "//sw/device/silicon_creator/lib/drivers:retention_sram",
+        "//sw/device/silicon_creator/lib/drivers:rstmgr",
+        "//sw/device/silicon_creator/lib/ownership:owner_block",
+        "//sw/device/silicon_creator/testing:rom_test",
+        "@googletest//:gtest_main",
+    ],
+)
+
+dual_cc_library(
+    name = "xmodem",
+    srcs = dual_inputs(
+        device = ["xmodem.c"],
+        host = ["mock_xmodem.cc"],
+    ),
+    hdrs = dual_inputs(
+        host = ["mock_xmodem.h"],
+        shared = ["xmodem.h"],
+    ),
+    deps = dual_inputs(
+        device = [
+            "//sw/device/silicon_creator/lib/drivers:uart",
+        ],
+        host = [
+            "//sw/device/lib/base:global_mock",
+            "//sw/device/silicon_creator/testing:rom_test",
+            "@googletest//:gtest",
+        ],
+        shared = [
+            "//sw/device/lib/base:hardened",
+            "//sw/device/silicon_creator/lib:error",
+        ],
+    ),
 )
 
 cc_library(

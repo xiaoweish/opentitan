@@ -39,8 +39,8 @@ module aes_core
   input  logic                        entropy_masking_ack_i,
   input  logic     [EntropyWidth-1:0] entropy_masking_i,
 
-  // Key manager (keymgr) key sideload interface
-  input  keymgr_pkg::hw_key_req_t     keymgr_key_i,
+  // Key manager (keymgr_dpe) key sideload interface
+  input  keymgr_dpe_pkg::hw_key_req_t keymgr_key_i,
 
   // Life cycle
   input  lc_ctrl_pkg::lc_tx_t         lc_escalate_en_i,
@@ -86,6 +86,7 @@ module aes_core
   logic                                       ctrl_alert;
   logic                                       key_touch_forces_reseed;
   logic                                       force_masks;
+  logic                                       keep_start_trigger_high;
   logic                                       mux_sel_err;
   logic                                       sp_enc_err_d, sp_enc_err_q;
   logic                                       clear_on_fatal;
@@ -681,6 +682,7 @@ module aes_core
   // Auxiliary control register signals
   assign key_touch_forces_reseed = reg2hw.ctrl_aux_shadowed.key_touch_forces_reseed.q;
   assign force_masks             = reg2hw.ctrl_aux_shadowed.force_masks.q;
+  assign keep_start_trigger_high = reg2hw.ctrl_aux_shadowed.keep_start_trigger_high.q;
 
   // GCM control register
   aes_ctrl_gcm_reg_shadowed #(
@@ -726,6 +728,7 @@ module aes_core
     .prng_reseed_rate_i        ( prng_reseed_rate_q                     ),
     .manual_operation_i        ( manual_operation_q                     ),
     .key_touch_forces_reseed_i ( key_touch_forces_reseed                ),
+    .keep_start_trigger_high_i ( keep_start_trigger_high                ),
     .ctrl_gcm_qe_i             ( ctrl_gcm_qe                            ),
     .ctrl_gcm_we_o             ( ctrl_gcm_we                            ),
     .ctrl_gcm_phase_i          ( ctrl_gcm_phase                         ),
@@ -1090,8 +1093,9 @@ module aes_core
   assign unused_alert_signals = ^reg2hw.alert_test;
 
   // Unused inputs
-  logic unused_idle;
-  assign unused_idle = reg2hw.status.idle.q;
+  logic unused_status;
+  assign unused_status =
+      reg2hw.status.idle.q ^ reg2hw.status.output_valid.q ^ reg2hw.status.input_ready.q;
 
   ////////////////
   // Assertions //
@@ -1117,6 +1121,7 @@ module aes_core
 
   // Check parameters
   `ASSERT_INIT(AesNumSlicesCtr, NumSlicesCtr == 8)
+  `ASSERT_INIT(KeymgrKeyWidthMatchesAes_A, $bits(keymgr_key_i.key[0]) == NumRegsKey * 32)
 
   // Signals used for assertions only.
   logic [3:0][31:0] state_done_transposed, unused_state_done_transposed;

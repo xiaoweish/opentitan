@@ -19,6 +19,20 @@ extern "C++" {
 #include <type_traits>
 }
 #endif
+
+/**
+ * An unsigned integer as wide as an address, and its signed counterpart.
+ *
+ * Use these where the meaning is "a RISC-V word" rather than "a pointer":
+ * under CHERI purecap `uintptr_t` is a 64-bit capability, not a plain 32-bit
+ * integer.
+ */
+#if defined(__CHERI_PURE_CAPABILITY__)
+typedef __PTRADDR_TYPE__ ot_word_t;
+#else
+typedef uintptr_t ot_word_t;
+#endif
+typedef ptrdiff_t ot_sword_t;
 #endif
 
 /**
@@ -650,7 +664,7 @@ extern "C++" {
 /**
  *  This macro is used to align an offset to point to a 32b value.
  */
-#define OT_ALIGN_MEM(x) (uint32_t)(4 + (((uintptr_t)(x)-1) & ~3u))
+#define OT_ALIGN_MEM(x) (uint32_t)(4 + (((uintptr_t)(x) - 1) & ~3u))
 
 #if !defined(__ASSEMBLER__) && !defined(NOSTDINC) && \
     !defined(RUST_PREPROCESSOR_EMIT)

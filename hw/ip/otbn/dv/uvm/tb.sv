@@ -15,7 +15,7 @@ module tb;
   import otbn_reg_pkg::*;
   import edn_pkg::*;
   import otp_ctrl_pkg::*;
-  import keymgr_pkg::*;
+  import keymgr_dpe_pkg::*;
 
   // macro includes
   `include "uvm_macros.svh"
@@ -32,11 +32,22 @@ module tb;
   pins_if #(NUM_MAX_INTERRUPTS) intr_if     (interrupts);
   assign interrupts[0] = {intr_done};
 
-  otbn_key_req_t sideload_key;
-  key_sideload_if#(keymgr_pkg::otbn_key_req_t) keymgr_if (
+  wide_hw_key_req_t sideload_key;
+  key_sideload_if#(keymgr_dpe_pkg::wide_hw_key_req_t) keymgr_if (
     .clk_i        (clk),
     .rst_ni       (rst_n),
     .sideload_key (sideload_key)
+  );
+
+  // Keymgr app interface. The testbench plays the role of the keymgr (the host of the app
+  // interface), so kmac_app_if drives keymgr_app_req and consumes keymgr_app_rsp.
+  wire kmac_pkg::app_req_t keymgr_app_req;
+  wire kmac_pkg::app_rsp_t keymgr_app_rsp;
+  kmac_app_if keymgr_app_if (
+    .clk_i  (clk),
+    .rst_ni (rst_n),
+    .req    (keymgr_app_req),
+    .rsp    (keymgr_app_rsp)
   );
 
   otbn_model_if #(
@@ -108,10 +119,10 @@ module tb;
     .lc_rma_req_i    (escalate_if.req),
     .lc_rma_ack_o    (escalate_if.ack),
 
-    .ram_cfg_imem_i('0),
-    .ram_cfg_dmem_i('0),
-    .ram_cfg_rsp_imem_o(),
-    .ram_cfg_rsp_dmem_o(),
+    .ram_cfg_imem_i(prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT),
+    .ram_cfg_dmem_i(prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT),
+    .ram_cfg_imem_o(),
+    .ram_cfg_dmem_o(),
 
     .clk_edn_i (edn_clk),
     .rst_edn_ni(edn_rst_n),
@@ -127,7 +138,10 @@ module tb;
     .otbn_otp_key_o(otp_key_req),
     .otbn_otp_key_i(otp_key_rsp),
 
-    .keymgr_key_i(sideload_key)
+    .keymgr_key_i(sideload_key),
+    .keymgr_app_i(keymgr_app_req),
+    .keymgr_app_o(keymgr_app_rsp),
+    .keymgr_sensitive_key_i(prim_mubi_pkg::MuBi4False)
   );
 
   bind dut.u_otbn_core otbn_trace_if #(
@@ -197,7 +211,7 @@ module tb;
   logic otp_key_cdc_done;
 
   assign edn_rnd_cdc_done = dut.edn_rnd_req & dut.edn_rnd_ack;
-  assign edn_urnd_cdc_done = dut.edn_urnd_req & dut.edn_urnd_ack;
+  assign edn_urnd_cdc_done = dut.u_otbn_core.u_otbn_rnd.urnd_reseed_ack_o;
   assign otp_key_cdc_done = dut.u_otbn_scramble_ctrl.otp_key_ack;
 
   bit [31:0] model_insn_cnt;
@@ -213,6 +227,11 @@ module tb;
 
     .cmd_i   (model_if.cmd_q),
     .cmd_en_i(model_if.cmd_qe),
+
+    // These control bits are driven dynamically through the model agent by snooping CTRL
+    // register writes.
+    .wfi_enabled_i      (1'b0),
+    .urnd_ctrl_enabled_i(1'b0),
 
     .lc_escalate_en_i(escalate_if.enable),
     .lc_rma_req_i    (escalate_if.req),
@@ -296,7 +315,7 @@ module tb;
   // Disable checking URND in the case of Locked status since it's modelling is not exactly accurate
   // for that state.
   // TODO (#15710): Fix modelling of URND in the locked state.
-  `ASSERT(MatchingReqURND_A, dut.u_otbn_core.edn_urnd_req_o == edn_urnd_req_model,
+  `ASSERT(MatchingReqURND_A, dut.u_otbn_core.edn_urnd_o.edn_req == edn_urnd_req_model,
     clk, !rst_n || model_if.status == otbn_pkg::StatusLocked)
 
   initial begin
@@ -314,8 +333,11 @@ module tb;
     uvm_config_db#(intr_vif)::set(null, "*.env", "intr_vif", intr_if);
     uvm_config_db#(virtual otbn_model_if#(.ImemSizeByte(ImemSizeByte)))::set(
       null, "*.env.model_agent", "vif", model_if);
-    uvm_config_db#(virtual key_sideload_if#(keymgr_pkg::otbn_key_req_t))::set(
+    uvm_config_db#(virtual key_sideload_if#(keymgr_dpe_pkg::wide_hw_key_req_t))::set(
       null, "*.env.keymgr_sideload_agent", "vif", keymgr_if);
+
+    uvm_config_db#(virtual kmac_app_if)::set(
+      null, "*.env.keymgr_app_agent", "vif", keymgr_app_if);
 
     uvm_config_db#(otp_key_vif)::set(
       null, "*.env.key_agent*", "vif", otp_key_if);

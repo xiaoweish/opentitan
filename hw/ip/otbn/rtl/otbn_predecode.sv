@@ -86,6 +86,9 @@ module otbn_predecode
   alu_elen_e  alu_bignum_alu_elen;
   trn_elen_e  alu_bignum_trn_elen;
 
+  // Set for a vector instruction with an unsupported ELEN
+  logic bignum_vec_elen_illegal;
+
   assign alu_bignum_elen_raw = imem_rdata_i[26:25];
 
   // Modulo result selector control signal
@@ -108,7 +111,7 @@ module otbn_predecode
   logic [1:0]            mac_bignum_op_a_qw_sel;
   logic [2:0]            mac_bignum_op_b_elem0_sel;
   logic [2:0]            mac_bignum_op_b_elem1_sel;
-  logic                  mac_bignum_elen_raw;
+  logic [1:0]            mac_bignum_elen_raw;
   mac_elen_e             mac_bignum_elen;
   logic [VLEN/QWLEN-1:0] mac_bignum_adder_carry_sel;
 
@@ -127,6 +130,7 @@ module otbn_predecode
   logic sel_insn;
 
   wsr_e  wsr_addr;
+  logic  wsr_addr_high;
   csr_e  csr_addr;
   ispr_e ispr_addr;
 
@@ -136,6 +140,8 @@ module otbn_predecode
 
   assign csr_addr = csr_e'(imem_rdata_i[31:20]);
   assign wsr_addr = wsr_e'(imem_rdata_i[20 +: WsrNumWidth]);
+  // WSR indices are 8 bits wide. An index with a bit set above the decoded ones is not a valid WSR.
+  assign wsr_addr_high = |imem_rdata_i[27:20+WsrNumWidth];
 
   assign imm_b_type_base = {{19{imem_rdata_i[31]}}, imem_rdata_i[31], imem_rdata_i[7],
     imem_rdata_i[30:25], imem_rdata_i[11:8], 1'b0};
@@ -182,7 +188,7 @@ module otbn_predecode
   assign flags_keep = ~(flags_adder_update | flags_logic_update | flags_mac_update | flags_ispr_wr);
 
   // BN MAC parsing
-  assign mac_bignum_elen_raw   = imem_rdata_i[25];
+  assign mac_bignum_elen_raw   = imem_rdata_i[26:25];
   assign mac_bignum_lane_index = imem_rdata_i[30:28];
 
   always_comb begin
@@ -252,6 +258,8 @@ module otbn_predecode
     sel_insn    = 1'b0;
 
     ctrl_flow_target_predec_o = '0;
+
+    bignum_vec_elen_illegal = 1'b0;
 
     if (imem_rvalid_i) begin
       unique case (imem_rdata_i[6:0])
@@ -445,7 +453,10 @@ module otbn_predecode
               // Predecode invalid choices as default ELEN.
               unique case (alu_bignum_elen_raw)
                 2'b00:   alu_bignum_alu_elen = AluElen32;
-                default: alu_bignum_alu_elen = AluElen256;
+                default: begin
+                  alu_bignum_alu_elen     = AluElen256;
+                  bignum_vec_elen_illegal = 1'b1;
+                end
               endcase
 
               if (imem_rdata_i[28]) begin // vectorized MOD operation
@@ -489,7 +500,10 @@ module otbn_predecode
                 2'b00:   alu_bignum_trn_elen = TrnElen32;
                 2'b01:   alu_bignum_trn_elen = TrnElen64;
                 2'b10:   alu_bignum_trn_elen = TrnElen128;
-                default: alu_bignum_trn_elen = TrnElen32;
+                default: begin
+                  alu_bignum_trn_elen     = TrnElen32;
+                  bignum_vec_elen_illegal = 1'b1;
+                end
               endcase
             end
             3'b111: begin
@@ -510,7 +524,10 @@ module otbn_predecode
               // Predecode invalid choices as default ELEN.
               unique case (alu_bignum_elen_raw)
                 2'b00:   alu_bignum_alu_elen = AluElen32;
-                default: alu_bignum_alu_elen = AluElen256;
+                default: begin
+                  alu_bignum_alu_elen     = AluElen256;
+                  bignum_vec_elen_illegal = 1'b1;
+                end
               endcase
             end
             3'b011,
@@ -527,8 +544,11 @@ module otbn_predecode
               // An invalid choice will raise an illegal insn error in the decoder.
               // Predecode invalid choices as default ELEN.
               unique case (mac_bignum_elen_raw)
-                1'b0:    mac_bignum_elen = MacElen32;
-                default: mac_bignum_elen = MacElen64;
+                2'b00:   mac_bignum_elen = MacElen32;
+                default: begin
+                  mac_bignum_elen         = MacElen64;
+                  bignum_vec_elen_illegal = 1'b1;
+                end
               endcase
             end
             3'b110: begin
@@ -749,6 +769,15 @@ module otbn_predecode
       endcase
 
     end
+
+    // An unsupported ELEN is an illegal insn, for which the controller makes no register access.
+    // Disable the predecoded ones too, because a register access without a valid instruction is a
+    // fatal error (see rd_predec_error and rf_bignum_predec_error in otbn_core).
+    if (bignum_vec_elen_illegal) begin
+      rf_ren_a_bignum = 1'b0;
+      rf_ren_b_bignum = 1'b0;
+      rf_we_bignum    = 1'b0;
+    end
   end
 
   always_comb begin
@@ -761,18 +790,42 @@ module otbn_predecode
         CsrMod4, CsrMod5, CsrMod6, CsrMod7: ispr_addr = IsprMod;
         CsrRnd:                             ispr_addr = IsprRnd;
         CsrUrnd:                            ispr_addr = IsprUrnd;
+        CsrUrndCtrl:                        ispr_addr = IsprUrndCtrl;
+        CsrUrndStatus:                      ispr_addr = IsprUrndStatus;
+        CsrKmacStatus:                      ispr_addr = IsprKmacStatus;
+        CsrKmacCtrl:                        ispr_addr = IsprKmacCtrl;
+        CsrKmacCfg:                         ispr_addr = IsprKmacCfg;
+        CsrKmacStrb:                        ispr_addr = IsprKmacStrb;
+        CsrMaiCtrl:                         ispr_addr = IsprMaiCtrl;
+        CsrMaiStatus:                       ispr_addr = IsprMaiStatus;
+        CsrInsnCnt:                         ispr_addr = IsprInsnCnt;
+        CsrKeymgrStatus:                    ispr_addr = IsprKeymgrStatus;
+        CsrKeymgrCtrl:                      ispr_addr = IsprKeymgrCtrl;
         default: ;
       endcase
-    end else begin
+    end else if (!wsr_addr_high) begin
       unique case (wsr_addr)
-        WsrMod:    ispr_addr = IsprMod;
-        WsrRnd:    ispr_addr = IsprRnd;
-        WsrUrnd:   ispr_addr = IsprUrnd;
-        WsrAcc:    ispr_addr = IsprAcc;
-        WsrKeyS0L: ispr_addr = IsprKeyS0L;
-        WsrKeyS0H: ispr_addr = IsprKeyS0H;
-        WsrKeyS1L: ispr_addr = IsprKeyS1L;
-        WsrKeyS1H: ispr_addr = IsprKeyS1H;
+        WsrMod:          ispr_addr = IsprMod;
+        WsrRnd:          ispr_addr = IsprRnd;
+        WsrUrnd:         ispr_addr = IsprUrnd;
+        WsrAcc:          ispr_addr = IsprAcc;
+        WsrKeyS0L:       ispr_addr = IsprKeyS0L;
+        WsrKeyS0H:       ispr_addr = IsprKeyS0H;
+        WsrKeyS1L:       ispr_addr = IsprKeyS1L;
+        WsrKeyS1H:       ispr_addr = IsprKeyS1H;
+        WsrKmacDataS0:   ispr_addr = IsprKmacDataS0;
+        WsrKmacDataS1:   ispr_addr = IsprKmacDataS1;
+        WsrMaiResS0:     ispr_addr = IsprMaiResS0;
+        WsrMaiResS1:     ispr_addr = IsprMaiResS1;
+        WsrMaiIn0S0:     ispr_addr = IsprMaiIn0S0;
+        WsrMaiIn0S1:     ispr_addr = IsprMaiIn0S1;
+        WsrMaiIn1S0:     ispr_addr = IsprMaiIn1S0;
+        WsrMaiIn1S1:     ispr_addr = IsprMaiIn1S1;
+        WsrUrndState:    ispr_addr = IsprUrndState;
+        WsrKeymgrMsgS0L: ispr_addr = IsprKeymgrMsgS0L;
+        WsrKeymgrMsgS0H: ispr_addr = IsprKeymgrMsgS0H;
+        WsrKeymgrMsgS1L: ispr_addr = IsprKeymgrMsgS1L;
+        WsrKeymgrMsgS1H: ispr_addr = IsprKeymgrMsgS1H;
         default: ;
       endcase
     end
@@ -838,6 +891,7 @@ module otbn_predecode
   assign mac_bignum_predec_raw_o.mul_merger_en       = '0;
   assign mac_bignum_predec_raw_o.add_res_en          = '0;
   assign mac_bignum_predec_raw_o.operation_valid_raw = '0;
+  assign mac_bignum_predec_raw_o.shuffle_offset      = '0;
 
   assign insn_rs1 = imem_rdata_i[19:15];
   assign insn_rs2 = imem_rdata_i[24:20];

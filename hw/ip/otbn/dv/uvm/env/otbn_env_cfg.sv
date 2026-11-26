@@ -9,6 +9,9 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
 
   rand otbn_sideload_agent_cfg keymgr_sideload_agent_cfg;
 
+  // Agent playing the keymgr on OTBN's keymgr app interface (used for HKDF messages)
+  rand kmac_app_agent_cfg keymgr_app_agent_cfg;
+
   rand otp_key_agent_cfg key_cfg;
 
   virtual clk_rst_if otp_clk_rst_vif;
@@ -79,7 +82,7 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     `DV_COMMON_CLK_CONSTRAINT(otp_freq_mhz)
   }
 
-  function void initialize(bit [31:0] csr_base_addr = '1);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
     num_edn = 2;
 
     // Set the list of alerts, needed by the CIP base code. This needs to match the names assigned
@@ -97,11 +100,17 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     keymgr_sideload_agent_cfg = otbn_sideload_agent_cfg::type_id::create(
       "keymgr_sideload_agent_cfg");
 
+    keymgr_app_agent_cfg = kmac_app_agent_cfg::type_id::create("keymgr_app_agent_cfg");
+    // OTBN is the device on this interface, so the agent is the host (the keymgr).
+    keymgr_app_agent_cfg.if_mode = dv_utils_pkg::Host;
+    // OTBN ignores the second request share (data_s1), so no masking on the request side.
+    keymgr_app_agent_cfg.has_masking = 0;
+
 
     // Build OTP Key cfg object
     key_cfg = otp_key_agent_cfg::type_id::create("key_cfg");
 
-    super.initialize(csr_base_addr);
+    super.initialize(inherit_ral_models);
 
     // We can only have one outstanding TL item
     m_tl_agent_cfg.max_outstanding_req = 1;
@@ -181,7 +190,8 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     idx_arr = new[ImemIndexWidth]; idx_arr = {<<{idx}};
 
     // Scramble the index to find the word in physical memory
-    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, ImemIndexWidth, nonce_arr);
+    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, ImemIndexWidth,
+                                                         2**ImemIndexWidth, nonce_arr);
     phys_idx = {<<{phys_idx_arr}};
 
     // Read the memory at that location to get scrambled data
@@ -212,7 +222,8 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     idx_arr = new[DmemIndexWidth]; idx_arr = {<<{idx}};
 
     // Scramble the index to find the word in physical memory
-    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, DmemIndexWidth, nonce_arr);
+    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, DmemIndexWidth,
+                                                         2**DmemIndexWidth, nonce_arr);
     phys_idx = {<<{phys_idx_arr}};
 
     // Read the memory at that location to get scrambled data
@@ -245,7 +256,8 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     idx_arr = new[ImemIndexWidth]; idx_arr = {<<{idx}};
 
     // Scramble the index to find the word in physical memory
-    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, ImemIndexWidth, nonce_arr);
+    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, ImemIndexWidth,
+                                                         2**ImemIndexWidth, nonce_arr);
     phys_idx = {<<{phys_idx_arr}};
 
     // flip some bits to inject integrity fault
@@ -279,7 +291,8 @@ class otbn_env_cfg extends cip_base_env_cfg #(.RAL_T(otbn_reg_block));
     idx_arr = new[DmemIndexWidth]; idx_arr = {<<{idx}};
 
     // Scramble the index to find the word in physical memory
-    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, DmemIndexWidth, nonce_arr);
+    phys_idx_arr = sram_scrambler_pkg::encrypt_sram_addr(idx_arr, DmemIndexWidth,
+                                                         2**DmemIndexWidth, nonce_arr);
     phys_idx = {<<{phys_idx_arr}};
     // flip some bits to inject integrity fault
     clr_data ^= flip_bits;

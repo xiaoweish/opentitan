@@ -33,7 +33,7 @@ module clkmgr_bind;
 <%
   src_clk = derived_clks[attr['src_name']]['src'] if attr['src_name'] in derived_clks else src_clks[attr['src_name']]
 %>\
-  bind clkmgr clkmgr_gated_clock_sva_if clkmgr_${attr['src_name']}_peri_sva_if (
+  bind clkmgr clkmgr_gated_clock_sva_if clkmgr_${sw_clk.removeprefix('clk_')}_sva_if (
     .clk(clocks_o.clk_${attr['src_name']}_powerup),
     .rst_n(rst_${attr['src_name']}_ni),
     .ip_clk_en(pwr_i.${src_clk['name']}_ip_clk_en),
@@ -71,14 +71,10 @@ module clkmgr_bind;
 % endif
 
 % for name, dc in derived_clks.items():
-<% ref_clk = f"io_div{int(dc['div'] / 2)}" if dc['div'] > 2 else "io" %>\
-  % if dc['div'] > 2:
-  // The div${int(dc['div'] / 2)} clk also steps, so not a good reference. Instead, check it always tracks ${ref_clk}.
-  % endif
   bind clkmgr clkmgr_div_sva_if #(
     .DIV(${dc['div']})
   ) clkmgr_div${dc['div']}_sva_if (
-    .clk(clocks_o.clk_${ref_clk}_powerup),
+    .clk(clocks_o.clk_${dc['src']['name']}_powerup),
     .rst_n(rst_ni),
     .maybe_divided_clk(clocks_o.clk_${dc['name']}_powerup),
     .div_step_down_req_i(div_step_down_req_i == prim_mubi_pkg::MuBi4True),
@@ -151,7 +147,9 @@ module clkmgr_bind;
   );
 
 % endfor
-  bind clkmgr clkmgr_sec_cm_checker_assert clkmgr_sec_cm_checker_assert (
+  bind clkmgr clkmgr_sec_cm_checker_assert #(
+    .NumDivClks(${len(derived_clks)})
+  ) clkmgr_sec_cm_checker_assert (
     .clk_i,
     .rst_ni,
     .all_clk_byp_req_o,

@@ -38,7 +38,7 @@
   address: 4
   read-only: true
   doc: |
-    Bits [255:0] of share 0 of the 384b OTBN sideload key provided by the [Key Manager](../keymgr/README.md).
+    Bits [255:0] of share 0 of the 512b OTBN sideload key provided by the [Key Manager](../keymgr_dpe/README.md).
 
     A `KEY_INVALID` software error is raised on read if the Key Manager has not provided a valid key.
 
@@ -46,8 +46,7 @@
   address: 5
   read-only: true
   doc: |
-    Bits [255:128] of this register are always zero.
-    Bits [127:0] contain bits [383:256] of share 0 of the 384b OTBN sideload key provided by the [Key Manager](../keymgr/README.md).
+    Bits [255:0] contain bits [511:256] of share 0 of the 512b OTBN sideload key provided by the [Key Manager](../keymgr_dpe/README.md).
 
     A `KEY_INVALID` software error is raised on read if the Key Manager has not provided a valid key.
 
@@ -55,7 +54,7 @@
   address: 6
   read-only: true
   doc: |
-    Bits [255:0] of share 1 of the 384b OTBN sideload key provided by the [Key Manager](../keymgr/README.md).
+    Bits [255:0] of share 1 of the 512b OTBN sideload key provided by the [Key Manager](../keymgr_dpe/README.md).
 
     A `KEY_INVALID` software error is raised on read if the Key Manager has not provided a valid key.
 
@@ -63,56 +62,41 @@
   address: 7
   read-only: true
   doc: |
-    Bits [255:128] of this register are always zero.
-    Bits [127:0] contain bits [383:256] of share 1 of the 384b OTBN sideload key provided by the [Key Manager](../keymgr/README.md).
+    Bits [255:0] contain bits [511:256] of share 1 of the 512b OTBN sideload key provided by the [Key Manager](../keymgr_dpe/README.md).
 
     A `KEY_INVALID` software error is raised on read if the Key Manager has not provided a valid key.
 
 - name: kmac_data_s0
   address: 8
   doc: |
-    KMAC_DATA_S0 is the first 256-bit share of the masked message or digest interface.
+    KMAC_DATA_S0 and KMAC_DATA_S1 are used to send message parts towards the KMAC HWIP as well as to receive the resulting digest.
 
-    For masked operations, provide the first share here and the second share in KMAC_DATA_S1.
+    For sending message parts, i.e., when writing to the WSRs, the WSRs are 256-bit wide.
+    The message is sent towards the KMAC HWIP in 64-bit parts, starting with the least significant word.
+    To send a masked message, provide the first share in KMAC_DATA_S0 and the second share in KMAC_DATA_S1.
+    If no masking is required, set one share to the plaintext data and the other share to all-zeros.
 
-    If masking is not required:
-    - Set this share to the plaintext data.
-    - Set the other share to all-zeros.
+    When reading from the WSRs, the digest data is only 64-bit wide and is placed in the least significant 64 bits.
+    The upper bits [255:64] are not updated by the digest response.
+    If a valid response is present (indicated by KMAC_STATUS.RSP_VALID), once both KMAC_DATA_S0 and KMAC_DATA_S1 are read, the KMAC interface starts accepting the next digest part.
 
-    The digest data is provided in chunks of 64 bits at a time.
-    For plaintext retrieval of the digest, software must XOR the values from KMAC_DATA_S0 and KMAC_DATA_S1.
+    The provided digest is always in Boolean shared representation.
+    To retrieve the plaintext digest, software must XOR the values from KMAC_DATA_S0 and KMAC_DATA_S1.
   bits:
     63-0: |
       Write: Least significant word of the message share.
       Read: Current 64-bit word of the digest share.
     255-64: |
       Write: Words 1-3 of the message share.
-      Read: Returns `0`. Digest shares are read out via the least significant word only.
+      Read: Digest shares are read out via the least significant word only, these bits are not affected by a digest response and keep the value written by SW.
 
 - name: kmac_data_s1
   address: 9
   doc: |
-    KMAC_DATA_S1 is the second 256-bit share of the masked message or digest interface.
-
-    For masked operations, provide the second share here and the second share in KMAC_DATA_S0.
-
-    If masking is not required:
-    - Set this share to the plaintext data.
-    - Set the other share to all-zeros.
-
-    The digest data is provided in chunks of 64 bits at a time.
-    For plaintext retrieval of the digest, software must XOR the values from KMAC_DATA_S0 and KMAC_DATA_S1.
-  bits:
-    63-0: |
-      Write: Least significant word of the message share.
-      Read: Current 64-bit word of the digest share.
-    255-64: |
-      Write: Words 1-3 of the message share.
-      Read: Returns `0`. Digest shares are read out via the least significant word only.
+    KMAC_DATA_S1 is the counterpart of KMAC_DATA_S0: see its documentation for details.
 
 - name: mai_res_s0
   address: 10
-  read-only: true
   doc: |
     This WSR holds share 0 of the masked results produced by the MAI.
     The results are organized as eight 32-bit values.
@@ -121,7 +105,6 @@
 
 - name: mai_res_s1
   address: 11
-  read-only: true
   doc: |
     This WSR holds share 1 of the masked results produced by the MAI.
     The results are organized as eight 32-bit values.
@@ -133,25 +116,69 @@
   doc: |
     This WSR transfers share 0 of the first input secrets towards the MAI.
     The inputs are considered as eight 32-bit values.
-    Writing to this WSR while MAI is not ready will cause a MAI_ERROR software error.
+    Writing to this WSR while MAI is not ready will cause a MAI_SOFTWARE_ERROR.
 
 - name: mai_in0_s1
   address: 13
   doc: |
     This WSR transfers share 1 of the first input secrets towards the MAI.
     The inputs are considered as eight 32-bit values.
-    Writing to this WSR while MAI is not ready will cause a MAI_ERROR software error.
+    Writing to this WSR while MAI is not ready will cause a MAI_SOFTWARE_ERROR.
 
 - name: mai_in1_s0
   address: 14
   doc: |
     This WSR transfers share 0 of the second input secrets towards the MAI.
     The inputs are considered as eight 32-bit values.
-    Writing to this WSR while MAI is not ready will cause a MAI_ERROR software error.
+    Writing to this WSR while MAI is not ready will cause a MAI_SOFTWARE_ERROR.
 
 - name: mai_in1_s1
   address: 15
   doc: |
     This WSR transfers share 1 of the second input secrets towards the MAI.
     The inputs are considered as eight 32-bit values.
-    Writing to this WSR while MAI is not ready will cause a MAI_ERROR software error.
+    Writing to this WSR while MAI is not ready will cause a MAI_SOFTWARE_ERROR.
+
+- name: urnd_state
+  address: 16
+  doc: |
+    If the `urnd_ctrl_enabled` bit is not set, any read returns zero and any write to this WSR is ignored.
+
+    If the `urnd_ctrl_enabled` bit in the CTRL register is set, this WSR exposes the current state of the Bivium PRNG and provides a way to restore the PRNG.
+
+    Reading this WSR will copy the current state of the PRNG into the destination WDR.
+    The state is 177 bit wide, LSB aligned, and zero padded to 256 bits.
+
+    The URND PRNG state can be restored in steps.
+    Once the RESTORE command in URND_CTRL is issued, a write to this WSR will perform a partial restore of the URND PRNG with the provided value.
+    When restoring, only the lowest 32 bits (or fewer for the last restore word) are used for the restore step, the upper bits are ignored.
+    The restore starts with the least significant word of the state.
+    The restore process is complete once the last restore word is written to the WSR.
+    Any write to this WSR while the URND PRNG is not in the RESTORING state is ignored.
+
+    There is no immediate state validation when restoring a state.
+    If an invalid state (e.g., all-zero) is provided the URND PRNG will raise a fatal error on the next state update.
+
+- name: keymgr_msg_s0_l
+  address: 17
+  doc: |
+    This register is used to receive message beats from the keymgr interface as well as to send a response back.
+    When receiving the message beats, bits [63:0] contain the data when KEYMGR_STATUS.MSG_VALID is 1.
+    The other bits are not updated when a beat is received.
+
+    When sending a response, this register defines the bits [255:0] of share 0 of the response.
+
+- name: keymgr_msg_s0_h
+  address: 18
+  doc: |
+    Bits [511:256] of share 0 when sending a keymgr interface response.
+
+- name: keymgr_msg_s1_l
+  address: 19
+  doc: |
+    Bits [255:0] of share 1 when sending a keymgr interface response.
+
+- name: keymgr_msg_s1_h
+  address: 20
+  doc: |
+    Bits [511:256] of share 1 when sending a keymgr interface response.

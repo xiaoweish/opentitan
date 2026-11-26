@@ -35,19 +35,19 @@ pub const UART0_BASE_ADDR: usize = 0x30010000;
 /// `UART0_BASE_ADDR + UART0_SIZE_BYTES`.
 pub const UART0_SIZE_BYTES: usize = 0x40;
 
-/// Peripheral base address for gpio in top darjeeling.
+/// Peripheral base address for gpio0 in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const GPIO_BASE_ADDR: usize = 0x30000000;
+pub const GPIO0_BASE_ADDR: usize = 0x30000000;
 
-/// Peripheral size for gpio in top darjeeling.
+/// Peripheral size for gpio0 in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #GPIO_BASE_ADDR and
-/// `GPIO_BASE_ADDR + GPIO_SIZE_BYTES`.
-pub const GPIO_SIZE_BYTES: usize = 0x100;
+/// address between #GPIO0_BASE_ADDR and
+/// `GPIO0_BASE_ADDR + GPIO0_SIZE_BYTES`.
+pub const GPIO0_SIZE_BYTES: usize = 0x100;
 
 /// Peripheral base address for spi_device in top darjeeling.
 ///
@@ -161,75 +161,75 @@ pub const SPI_HOST0_BASE_ADDR: usize = 0x30300000;
 /// `SPI_HOST0_BASE_ADDR + SPI_HOST0_SIZE_BYTES`.
 pub const SPI_HOST0_SIZE_BYTES: usize = 0x40;
 
-/// Peripheral base address for pwrmgr_aon in top darjeeling.
+/// Peripheral base address for pwrmgr in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const PWRMGR_AON_BASE_ADDR: usize = 0x30400000;
+pub const PWRMGR_BASE_ADDR: usize = 0x30400000;
 
-/// Peripheral size for pwrmgr_aon in top darjeeling.
+/// Peripheral size for pwrmgr in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #PWRMGR_AON_BASE_ADDR and
-/// `PWRMGR_AON_BASE_ADDR + PWRMGR_AON_SIZE_BYTES`.
-pub const PWRMGR_AON_SIZE_BYTES: usize = 0x80;
+/// address between #PWRMGR_BASE_ADDR and
+/// `PWRMGR_BASE_ADDR + PWRMGR_SIZE_BYTES`.
+pub const PWRMGR_SIZE_BYTES: usize = 0x80;
 
-/// Peripheral base address for rstmgr_aon in top darjeeling.
+/// Peripheral base address for rstmgr in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const RSTMGR_AON_BASE_ADDR: usize = 0x30410000;
+pub const RSTMGR_BASE_ADDR: usize = 0x30410000;
 
-/// Peripheral size for rstmgr_aon in top darjeeling.
+/// Peripheral size for rstmgr in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #RSTMGR_AON_BASE_ADDR and
-/// `RSTMGR_AON_BASE_ADDR + RSTMGR_AON_SIZE_BYTES`.
-pub const RSTMGR_AON_SIZE_BYTES: usize = 0x80;
+/// address between #RSTMGR_BASE_ADDR and
+/// `RSTMGR_BASE_ADDR + RSTMGR_SIZE_BYTES`.
+pub const RSTMGR_SIZE_BYTES: usize = 0x80;
 
-/// Peripheral base address for clkmgr_aon in top darjeeling.
+/// Peripheral base address for clkmgr in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const CLKMGR_AON_BASE_ADDR: usize = 0x30420000;
+pub const CLKMGR_BASE_ADDR: usize = 0x30420000;
 
-/// Peripheral size for clkmgr_aon in top darjeeling.
+/// Peripheral size for clkmgr in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #CLKMGR_AON_BASE_ADDR and
-/// `CLKMGR_AON_BASE_ADDR + CLKMGR_AON_SIZE_BYTES`.
-pub const CLKMGR_AON_SIZE_BYTES: usize = 0x40;
+/// address between #CLKMGR_BASE_ADDR and
+/// `CLKMGR_BASE_ADDR + CLKMGR_SIZE_BYTES`.
+pub const CLKMGR_SIZE_BYTES: usize = 0x40;
 
-/// Peripheral base address for pinmux_aon in top darjeeling.
+/// Peripheral base address for pinmux in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const PINMUX_AON_BASE_ADDR: usize = 0x30460000;
+pub const PINMUX_BASE_ADDR: usize = 0x30460000;
 
-/// Peripheral size for pinmux_aon in top darjeeling.
+/// Peripheral size for pinmux in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #PINMUX_AON_BASE_ADDR and
-/// `PINMUX_AON_BASE_ADDR + PINMUX_AON_SIZE_BYTES`.
-pub const PINMUX_AON_SIZE_BYTES: usize = 0x800;
+/// address between #PINMUX_BASE_ADDR and
+/// `PINMUX_BASE_ADDR + PINMUX_SIZE_BYTES`.
+pub const PINMUX_SIZE_BYTES: usize = 0x800;
 
-/// Peripheral base address for aon_timer_aon in top darjeeling.
+/// Peripheral base address for aon_timer in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const AON_TIMER_AON_BASE_ADDR: usize = 0x30470000;
+pub const AON_TIMER_BASE_ADDR: usize = 0x30470000;
 
-/// Peripheral size for aon_timer_aon in top darjeeling.
+/// Peripheral size for aon_timer in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #AON_TIMER_AON_BASE_ADDR and
-/// `AON_TIMER_AON_BASE_ADDR + AON_TIMER_AON_SIZE_BYTES`.
-pub const AON_TIMER_AON_SIZE_BYTES: usize = 0x40;
+/// address between #AON_TIMER_BASE_ADDR and
+/// `AON_TIMER_BASE_ADDR + AON_TIMER_SIZE_BYTES`.
+pub const AON_TIMER_SIZE_BYTES: usize = 0x40;
 
 /// Peripheral base address for ast in top darjeeling.
 ///
@@ -259,19 +259,19 @@ pub const SOC_PROXY_CORE_BASE_ADDR: usize = 0x22030000;
 /// `SOC_PROXY_CORE_BASE_ADDR + SOC_PROXY_CORE_SIZE_BYTES`.
 pub const SOC_PROXY_CORE_SIZE_BYTES: usize = 0x8;
 
-/// Peripheral base address for regs device on sram_ctrl_ret_aon in top darjeeling.
+/// Peripheral base address for regs device on sram_ctrl_ret in top darjeeling.
 ///
 /// This should be used with #mmio_region_from_addr to access the memory-mapped
 /// registers associated with the peripheral (usually via a DIF).
-pub const SRAM_CTRL_RET_AON_REGS_BASE_ADDR: usize = 0x30500000;
+pub const SRAM_CTRL_RET_REGS_BASE_ADDR: usize = 0x30500000;
 
-/// Peripheral size for regs device on sram_ctrl_ret_aon in top darjeeling.
+/// Peripheral size for regs device on sram_ctrl_ret in top darjeeling.
 ///
 /// This is the size (in bytes) of the peripheral's reserved memory area. All
 /// memory-mapped registers associated with this peripheral should have an
-/// address between #SRAM_CTRL_RET_AON_REGS_BASE_ADDR and
-/// `SRAM_CTRL_RET_AON_REGS_BASE_ADDR + SRAM_CTRL_RET_AON_REGS_SIZE_BYTES`.
-pub const SRAM_CTRL_RET_AON_REGS_SIZE_BYTES: usize = 0x40;
+/// address between #SRAM_CTRL_RET_REGS_BASE_ADDR and
+/// `SRAM_CTRL_RET_REGS_BASE_ADDR + SRAM_CTRL_RET_REGS_SIZE_BYTES`.
+pub const SRAM_CTRL_RET_REGS_SIZE_BYTES: usize = 0x40;
 
 /// Peripheral base address for regs device on rv_dm in top darjeeling.
 ///
@@ -383,7 +383,7 @@ pub const KEYMGR_DPE_BASE_ADDR: usize = 0x21140000;
 /// memory-mapped registers associated with this peripheral should have an
 /// address between #KEYMGR_DPE_BASE_ADDR and
 /// `KEYMGR_DPE_BASE_ADDR + KEYMGR_DPE_SIZE_BYTES`.
-pub const KEYMGR_DPE_SIZE_BYTES: usize = 0x100;
+pub const KEYMGR_DPE_SIZE_BYTES: usize = 0x200;
 
 /// Peripheral base address for csrng in top darjeeling.
 ///
@@ -397,7 +397,7 @@ pub const CSRNG_BASE_ADDR: usize = 0x21150000;
 /// memory-mapped registers associated with this peripheral should have an
 /// address between #CSRNG_BASE_ADDR and
 /// `CSRNG_BASE_ADDR + CSRNG_SIZE_BYTES`.
-pub const CSRNG_SIZE_BYTES: usize = 0x80;
+pub const CSRNG_SIZE_BYTES: usize = 0x100;
 
 /// Peripheral base address for entropy_src in top darjeeling.
 ///
@@ -685,11 +685,11 @@ pub const SOC_PROXY_CTN_BASE_ADDR: usize = 0x40000000;
 /// Memory size for ctn memory on soc_proxy in top darjeeling.
 pub const SOC_PROXY_CTN_SIZE_BYTES: usize = 0x80000000;
 
-/// Memory base address for ram memory on sram_ctrl_ret_aon in top darjeeling.
-pub const SRAM_CTRL_RET_AON_RAM_BASE_ADDR: usize = 0x30600000;
+/// Memory base address for ram memory on sram_ctrl_ret in top darjeeling.
+pub const SRAM_CTRL_RET_RAM_BASE_ADDR: usize = 0x30600000;
 
-/// Memory size for ram memory on sram_ctrl_ret_aon in top darjeeling.
-pub const SRAM_CTRL_RET_AON_RAM_SIZE_BYTES: usize = 0x1000;
+/// Memory size for ram memory on sram_ctrl_ret in top darjeeling.
+pub const SRAM_CTRL_RET_RAM_SIZE_BYTES: usize = 0x1000;
 
 /// Memory base address for ram memory on sram_ctrl_main in top darjeeling.
 pub const SRAM_CTRL_MAIN_RAM_BASE_ADDR: usize = 0x10000000;
@@ -726,8 +726,8 @@ pub enum PlicPeripheral {
     Unknown = 0,
     /// uart0
     Uart0 = 1,
-    /// gpio
-    Gpio = 2,
+    /// gpio0
+    Gpio0 = 2,
     /// spi_device
     SpiDevice = 3,
     /// i2c0
@@ -740,10 +740,10 @@ pub enum PlicPeripheral {
     AlertHandler = 7,
     /// spi_host0
     SpiHost0 = 8,
-    /// pwrmgr_aon
-    PwrmgrAon = 9,
-    /// aon_timer_aon
-    AonTimerAon = 10,
+    /// pwrmgr
+    Pwrmgr = 9,
+    /// aon_timer
+    AonTimer = 10,
     /// hmac
     Hmac = 11,
     /// kmac
@@ -794,15 +794,15 @@ impl TryFrom<u32> for PlicPeripheral {
         match val {
             0 => Ok(Self::Unknown),
             1 => Ok(Self::Uart0),
-            2 => Ok(Self::Gpio),
+            2 => Ok(Self::Gpio0),
             3 => Ok(Self::SpiDevice),
             4 => Ok(Self::I2c0),
             5 => Ok(Self::RvTimer),
             6 => Ok(Self::OtpCtrl),
             7 => Ok(Self::AlertHandler),
             8 => Ok(Self::SpiHost0),
-            9 => Ok(Self::PwrmgrAon),
-            10 => Ok(Self::AonTimerAon),
+            9 => Ok(Self::Pwrmgr),
+            10 => Ok(Self::AonTimer),
             11 => Ok(Self::Hmac),
             12 => Ok(Self::Kmac),
             13 => Ok(Self::Otbn),
@@ -856,70 +856,70 @@ pub enum PlicIrqId {
     Uart0RxParityErr = 8,
     /// uart0_tx_empty
     Uart0TxEmpty = 9,
-    /// gpio_gpio 0
-    GpioGpio0 = 10,
-    /// gpio_gpio 1
-    GpioGpio1 = 11,
-    /// gpio_gpio 2
-    GpioGpio2 = 12,
-    /// gpio_gpio 3
-    GpioGpio3 = 13,
-    /// gpio_gpio 4
-    GpioGpio4 = 14,
-    /// gpio_gpio 5
-    GpioGpio5 = 15,
-    /// gpio_gpio 6
-    GpioGpio6 = 16,
-    /// gpio_gpio 7
-    GpioGpio7 = 17,
-    /// gpio_gpio 8
-    GpioGpio8 = 18,
-    /// gpio_gpio 9
-    GpioGpio9 = 19,
-    /// gpio_gpio 10
-    GpioGpio10 = 20,
-    /// gpio_gpio 11
-    GpioGpio11 = 21,
-    /// gpio_gpio 12
-    GpioGpio12 = 22,
-    /// gpio_gpio 13
-    GpioGpio13 = 23,
-    /// gpio_gpio 14
-    GpioGpio14 = 24,
-    /// gpio_gpio 15
-    GpioGpio15 = 25,
-    /// gpio_gpio 16
-    GpioGpio16 = 26,
-    /// gpio_gpio 17
-    GpioGpio17 = 27,
-    /// gpio_gpio 18
-    GpioGpio18 = 28,
-    /// gpio_gpio 19
-    GpioGpio19 = 29,
-    /// gpio_gpio 20
-    GpioGpio20 = 30,
-    /// gpio_gpio 21
-    GpioGpio21 = 31,
-    /// gpio_gpio 22
-    GpioGpio22 = 32,
-    /// gpio_gpio 23
-    GpioGpio23 = 33,
-    /// gpio_gpio 24
-    GpioGpio24 = 34,
-    /// gpio_gpio 25
-    GpioGpio25 = 35,
-    /// gpio_gpio 26
-    GpioGpio26 = 36,
-    /// gpio_gpio 27
-    GpioGpio27 = 37,
-    /// gpio_gpio 28
-    GpioGpio28 = 38,
-    /// gpio_gpio 29
-    GpioGpio29 = 39,
-    /// gpio_gpio 30
-    GpioGpio30 = 40,
-    /// gpio_gpio 31
-    GpioGpio31 = 41,
+    /// gpio0_gpio 0
+    Gpio0Gpio0 = 10,
+    /// gpio0_gpio 1
+    Gpio0Gpio1 = 11,
+    /// gpio0_gpio 2
+    Gpio0Gpio2 = 12,
+    /// gpio0_gpio 3
+    Gpio0Gpio3 = 13,
+    /// gpio0_gpio 4
+    Gpio0Gpio4 = 14,
+    /// gpio0_gpio 5
+    Gpio0Gpio5 = 15,
+    /// gpio0_gpio 6
+    Gpio0Gpio6 = 16,
+    /// gpio0_gpio 7
+    Gpio0Gpio7 = 17,
+    /// gpio0_gpio 8
+    Gpio0Gpio8 = 18,
+    /// gpio0_gpio 9
+    Gpio0Gpio9 = 19,
+    /// gpio0_gpio 10
+    Gpio0Gpio10 = 20,
+    /// gpio0_gpio 11
+    Gpio0Gpio11 = 21,
+    /// gpio0_gpio 12
+    Gpio0Gpio12 = 22,
+    /// gpio0_gpio 13
+    Gpio0Gpio13 = 23,
+    /// gpio0_gpio 14
+    Gpio0Gpio14 = 24,
+    /// gpio0_gpio 15
+    Gpio0Gpio15 = 25,
+    /// gpio0_gpio 16
+    Gpio0Gpio16 = 26,
+    /// gpio0_gpio 17
+    Gpio0Gpio17 = 27,
+    /// gpio0_gpio 18
+    Gpio0Gpio18 = 28,
+    /// gpio0_gpio 19
+    Gpio0Gpio19 = 29,
+    /// gpio0_gpio 20
+    Gpio0Gpio20 = 30,
+    /// gpio0_gpio 21
+    Gpio0Gpio21 = 31,
+    /// gpio0_gpio 22
+    Gpio0Gpio22 = 32,
+    /// gpio0_gpio 23
+    Gpio0Gpio23 = 33,
+    /// gpio0_gpio 24
+    Gpio0Gpio24 = 34,
+    /// gpio0_gpio 25
+    Gpio0Gpio25 = 35,
+    /// gpio0_gpio 26
+    Gpio0Gpio26 = 36,
+    /// gpio0_gpio 27
+    Gpio0Gpio27 = 37,
+    /// gpio0_gpio 28
+    Gpio0Gpio28 = 38,
+    /// gpio0_gpio 29
+    Gpio0Gpio29 = 39,
+    /// gpio0_gpio 30
+    Gpio0Gpio30 = 40,
+    /// gpio0_gpio 31
+    Gpio0Gpio31 = 41,
     /// spi_device_upload_cmdfifo_not_empty
     SpiDeviceUploadCmdfifoNotEmpty = 42,
     /// spi_device_upload_payload_not_empty
@@ -984,12 +984,12 @@ pub enum PlicIrqId {
     SpiHost0Error = 72,
     /// spi_host0_spi_event
     SpiHost0SpiEvent = 73,
-    /// pwrmgr_aon_wakeup
-    PwrmgrAonWakeup = 74,
-    /// aon_timer_aon_wkup_timer_expired
-    AonTimerAonWkupTimerExpired = 75,
-    /// aon_timer_aon_wdog_timer_bark
-    AonTimerAonWdogTimerBark = 76,
+    /// pwrmgr_wakeup
+    PwrmgrWakeup = 74,
+    /// aon_timer_wkup_timer_expired
+    AonTimerWkupTimerExpired = 75,
+    /// aon_timer_wdog_timer_bark
+    AonTimerWdogTimerBark = 76,
     /// hmac_hmac_done
     HmacHmacDone = 77,
     /// hmac_fifo_empty
@@ -1116,38 +1116,38 @@ impl TryFrom<u32> for PlicIrqId {
             7 => Ok(Self::Uart0RxTimeout),
             8 => Ok(Self::Uart0RxParityErr),
             9 => Ok(Self::Uart0TxEmpty),
-            10 => Ok(Self::GpioGpio0),
-            11 => Ok(Self::GpioGpio1),
-            12 => Ok(Self::GpioGpio2),
-            13 => Ok(Self::GpioGpio3),
-            14 => Ok(Self::GpioGpio4),
-            15 => Ok(Self::GpioGpio5),
-            16 => Ok(Self::GpioGpio6),
-            17 => Ok(Self::GpioGpio7),
-            18 => Ok(Self::GpioGpio8),
-            19 => Ok(Self::GpioGpio9),
-            20 => Ok(Self::GpioGpio10),
-            21 => Ok(Self::GpioGpio11),
-            22 => Ok(Self::GpioGpio12),
-            23 => Ok(Self::GpioGpio13),
-            24 => Ok(Self::GpioGpio14),
-            25 => Ok(Self::GpioGpio15),
-            26 => Ok(Self::GpioGpio16),
-            27 => Ok(Self::GpioGpio17),
-            28 => Ok(Self::GpioGpio18),
-            29 => Ok(Self::GpioGpio19),
-            30 => Ok(Self::GpioGpio20),
-            31 => Ok(Self::GpioGpio21),
-            32 => Ok(Self::GpioGpio22),
-            33 => Ok(Self::GpioGpio23),
-            34 => Ok(Self::GpioGpio24),
-            35 => Ok(Self::GpioGpio25),
-            36 => Ok(Self::GpioGpio26),
-            37 => Ok(Self::GpioGpio27),
-            38 => Ok(Self::GpioGpio28),
-            39 => Ok(Self::GpioGpio29),
-            40 => Ok(Self::GpioGpio30),
-            41 => Ok(Self::GpioGpio31),
+            10 => Ok(Self::Gpio0Gpio0),
+            11 => Ok(Self::Gpio0Gpio1),
+            12 => Ok(Self::Gpio0Gpio2),
+            13 => Ok(Self::Gpio0Gpio3),
+            14 => Ok(Self::Gpio0Gpio4),
+            15 => Ok(Self::Gpio0Gpio5),
+            16 => Ok(Self::Gpio0Gpio6),
+            17 => Ok(Self::Gpio0Gpio7),
+            18 => Ok(Self::Gpio0Gpio8),
+            19 => Ok(Self::Gpio0Gpio9),
+            20 => Ok(Self::Gpio0Gpio10),
+            21 => Ok(Self::Gpio0Gpio11),
+            22 => Ok(Self::Gpio0Gpio12),
+            23 => Ok(Self::Gpio0Gpio13),
+            24 => Ok(Self::Gpio0Gpio14),
+            25 => Ok(Self::Gpio0Gpio15),
+            26 => Ok(Self::Gpio0Gpio16),
+            27 => Ok(Self::Gpio0Gpio17),
+            28 => Ok(Self::Gpio0Gpio18),
+            29 => Ok(Self::Gpio0Gpio19),
+            30 => Ok(Self::Gpio0Gpio20),
+            31 => Ok(Self::Gpio0Gpio21),
+            32 => Ok(Self::Gpio0Gpio22),
+            33 => Ok(Self::Gpio0Gpio23),
+            34 => Ok(Self::Gpio0Gpio24),
+            35 => Ok(Self::Gpio0Gpio25),
+            36 => Ok(Self::Gpio0Gpio26),
+            37 => Ok(Self::Gpio0Gpio27),
+            38 => Ok(Self::Gpio0Gpio28),
+            39 => Ok(Self::Gpio0Gpio29),
+            40 => Ok(Self::Gpio0Gpio30),
+            41 => Ok(Self::Gpio0Gpio31),
             42 => Ok(Self::SpiDeviceUploadCmdfifoNotEmpty),
             43 => Ok(Self::SpiDeviceUploadPayloadNotEmpty),
             44 => Ok(Self::SpiDeviceUploadPayloadOverflow),
@@ -1180,9 +1180,9 @@ impl TryFrom<u32> for PlicIrqId {
             71 => Ok(Self::AlertHandlerClassd),
             72 => Ok(Self::SpiHost0Error),
             73 => Ok(Self::SpiHost0SpiEvent),
-            74 => Ok(Self::PwrmgrAonWakeup),
-            75 => Ok(Self::AonTimerAonWkupTimerExpired),
-            76 => Ok(Self::AonTimerAonWdogTimerBark),
+            74 => Ok(Self::PwrmgrWakeup),
+            75 => Ok(Self::AonTimerWkupTimerExpired),
+            76 => Ok(Self::AonTimerWdogTimerBark),
             77 => Ok(Self::HmacHmacDone),
             78 => Ok(Self::HmacFifoEmpty),
             79 => Ok(Self::HmacHmacErr),
@@ -1279,70 +1279,70 @@ pub const PLIC_INTERRUPT_FOR_PERIPHERAL: [PlicPeripheral; 132] = [
     PlicPeripheral::Uart0,
     // Uart0TxEmpty -> PlicPeripheral::Uart0
     PlicPeripheral::Uart0,
-    // GpioGpio0 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio1 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio2 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio3 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio4 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio5 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio6 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio7 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio8 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio9 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio10 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio11 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio12 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio13 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio14 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio15 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio16 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio17 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio18 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio19 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio20 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio21 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio22 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio23 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio24 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio25 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio26 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio27 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio28 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio29 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio30 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
-    // GpioGpio31 -> PlicPeripheral::Gpio
-    PlicPeripheral::Gpio,
+    // Gpio0Gpio0 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio1 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio2 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio3 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio4 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio5 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio6 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio7 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio8 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio9 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio10 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio11 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio12 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio13 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio14 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio15 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio16 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio17 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio18 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio19 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio20 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio21 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio22 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio23 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio24 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio25 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio26 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio27 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio28 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio29 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio30 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
+    // Gpio0Gpio31 -> PlicPeripheral::Gpio0
+    PlicPeripheral::Gpio0,
     // SpiDeviceUploadCmdfifoNotEmpty -> PlicPeripheral::SpiDevice
     PlicPeripheral::SpiDevice,
     // SpiDeviceUploadPayloadNotEmpty -> PlicPeripheral::SpiDevice
@@ -1407,12 +1407,12 @@ pub const PLIC_INTERRUPT_FOR_PERIPHERAL: [PlicPeripheral; 132] = [
     PlicPeripheral::SpiHost0,
     // SpiHost0SpiEvent -> PlicPeripheral::SpiHost0
     PlicPeripheral::SpiHost0,
-    // PwrmgrAonWakeup -> PlicPeripheral::PwrmgrAon
-    PlicPeripheral::PwrmgrAon,
-    // AonTimerAonWkupTimerExpired -> PlicPeripheral::AonTimerAon
-    PlicPeripheral::AonTimerAon,
-    // AonTimerAonWdogTimerBark -> PlicPeripheral::AonTimerAon
-    PlicPeripheral::AonTimerAon,
+    // PwrmgrWakeup -> PlicPeripheral::Pwrmgr
+    PlicPeripheral::Pwrmgr,
+    // AonTimerWkupTimerExpired -> PlicPeripheral::AonTimer
+    PlicPeripheral::AonTimer,
+    // AonTimerWdogTimerBark -> PlicPeripheral::AonTimer
+    PlicPeripheral::AonTimer,
     // HmacHmacDone -> PlicPeripheral::Hmac
     PlicPeripheral::Hmac,
     // HmacFifoEmpty -> PlicPeripheral::Hmac
@@ -1536,8 +1536,8 @@ pub enum AlertPeripheral {
     External = 0,
     /// uart0
     Uart0 = 1,
-    /// gpio
-    Gpio = 2,
+    /// gpio0
+    Gpio0 = 2,
     /// spi_device
     SpiDevice = 3,
     /// i2c0
@@ -1550,20 +1550,20 @@ pub enum AlertPeripheral {
     LcCtrl = 7,
     /// spi_host0
     SpiHost0 = 8,
-    /// pwrmgr_aon
-    PwrmgrAon = 9,
-    /// rstmgr_aon
-    RstmgrAon = 10,
-    /// clkmgr_aon
-    ClkmgrAon = 11,
-    /// pinmux_aon
-    PinmuxAon = 12,
-    /// aon_timer_aon
-    AonTimerAon = 13,
+    /// pwrmgr
+    Pwrmgr = 9,
+    /// rstmgr
+    Rstmgr = 10,
+    /// clkmgr
+    Clkmgr = 11,
+    /// pinmux
+    Pinmux = 12,
+    /// aon_timer
+    AonTimer = 13,
     /// soc_proxy
     SocProxy = 14,
-    /// sram_ctrl_ret_aon
-    SramCtrlRetAon = 15,
+    /// sram_ctrl_ret
+    SramCtrlRet = 15,
     /// rv_dm
     RvDm = 16,
     /// rv_plic
@@ -1635,8 +1635,8 @@ pub enum AlertPeripheral {
 pub enum AlertId {
     /// uart0_fatal_fault
     Uart0FatalFault = 0,
-    /// gpio_fatal_fault
-    GpioFatalFault = 1,
+    /// gpio0_fatal_fault
+    Gpio0FatalFault = 1,
     /// spi_device_fatal_fault
     SpiDeviceFatalFault = 2,
     /// i2c0_fatal_fault
@@ -1661,24 +1661,24 @@ pub enum AlertId {
     LcCtrlFatalBusIntegError = 12,
     /// spi_host0_fatal_fault
     SpiHost0FatalFault = 13,
-    /// pwrmgr_aon_fatal_fault
-    PwrmgrAonFatalFault = 14,
-    /// rstmgr_aon_fatal_fault
-    RstmgrAonFatalFault = 15,
-    /// rstmgr_aon_fatal_cnsty_fault
-    RstmgrAonFatalCnstyFault = 16,
-    /// clkmgr_aon_recov_fault
-    ClkmgrAonRecovFault = 17,
-    /// clkmgr_aon_fatal_fault
-    ClkmgrAonFatalFault = 18,
-    /// pinmux_aon_fatal_fault
-    PinmuxAonFatalFault = 19,
-    /// aon_timer_aon_fatal_fault
-    AonTimerAonFatalFault = 20,
+    /// pwrmgr_fatal_fault
+    PwrmgrFatalFault = 14,
+    /// rstmgr_fatal_fault
+    RstmgrFatalFault = 15,
+    /// rstmgr_fatal_cnsty_fault
+    RstmgrFatalCnstyFault = 16,
+    /// clkmgr_recov_fault
+    ClkmgrRecovFault = 17,
+    /// clkmgr_fatal_fault
+    ClkmgrFatalFault = 18,
+    /// pinmux_fatal_fault
+    PinmuxFatalFault = 19,
+    /// aon_timer_fatal_fault
+    AonTimerFatalFault = 20,
     /// soc_proxy_fatal_alert_intg
     SocProxyFatalAlertIntg = 21,
-    /// sram_ctrl_ret_aon_fatal_error
-    SramCtrlRetAonFatalError = 22,
+    /// sram_ctrl_ret_fatal_error
+    SramCtrlRetFatalError = 22,
     /// rv_dm_fatal_fault
     RvDmFatalFault = 23,
     /// rv_plic_fatal_fault
@@ -1794,7 +1794,7 @@ impl TryFrom<u32> for AlertId {
     fn try_from(val: u32) -> Result<Self, Self::Error> {
         match val {
             0 => Ok(Self::Uart0FatalFault),
-            1 => Ok(Self::GpioFatalFault),
+            1 => Ok(Self::Gpio0FatalFault),
             2 => Ok(Self::SpiDeviceFatalFault),
             3 => Ok(Self::I2c0FatalFault),
             4 => Ok(Self::RvTimerFatalFault),
@@ -1807,15 +1807,15 @@ impl TryFrom<u32> for AlertId {
             11 => Ok(Self::LcCtrlFatalStateError),
             12 => Ok(Self::LcCtrlFatalBusIntegError),
             13 => Ok(Self::SpiHost0FatalFault),
-            14 => Ok(Self::PwrmgrAonFatalFault),
-            15 => Ok(Self::RstmgrAonFatalFault),
-            16 => Ok(Self::RstmgrAonFatalCnstyFault),
-            17 => Ok(Self::ClkmgrAonRecovFault),
-            18 => Ok(Self::ClkmgrAonFatalFault),
-            19 => Ok(Self::PinmuxAonFatalFault),
-            20 => Ok(Self::AonTimerAonFatalFault),
+            14 => Ok(Self::PwrmgrFatalFault),
+            15 => Ok(Self::RstmgrFatalFault),
+            16 => Ok(Self::RstmgrFatalCnstyFault),
+            17 => Ok(Self::ClkmgrRecovFault),
+            18 => Ok(Self::ClkmgrFatalFault),
+            19 => Ok(Self::PinmuxFatalFault),
+            20 => Ok(Self::AonTimerFatalFault),
             21 => Ok(Self::SocProxyFatalAlertIntg),
-            22 => Ok(Self::SramCtrlRetAonFatalError),
+            22 => Ok(Self::SramCtrlRetFatalError),
             23 => Ok(Self::RvDmFatalFault),
             24 => Ok(Self::RvPlicFatalFault),
             25 => Ok(Self::AesRecovCtrlUpdateErr),
@@ -1882,8 +1882,8 @@ impl TryFrom<u32> for AlertId {
 pub const ALERT_FOR_PERIPHERAL: [AlertPeripheral; 77] = [
     // Uart0FatalFault -> AlertPeripheral::Uart0
     AlertPeripheral::Uart0,
-    // GpioFatalFault -> AlertPeripheral::Gpio
-    AlertPeripheral::Gpio,
+    // Gpio0FatalFault -> AlertPeripheral::Gpio0
+    AlertPeripheral::Gpio0,
     // SpiDeviceFatalFault -> AlertPeripheral::SpiDevice
     AlertPeripheral::SpiDevice,
     // I2c0FatalFault -> AlertPeripheral::I2c0
@@ -1908,24 +1908,24 @@ pub const ALERT_FOR_PERIPHERAL: [AlertPeripheral; 77] = [
     AlertPeripheral::LcCtrl,
     // SpiHost0FatalFault -> AlertPeripheral::SpiHost0
     AlertPeripheral::SpiHost0,
-    // PwrmgrAonFatalFault -> AlertPeripheral::PwrmgrAon
-    AlertPeripheral::PwrmgrAon,
-    // RstmgrAonFatalFault -> AlertPeripheral::RstmgrAon
-    AlertPeripheral::RstmgrAon,
-    // RstmgrAonFatalCnstyFault -> AlertPeripheral::RstmgrAon
-    AlertPeripheral::RstmgrAon,
-    // ClkmgrAonRecovFault -> AlertPeripheral::ClkmgrAon
-    AlertPeripheral::ClkmgrAon,
-    // ClkmgrAonFatalFault -> AlertPeripheral::ClkmgrAon
-    AlertPeripheral::ClkmgrAon,
-    // PinmuxAonFatalFault -> AlertPeripheral::PinmuxAon
-    AlertPeripheral::PinmuxAon,
-    // AonTimerAonFatalFault -> AlertPeripheral::AonTimerAon
-    AlertPeripheral::AonTimerAon,
+    // PwrmgrFatalFault -> AlertPeripheral::Pwrmgr
+    AlertPeripheral::Pwrmgr,
+    // RstmgrFatalFault -> AlertPeripheral::Rstmgr
+    AlertPeripheral::Rstmgr,
+    // RstmgrFatalCnstyFault -> AlertPeripheral::Rstmgr
+    AlertPeripheral::Rstmgr,
+    // ClkmgrRecovFault -> AlertPeripheral::Clkmgr
+    AlertPeripheral::Clkmgr,
+    // ClkmgrFatalFault -> AlertPeripheral::Clkmgr
+    AlertPeripheral::Clkmgr,
+    // PinmuxFatalFault -> AlertPeripheral::Pinmux
+    AlertPeripheral::Pinmux,
+    // AonTimerFatalFault -> AlertPeripheral::AonTimer
+    AlertPeripheral::AonTimer,
     // SocProxyFatalAlertIntg -> AlertPeripheral::SocProxy
     AlertPeripheral::SocProxy,
-    // SramCtrlRetAonFatalError -> AlertPeripheral::SramCtrlRetAon
-    AlertPeripheral::SramCtrlRetAon,
+    // SramCtrlRetFatalError -> AlertPeripheral::SramCtrlRet
+    AlertPeripheral::SramCtrlRet,
     // RvDmFatalFault -> AlertPeripheral::RvDm
     AlertPeripheral::RvDm,
     // RvPlicFatalFault -> AlertPeripheral::RvPlic
@@ -2232,38 +2232,38 @@ pub enum DirectPads {
     SpiDeviceSd3 = 7,
     I2c0Scl = 8,
     I2c0Sda = 9,
-    GpioGpio0 = 10,
-    GpioGpio1 = 11,
-    GpioGpio2 = 12,
-    GpioGpio3 = 13,
-    GpioGpio4 = 14,
-    GpioGpio5 = 15,
-    GpioGpio6 = 16,
-    GpioGpio7 = 17,
-    GpioGpio8 = 18,
-    GpioGpio9 = 19,
-    GpioGpio10 = 20,
-    GpioGpio11 = 21,
-    GpioGpio12 = 22,
-    GpioGpio13 = 23,
-    GpioGpio14 = 24,
-    GpioGpio15 = 25,
-    GpioGpio16 = 26,
-    GpioGpio17 = 27,
-    GpioGpio18 = 28,
-    GpioGpio19 = 29,
-    GpioGpio20 = 30,
-    GpioGpio21 = 31,
-    GpioGpio22 = 32,
-    GpioGpio23 = 33,
-    GpioGpio24 = 34,
-    GpioGpio25 = 35,
-    GpioGpio26 = 36,
-    GpioGpio27 = 37,
-    GpioGpio28 = 38,
-    GpioGpio29 = 39,
-    GpioGpio30 = 40,
-    GpioGpio31 = 41,
+    Gpio0Gpio0 = 10,
+    Gpio0Gpio1 = 11,
+    Gpio0Gpio2 = 12,
+    Gpio0Gpio3 = 13,
+    Gpio0Gpio4 = 14,
+    Gpio0Gpio5 = 15,
+    Gpio0Gpio6 = 16,
+    Gpio0Gpio7 = 17,
+    Gpio0Gpio8 = 18,
+    Gpio0Gpio9 = 19,
+    Gpio0Gpio10 = 20,
+    Gpio0Gpio11 = 21,
+    Gpio0Gpio12 = 22,
+    Gpio0Gpio13 = 23,
+    Gpio0Gpio14 = 24,
+    Gpio0Gpio15 = 25,
+    Gpio0Gpio16 = 26,
+    Gpio0Gpio17 = 27,
+    Gpio0Gpio18 = 28,
+    Gpio0Gpio19 = 29,
+    Gpio0Gpio20 = 30,
+    Gpio0Gpio21 = 31,
+    Gpio0Gpio22 = 32,
+    Gpio0Gpio23 = 33,
+    Gpio0Gpio24 = 34,
+    Gpio0Gpio25 = 35,
+    Gpio0Gpio26 = 36,
+    Gpio0Gpio27 = 37,
+    Gpio0Gpio28 = 38,
+    Gpio0Gpio29 = 39,
+    Gpio0Gpio30 = 40,
+    Gpio0Gpio31 = 41,
     SpiDeviceSck = 42,
     SpiDeviceCsb = 43,
     SpiDeviceTpmCsb = 44,
@@ -2311,38 +2311,38 @@ impl TryFrom<u32> for DirectPads {
             7 => Ok(Self::SpiDeviceSd3),
             8 => Ok(Self::I2c0Scl),
             9 => Ok(Self::I2c0Sda),
-            10 => Ok(Self::GpioGpio0),
-            11 => Ok(Self::GpioGpio1),
-            12 => Ok(Self::GpioGpio2),
-            13 => Ok(Self::GpioGpio3),
-            14 => Ok(Self::GpioGpio4),
-            15 => Ok(Self::GpioGpio5),
-            16 => Ok(Self::GpioGpio6),
-            17 => Ok(Self::GpioGpio7),
-            18 => Ok(Self::GpioGpio8),
-            19 => Ok(Self::GpioGpio9),
-            20 => Ok(Self::GpioGpio10),
-            21 => Ok(Self::GpioGpio11),
-            22 => Ok(Self::GpioGpio12),
-            23 => Ok(Self::GpioGpio13),
-            24 => Ok(Self::GpioGpio14),
-            25 => Ok(Self::GpioGpio15),
-            26 => Ok(Self::GpioGpio16),
-            27 => Ok(Self::GpioGpio17),
-            28 => Ok(Self::GpioGpio18),
-            29 => Ok(Self::GpioGpio19),
-            30 => Ok(Self::GpioGpio20),
-            31 => Ok(Self::GpioGpio21),
-            32 => Ok(Self::GpioGpio22),
-            33 => Ok(Self::GpioGpio23),
-            34 => Ok(Self::GpioGpio24),
-            35 => Ok(Self::GpioGpio25),
-            36 => Ok(Self::GpioGpio26),
-            37 => Ok(Self::GpioGpio27),
-            38 => Ok(Self::GpioGpio28),
-            39 => Ok(Self::GpioGpio29),
-            40 => Ok(Self::GpioGpio30),
-            41 => Ok(Self::GpioGpio31),
+            10 => Ok(Self::Gpio0Gpio0),
+            11 => Ok(Self::Gpio0Gpio1),
+            12 => Ok(Self::Gpio0Gpio2),
+            13 => Ok(Self::Gpio0Gpio3),
+            14 => Ok(Self::Gpio0Gpio4),
+            15 => Ok(Self::Gpio0Gpio5),
+            16 => Ok(Self::Gpio0Gpio6),
+            17 => Ok(Self::Gpio0Gpio7),
+            18 => Ok(Self::Gpio0Gpio8),
+            19 => Ok(Self::Gpio0Gpio9),
+            20 => Ok(Self::Gpio0Gpio10),
+            21 => Ok(Self::Gpio0Gpio11),
+            22 => Ok(Self::Gpio0Gpio12),
+            23 => Ok(Self::Gpio0Gpio13),
+            24 => Ok(Self::Gpio0Gpio14),
+            25 => Ok(Self::Gpio0Gpio15),
+            26 => Ok(Self::Gpio0Gpio16),
+            27 => Ok(Self::Gpio0Gpio17),
+            28 => Ok(Self::Gpio0Gpio18),
+            29 => Ok(Self::Gpio0Gpio19),
+            30 => Ok(Self::Gpio0Gpio20),
+            31 => Ok(Self::Gpio0Gpio21),
+            32 => Ok(Self::Gpio0Gpio22),
+            33 => Ok(Self::Gpio0Gpio23),
+            34 => Ok(Self::Gpio0Gpio24),
+            35 => Ok(Self::Gpio0Gpio25),
+            36 => Ok(Self::Gpio0Gpio26),
+            37 => Ok(Self::Gpio0Gpio27),
+            38 => Ok(Self::Gpio0Gpio28),
+            39 => Ok(Self::Gpio0Gpio29),
+            40 => Ok(Self::Gpio0Gpio30),
+            41 => Ok(Self::Gpio0Gpio31),
             42 => Ok(Self::SpiDeviceSck),
             43 => Ok(Self::SpiDeviceCsb),
             44 => Ok(Self::SpiDeviceTpmCsb),
@@ -2422,8 +2422,8 @@ impl TryFrom<u32> for MuxedPads {
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(u32)]
 pub enum PowerManagerWakeUps {
-    PinmuxAonPinWkupReq = 0,
-    AonTimerAonWkupReq = 1,
+    PinmuxPinWkupReq = 0,
+    AonTimerWkupReq = 1,
     SocProxyWkupExternalReq = 2,
 }
 
@@ -2440,7 +2440,7 @@ pub enum ResetManagerSwResets {
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(u32)]
 pub enum PowerManagerResetRequests {
-    AonTimerAonAonTimerRstReq = 0,
+    AonTimerAonTimerRstReq = 0,
     SocProxyRstReqExternal = 1,
 }
 

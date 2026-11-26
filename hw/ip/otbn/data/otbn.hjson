@@ -8,6 +8,8 @@
   one_paragraph_desc: '''
   OpenTitan Big Number Accelerator (OTBN) is a programmable coprocessor for asymmetric cryptographic algorithms such as RSA or elliptic curve cryptography (ECC).
   Such algorithms are dominated by wide integer arithmetic, which are executed on OTBN's 256-bit-wide data path.
+  OTBN also supports post-quantum cryptography (PQC) algorithms.
+  These operate on smaller numbers, but by making use of the 32-bit SIMD instructions the 256b wide registers can be used to efficiently vectorize the computations.
   The data OTBN processes is often security sensitive, and OTBN is designed to reduce the attack surface by
   (1) keeping the instruction set and the processor design as simple as possible to aid verification,
   (2) minimizing control flow and clearly separating it from data flow,
@@ -78,14 +80,31 @@
       desc:    '''
         Default seed of the PRNG used for URND.
       '''
-      randcount: "256",
+      randcount: "288",
       randtype:  "data"
     },
-    { name:    "SecMuteUrnd"
+    { name:    "RndCnstUrndPerm",
+      type:    "otbn_pkg::urnd_perm_t",
+      desc:    "Compile-time random permutation applied to the primary URND output, directly after the PRNG and before it is distributed to the rest of the design.",
+      randcount: "389",
+      randtype:  "perm"
+    },
+    { name:    "SecFixMaiOpSeq"
       type:    "bit"
       default: "0"
       desc: '''
-        If enabled (1), URND is advanced only when data is needed.
+        If enabled (1), masking accelerator interface will not randomize operand start indexes.
+        Disabled (0) by default.
+        Useful for SCA measurements only.
+        '''
+      local:   "false"
+      expose:  "true"
+    }
+    { name:    "SecFixMacOpSeq"
+      type:    "bit"
+      default: "0"
+      desc: '''
+        If enabled (1), the BN MAC will not randomize the order in which the vector elements are processed for vectorized multiplication instructions.
         Disabled (0) by default.
         Useful for SCA measurements only.
         '''
@@ -103,12 +122,31 @@
       local:   "false"
       expose:  "true"
     }
+    { name:    "FeatStubMai"
+      type:    "bit"
+      default: "0"
+      desc: '''
+        If enabled (1), MAI and mask accelerator are not preset in the design.
+        Disabled (0) by default.
+        Useful for resource-bound targets only. Can break software setups and DV.
+        '''
+      local:   "false"
+      expose:  "true"
+    }
     { name:    "RndCnstBnMacUrndPerm",
       type:    "otbn_pkg::bn_mac_urnd_perm_t",
       desc:    '''
         Compile-time random permutation for URND permutation in BN MAC.
       '''
       randcount: "256",
+      randtype:  "perm"
+    },
+    { name:    "RndCnstMaiUrndPerm",
+      type:    "otbn_pkg::mai_urnd_perm_t",
+      desc:    '''
+        Compile-time random permutation for URND permutation in MAI.
+      '''
+      randcount: "389",
       randtype:  "perm"
     },
     { name: "RndCnstOtbnKey",
@@ -130,7 +168,7 @@
   ]
   interrupt_list: [
     { name: "done"
-      desc: "OTBN has completed the operation."
+      desc: "OTBN has completed an operation, encountered a WFI instruction or locked itself during an operation."
     }
   ]
   alert_list: [
@@ -179,27 +217,15 @@
     // ram configuration
     { struct:  "ram_1p_cfg",
       package: "prim_ram_1p_pkg",
-      type:    "uni",
+      type:    "req_rsp",
       name:    "ram_cfg_imem",
-      act:     "rcv"
+      act:     "rsp"
     },
     { struct:  "ram_1p_cfg",
       package: "prim_ram_1p_pkg",
-      type:    "uni",
+      type:    "req_rsp",
       name:    "ram_cfg_dmem",
-      act:     "rcv"
-    },
-    { struct:  "ram_1p_cfg_rsp",
-      package: "prim_ram_1p_pkg",
-      type:    "uni",
-      name:    "ram_cfg_rsp_imem",
-      act:     "req"
-    },
-    { struct:  "ram_1p_cfg_rsp",
-      package: "prim_ram_1p_pkg",
-      type:    "uni",
-      name:    "ram_cfg_rsp_dmem",
-      act:     "req"
+      act:     "rsp"
     },
 
     // Lifecycle escalation
@@ -229,11 +255,34 @@
     },
 
     // Key sideload
-    { struct:  "otbn_key_req"
+    { struct:  "wide_hw_key_req"
       type:    "uni"
       name:    "keymgr_key"
       act:     "rcv"
-      package: "keymgr_pkg"
+      package: "keymgr_dpe_pkg"
+    },
+
+    // KMAC interface
+    { struct:  "app"
+      type:    "req_rsp"
+      name:    "kmac_app"
+      act:     "req"
+      package: "kmac_pkg"
+    },
+
+    // Keymgr interface
+    { struct:  "app"
+      type:    "req_rsp"
+      name:    "keymgr_app"
+      act:     "rsp"
+      package: "kmac_pkg"
+    },
+    { struct:  "mubi4",
+      type:    "uni",
+      name:    "keymgr_sensitive_key",
+      act:     "rcv",
+      package: "prim_mubi_pkg",
+      default: "prim_mubi_pkg::MuBi4False",
     },
   ],
   features: [
@@ -421,10 +470,10 @@
 
   regwidth: "32"
   registers: [
-    // The magic values for EXECUTE, SEC_WIPE_DMEM and SEC_WIPE_IMEM in the CMD
-    // register below were generated with the sparse-fsm-encode.py script:
+    // The magic values in the CMD register below were generated with the sparse-fsm-encode.py
+    // script:
     //
-    //   util/design/sparse-fsm-encode.py -d 4 -m 3 -n 8 --avoid-zero -s 1
+    //   util/design/sparse-fsm-encode.py -d 4 -m 4 -n 8 --avoid-zero -s 1
     //
     // and have a hamming distance of at least 4 from one another and the zero
     // word.
@@ -432,13 +481,14 @@
       desc: '''
         Command Register
 
-        A command initiates an OTBN operation. While performing the operation,
+        Any command except `RESUME` initiates an OTBN operation. While performing the operation,
         OTBN is busy; the !!STATUS register reflects that.
 
         All operations signal their completion by raising the done
         interrupt; alternatively, software may poll the !!STATUS register.
 
-        Writes are ignored if OTBN is not idle.
+        The EXECUTE, SEC_WIPE_DMEM, and SEC_WIPE_IMEM commands take only effect if OTBN is idle.
+        The RESUME command only takes effect if OTBN is paused.
         Unrecognized commands are ignored.
       ''',
       swaccess: "wo",
@@ -457,6 +507,7 @@
             | 0xd8  | EXECUTE       | Starts the execution of the program stored in the instruction memory, starting at address zero. |
             | 0xc3  | SEC_WIPE_DMEM | Securely removes all contents from the data memory. |
             | 0x1e  | SEC_WIPE_IMEM | Securely removes all contents from the instruction  memory. |
+            | 0xa6  | RESUME        | Resumes execution of a program that was previously paused by a WFI instruction. |
           '''
           tags: [
             // Don't write this field in the automated CSR tests: it would
@@ -484,12 +535,36 @@
 
             Writes are ignored if OTBN is not idle.
           '''
+        },
+        { bits: "1",
+          name: "wfi_enabled",
+          resval: 0,
+          desc: '''
+            Controls whether the WFI instruction is enabled.
+
+            When set, the WFI instruction can be used to pause execution.
+            When cleared, the WFI instruction is treated as an invalid instruction.
+
+            Writes are ignored if OTBN is not idle.
+          '''
+        },
+        { bits: "2",
+          name: "urnd_ctrl_enabled",
+          resval: 0,
+          desc: '''
+            Controls whether the URND_CTRL CSR is enabled.
+
+            When set, OTBN SW can use the functionality provided by the URND_CTRL CSR.
+            When cleared, writes to URND_CTRL have no effect.
+
+            Writes are ignored if OTBN is not idle.
+          '''
         }
       ],
       tags: [
-        // Don't write this register in the automated CSR tests, because those
-        // tests are not aware whether OTBN is idle or not. If OTBN is not idle,
-        // it ignores the write and the test would fail.
+        // Don't write this register in the automated CSR tests, because those tests are not aware
+        // whether OTBN is accepting commands or not. If OTBN is not accepting commands, it ignores
+        // the write and the test would fail.
         "excl:CsrAllTests:CsrExclWrite"
       ]
     }
@@ -516,6 +591,7 @@
             | 0x02  | BUSY_SEC_WIPE_DMEM | OTBN is busy securely wiping the data memory.         |
             | 0x03  | BUSY_SEC_WIPE_IMEM | OTBN is busy securely wiping the instruction memory.  |
             | 0x04  | BUSY_SEC_WIPE_INT  | OTBN is busy securely wiping the internal state.      |
+            | 0x05  | PAUSED             | OTBN is paused due to a WFI instruction.              |
             | 0xFF  | LOCKED             | OTBN is locked as reaction to a fatal error, and must be reset to unlock it again. See also the section "Reaction to Fatal Errors". |
 
           '''
@@ -592,6 +668,11 @@
           name: "rnd_fips_chk_fail"
           resval: 0,
           desc: "An `RND_FIPS_CHK_FAIL` error was observed."
+        }
+        { bits: "8",
+          name: "mai_software_error"
+          resval: 0,
+          desc: "An `MAI_SOFTWARE_ERROR` error was observed."
         }
 
         // Fatal errors. Keep in sync with list in FATAL_ALERT_CAUSE.
@@ -754,6 +835,27 @@
         // updates on memory writes).
         "excl:CsrAllTests:CsrExclAll"
       ]
+    }
+
+    { skipto: "0x2000" }
+
+    { multireg: {
+      name: "SCRATCH",
+      desc: '''
+        General-purpose 128-bit scratch storage for software use.
+      '''
+      count: "4",
+      cname: "SCRATCH",
+      swaccess: "rw",
+      hwaccess: "none",
+      fields: [
+        { bits: "31:0",
+          name: "SCRATCH",
+          resval: "0",
+          desc: "Scratch data"
+        }
+      ]
+      }
     }
 
     { skipto: "0x4000" }

@@ -14,8 +14,7 @@ from Crypto.Hash import cSHAKE256
 
 from mem import MemChunk, MemFile
 from util.design.prince import prince, sbox  # type: ignore
-from util.design.secded_gen import ecc_encode_some  # type: ignore
-from util.design.secded_gen import load_secded_config
+from util.design.secded_gen import ecc_encode_many  # type: ignore
 
 
 class ScramblingMode(Enum):
@@ -312,7 +311,6 @@ class Scrambler:
         self.rom_size_words = rom_size_words
         self.rom_base = rom_base
 
-        self.config = load_secded_config()
         self.hash_file = hash_file
 
         self._addr_width = (rom_size_words - 1).bit_length()
@@ -368,16 +366,75 @@ class Scrambler:
         assert self._addr_width < self.nonce_width
         data_nonce_width = self.nonce_width - self._addr_width
         addr_scr_nonce = self.nonce >> data_nonce_width
-        return subst_perm_enc(log_addr, addr_scr_nonce, self._addr_width,
-                              self.subst_perm_rounds)
+        if (self.rom_size_words == 2**self._addr_width):
+            # Because the memory depth is exactly the size addressable by _addr_width, we can
+            # simply pass the full address through the S&P network.
+            sp_width = self._addr_width
+            num_chunks = 1
+        else:
+            # The memory depth is not a power of two. We split the memory into `num_chunks` chunks
+            # with a power-of-two depth. Within the chunks, addresses get scrambled with the S&P
+            # network. The distribution of the chunks onto the actual memory is determined by the
+            # `off_addr` bits of the nonce.
+            sp_depth = self.rom_size_words & (-self.rom_size_words)
+            num_chunks = self.rom_size_words // sp_depth
+            assert num_chunks * sp_depth == self.rom_size_words
+            sp_width = (sp_depth - 1).bit_length()
+        # Pass the `sp_width` LSBs through the S&P network.
+        sp_addr = log_addr & ((1 << sp_width) - 1)
+        sp_nonce = addr_scr_nonce & ((1 << sp_width) - 1)
+        sp_encrypted_addr = subst_perm_enc(sp_addr, sp_nonce, sp_width,
+                                           self.subst_perm_rounds)
+        if (self.rom_size_words == 2**self._addr_width):
+            encrypted_addr = sp_encrypted_addr
+        else:
+            # Strip off the top-most `off_width` bits of the address and nonce to compute the chunk
+            # offset.
+            off_addr = log_addr >> sp_width
+            off_nonce = addr_scr_nonce >> sp_width
+            # Compute the offset and wrap around if necessary.
+            off_encrypted = (off_addr + off_nonce) % num_chunks
+            # Stitch the decrypted address together.
+            encrypted_addr = (off_encrypted << sp_width) + sp_encrypted_addr
+        return encrypted_addr
 
     def addr_sp_dec(self, phy_addr: int) -> int:
         assert self._addr_width < self.nonce_width
-
         data_nonce_width = self.nonce_width - self._addr_width
         addr_scr_nonce = self.nonce >> data_nonce_width
-        return subst_perm_dec(phy_addr, addr_scr_nonce, self._addr_width,
-                              self.subst_perm_rounds)
+        if (self.rom_size_words == 2**self._addr_width):
+            # Because the memory depth is exactly the size addressable by _addr_width, we can
+            # simply pass the full address through the S&P network.
+            sp_width = self._addr_width
+            num_chunks = 1
+        else:
+            # The memory depth is not a power of two. We split the memory into `num_chunks` chunks
+            # with a power-of-two depth. Within the chunks, addresses get scrambled with the S&P
+            # network. The distribution of the chunks onto the actual memory is determined by the
+            # `off_addr` bits of the nonce.
+            sp_depth = self.rom_size_words & (-self.rom_size_words)
+            num_chunks = self.rom_size_words // sp_depth
+            assert num_chunks * sp_depth == self.rom_size_words
+            sp_width = (sp_depth - 1).bit_length()
+        # Pass the `sp_width` LSBs through the S&P network.
+        sp_addr = phy_addr & ((1 << sp_width) - 1)
+        sp_nonce = addr_scr_nonce & ((1 << sp_width) - 1)
+        sp_decrypted_addr = subst_perm_dec(sp_addr, sp_nonce, sp_width,
+                                           self.subst_perm_rounds)
+        if (self.rom_size_words == 2**self._addr_width):
+            decrypted_addr = sp_decrypted_addr
+        else:
+            # Strip off the top-most `off_width` bits of the address and nonce to compute the chunk
+            # offset.
+            off_addr = phy_addr >> sp_width
+            off_nonce = addr_scr_nonce >> sp_width
+            # Compute the offset and wrap around if necessary. This must be the inverse of the
+            # addition performed in addr_sp_enc, i.e. subtraction, so that addr_sp_dec is the
+            # true inverse of addr_sp_enc for every nonce value.
+            off_decrypted = (off_addr - off_nonce) % num_chunks
+            # Stitch the decrypted address together.
+            decrypted_addr = (off_decrypted << sp_width) + sp_decrypted_addr
+        return decrypted_addr
 
     def scramble_word(self, width: int, log_addr: int, clr_data: int) -> int:
         '''Scramble clr_data at the given logical address.'''
@@ -483,8 +540,7 @@ class Scrambler:
                 w39 = w32 | (chk_bits << 32)
                 clr39 = self.unscramble_word(39, log_addr, w39)
                 clr32 = clr39 & mask32
-                exp39 = ecc_encode_some(self.config, 'inv_hsiao', 32,
-                                        [clr32])[0][0]
+                exp39 = ecc_encode_many('inv_hsiao', 32, [clr32])[0][0]
                 if clr39 != exp39:
                     # The checksum doesn't match. Excellent!
                     found_mismatch = True
@@ -527,8 +583,9 @@ def main() -> int:
         clr_flat.write_vmem(args.outfile)
         return 0
 
-    # Extend from 32 bits to 39 by adding Hsiao (39,32) ECC bits.
-    clr_flat.add_ecc32()
+    # Extend from 32 bits to 39 by adding Hsiao (39,32) ECC bits. ROM is not
+    # yet scrambled, so we expect repeated words (padding, zeroes).
+    clr_flat.add_ecc32(expect_repeats=True)
     assert clr_flat.width == 39
 
     # Scramble the memory

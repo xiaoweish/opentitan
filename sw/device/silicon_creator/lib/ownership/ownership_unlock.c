@@ -4,6 +4,7 @@
 
 #include "sw/device/silicon_creator/lib/ownership/ownership_unlock.h"
 
+#include "sw/device/lib/base/hardened.h"
 #include "sw/device/lib/base/macros.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/silicon_creator/lib/boot_data.h"
@@ -31,6 +32,11 @@ static rom_error_t do_unlock(boot_svc_msg_t *msg, boot_data_t *bootdata,
   if (!nonce_equal(&msg->ownership_unlock_req.nonce, &bootdata->nonce)) {
     return kErrorOwnershipInvalidNonce;
   }
+  HARDENED_CHECK_EQ(
+      nonce_equal((const nonce_t *)launderw(
+                      (uintptr_t)&msg->ownership_unlock_req.nonce),
+                  (const nonce_t *)launderw((uintptr_t)&bootdata->nonce)),
+      true);
 
   // Verify the device identification number is correct.
   lifecycle_device_id_t device_id;
@@ -74,7 +80,8 @@ static rom_error_t unlock(boot_svc_msg_t *msg, boot_data_t *bootdata) {
     uint32_t flash_exec = 0;
     switch (owner_page[0].update_mode) {
       case kOwnershipUpdateModeOpen:
-        // The Open mode allows unlock to any unlock state.
+      case kOwnershipUpdateModeAnyVersion:
+        // The Open and AnyVersion modes allow unlock to any unlock state.
         break;
       case kOwnershipUpdateModeNewVersion:
         // The NewVersion mode forbids all unlocks.
@@ -125,10 +132,13 @@ static rom_error_t unlock_update(boot_svc_msg_t *msg, boot_data_t *bootdata) {
       case kOwnershipUpdateModeSelf:
       case kOwnershipUpdateModeSelfVersion:
       case kOwnershipUpdateModeOpen:
+      case kOwnershipUpdateModeAnyVersion:
+        // The `unlock_update` function services UnlockUpdate requests,
+        // which are valid for the `Open`, `Self`, `SelfVersion`, and
+        // `AnyVersion` modes.
+        break;
       default:
-          // The `unlock_update` funciton services UnlockUpdate update requests,
-          // which are valid for the `Open` and `Self` modes.
-          ;
+        return kErrorOwnershipInvalidMode;
     }
     // Check the signature against the unlock key.
     HARDENED_RETURN_IF_ERROR(ownership_key_validate(
@@ -159,6 +169,11 @@ static rom_error_t unlock_abort(boot_svc_msg_t *msg, boot_data_t *bootdata) {
     if (!nonce_equal(&msg->ownership_unlock_req.nonce, &bootdata->nonce)) {
       return kErrorOwnershipInvalidNonce;
     }
+    HARDENED_CHECK_EQ(
+        nonce_equal((const nonce_t *)launderw(
+                        (uintptr_t)&msg->ownership_unlock_req.nonce),
+                    (const nonce_t *)launderw((uintptr_t)&bootdata->nonce)),
+        true);
 
     // Verify the device identification number is correct.
     lifecycle_device_id_t device_id;

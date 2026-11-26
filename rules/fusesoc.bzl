@@ -4,6 +4,7 @@
 
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@nonhermetic//:env.bzl", "BIN_PATHS", "ENV")
+load("//rules:files.bzl", "hash_files")
 
 """Rules for running FuseSoC.
 
@@ -46,6 +47,10 @@ def _fusesoc_build_impl(ctx):
     args.add(cfg_file.path, format = "--config=%s")
 
     for group, files in ctx.attr.output_groups.items():
+        # If hashing only, ignore all output groups but one.
+        if ctx.attr.files_to_hash_only and group != "files_to_hash":
+            continue
+
         deps = []
         for file in files:
             path = "{}/{}".format(build_dir, file)
@@ -73,10 +78,9 @@ def _fusesoc_build_impl(ctx):
 
     args.add("run")
     args.add(ctx.attr.target, format = "--target=%s")
-    args.add_all([
-        "--setup",
-        "--build",
-    ])
+    args.add("--setup")
+    if not ctx.attr.files_to_hash_only:
+        args.add("--build")
     args.add(out_dir, format = "--build-root=%s")
 
     args.add_all(ctx.attr.systems)
@@ -94,6 +98,7 @@ def _fusesoc_build_impl(ctx):
         env = dicts.add(
             # Verilator build doesn't need nonhermetic environment variables
             ENV if ctx.attr.target == "synth" else {},
+            ctx.attr.env,
             {
                 "HOME": home_dir,
                 # Obtain the non-hermetic binary path and append Bazel's default PATH.
@@ -118,6 +123,7 @@ fusesoc_build = rule(
         "target": attr.string(mandatory = True, doc = "Target name (e.g. 'sim')"),
         "systems": attr.string_list(mandatory = True, doc = "Systems to build"),
         "flags": attr.string_list(doc = "Flags controlling the FuseSOC system build"),
+        "env": attr.string_dict(doc = "Environment variables for the tools, except HOME and PATH"),
         "output_groups": attr.string_list_dict(
             allow_empty = True,
             doc = """
@@ -129,6 +135,10 @@ fusesoc_build = rule(
                 directory.
             """,
         ),
+        "files_to_hash_only": attr.bool(
+            default = False,
+            doc = "If set, only --setup will be passed to fusesoc and only the files_to_hash output group will be emitted",
+        ),
         "verilator_options": attr.label(),
         "make_options": attr.label(),
         "_fusesoc": attr.label(
@@ -138,3 +148,29 @@ fusesoc_build = rule(
         ),
     },
 )
+
+def fusesoc_hash_and_build(
+        name,
+        # All other attributes of fusesoc_build
+        **kwargs):
+    """
+    This rule is similar to fusesoc_build but in addition, it will also create a target named
+    `{name}_hash` containing the hash of all input files listed by fusesoc. The output group `files_to_hash`
+    must contain the list of files/directories in the fusesoc build directory which need to be hashed.
+    """
+    fusesoc_build(
+        name = name,
+        **kwargs
+    )
+
+    fusesoc_build(
+        name = name + "_files_to_hash",
+        files_to_hash_only = True,
+        **kwargs
+    )
+    hash_files(
+        name = name + "_hash",
+        src = ":{}_files_to_hash".format(name),
+        output_group = "files_to_hash",
+        testonly = kwargs.get("testonly", False),
+    )

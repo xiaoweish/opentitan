@@ -38,6 +38,7 @@ extern "C" {
  *
  * - `dif_kmac_init()`
  * - `dif_kmac_configure()`
+ * - `dif_kmac_configure_entropy()`
  *
  * If configuration changes are required then `dif_kmac_configure` can be called
  * again so long as there are no operations in progress.
@@ -67,18 +68,6 @@ extern "C" {
  *       SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash and ParallelHash
  *       https://doi.org/10.6028/NIST.SP.800-185
  */
-
-/**
- * Supported entropy modes.
- *
- * Entropy may be provided by the entropy distribution network (EDN) or using a
- * seed provided by software.
- */
-typedef enum dif_kmac_entropy_mode {
-  kDifKmacEntropyModeIdle = 0,
-  kDifKmacEntropyModeEdn,
-  kDifKmacEntropyModeSoftware,
-} dif_kmac_entropy_mode_t;
 
 /**
  * Maximum lengths supported by the KMAC unit.
@@ -146,16 +135,51 @@ enum {
 };
 
 /**
- * Runtime configuration for KMAC.
+ * Supported entropy modes.
  *
- * This struct describes runtime information for configuration of the hardware.
+ * Entropy may be provided by the entropy distribution network (EDN) or using a
+ * seed provided by software.
  */
-typedef struct dif_kmac_config {
+typedef enum dif_kmac_entropy_mode {
+  kDifKmacEntropyModeEdn = 0,
+  kDifKmacEntropyModeSoftware,
+} dif_kmac_entropy_mode_t;
+
+/**
+ * Entropy configuration for KMAC.
+ *
+ * This struct describes entropy configuration of the hardware.
+ */
+typedef struct dif_kmac_entropy_config {
   /**
    * Entropy mode specifying the source of entropy (EDN or software).
    */
   dif_kmac_entropy_mode_t entropy_mode;
 
+  /**
+   * Ignore entropy reseed requests received via CMD register.
+   */
+  bool ignore_cmd_entropy_req;
+
+  /**
+   * The number of KMAC invocations that triggers an automatic reseed request
+   * from EDN.
+   */
+  uint16_t edn_mode_refresh_threshold;
+
+  /**
+   * Software entropy seed. Only used when the source of entropy is software.
+   */
+  uint32_t sw_mode_entropy_seed[kDifKmacEntropySeedWords];
+
+} dif_kmac_entropy_config_t;
+
+/**
+ * Runtime configuration for KMAC.
+ *
+ * This struct describes runtime information for configuration of the hardware.
+ */
+typedef struct dif_kmac_config {
   /**
    * Entropy fast process mode when enabled prevents the KMAC unit consuming
    * entropy unless it is processing a secret key. This process should not be
@@ -163,30 +187,6 @@ typedef struct dif_kmac_config {
    * it may lead to leakage of the secret key in the power trace.
    */
   bool entropy_fast_process;
-
-  /**
-   * Entropy seed. Only used when the source of entropy is software.
-   */
-  uint32_t entropy_seed[kDifKmacEntropySeedWords];
-
-  /**
-   * The number of KMAC invocations that triggers an automatic seed request from
-   * EDN.
-   */
-  uint16_t entropy_hash_threshold;
-
-  /**
-   * Number of clock cycles to wait for the EDN to reseed the entropy generator
-   * before an error is raised (see `dif_kmac_get_error`). If 0 the unit will
-   * wait forever.
-   */
-  uint16_t entropy_wait_timer;
-
-  /**
-   * Prescaler value that determines how many clock pulse triggers an increment
-   * in the timer counter.
-   */
-  uint16_t entropy_prescaler;
 
   /**
    * Convert the message to big-endian byte order.
@@ -251,6 +251,35 @@ typedef struct dif_kmac_operation_state {
    */
   size_t d;
 } dif_kmac_operation_state_t;
+
+/**
+ * A saved KMAC context.
+ *
+ * Holds the internal state of a paused hashing operation so that it can be
+ * resumed later on. The secret key is not part of it, as it has been absorbed
+ * into the Keccak state when the operation was started.
+ *
+ * The context is therefore equivalent to the secret key. The Keccak function is
+ * public and invertible, so anyone holding the context can compute the key from
+ * it. It must be protected like the key itself.
+ */
+typedef struct dif_kmac_context {
+  /**
+   * The first share of the Keccak state.
+   */
+  uint32_t share0[kDifKmacStateWords];
+
+  /**
+   * The second share of the Keccak state. Reads as zero if masking is disabled
+   * in hardware.
+   */
+  uint32_t share1[kDifKmacStateWords];
+
+  /**
+   * The operation state that belongs to the saved Keccak state.
+   */
+  dif_kmac_operation_state_t operation_state;
+} dif_kmac_context_t;
 
 /**
  * Supported SHA-3 modes of operation.
@@ -402,6 +431,10 @@ typedef enum dif_kmac_error {
 
   kDifErrorSoftwareHashingWithoutEntropyReady = 9,
 
+  kDifErrorStopNotBlockAligned = 0xA,
+
+  kDifErrorSaveRestoreSideload = 0xB,
+
   kDifErrorFatalError = 0xC1,
 
   kDifErrorPackerIntegrity = 0xC2,
@@ -442,6 +475,12 @@ typedef enum dif_kmac_sha3_state {
    * the hashing engine.
    */
   kDifKmacSha3StateSqueezing = 1 << 2,
+
+  /**
+   * SHA3 stopped the sponge absorbing stage to save a context. In this stage,
+   * SW can read the state to save the context.
+   */
+  kDifKmacSha3StateStopped = 1 << 3,
 } dif_kmac_sha3_state_t;
 
 /**
@@ -502,6 +541,17 @@ typedef struct dif_kmac_status {
  */
 OT_WARN_UNUSED_RESULT
 dif_result_t dif_kmac_configure(dif_kmac_t *kmac, dif_kmac_config_t config);
+
+/**
+ * Configures KMAC entropy interface with non-boot-entropy-mode configuration.
+ *
+ * @param kmac A KMAC handle.
+ * @param config Entropy configuration parameters.
+ * @return The result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+dif_result_t dif_kmac_configure_entropy(dif_kmac_t *kmac,
+                                        dif_kmac_entropy_config_t config);
 
 /**
  * Encode a customization string (S).
@@ -703,6 +753,72 @@ dif_result_t dif_kmac_end(const dif_kmac_t *kmac,
                           dif_kmac_operation_state_t *operation_state);
 
 /**
+ * Saves the context of an absorbing operation.
+ *
+ * The message absorbed since the operation was started or restored must be a
+ * multiple of the Keccak rate. This is not checked. Otherwise the hardware
+ * reports `kDifErrorStopNotBlockAligned`, the saved context is invalid and the
+ * operation has to be started again.
+ *
+ * If an error is returned, the hardware may be left in the stopped state. The
+ * caller must then release it with `dif_kmac_context_release()`.
+ *
+ * Not available if a sideloaded key is used.
+ *
+ * @param kmac A KMAC handle.
+ * @param operation_state A KMAC operation state context.
+ * @param[out] context The saved context.
+ * @return The result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+dif_result_t dif_kmac_context_save(const dif_kmac_t *kmac,
+                                   dif_kmac_operation_state_t *operation_state,
+                                   dif_kmac_context_t *context);
+
+/**
+ * Restores a previously saved context and resumes the absorbing operation.
+ *
+ * The KMAC HWIP must hold the same configuration in `CFG_SHADOWED` as when the
+ * context was saved, i.e. the same mode, strength, KMAC enable and endianness.
+ * This is not checked, and a mismatch silently produces a wrong digest. In KMAC
+ * mode with masking enabled, the entropy must be configured as for starting an
+ * operation.
+ *
+ * Claims the block before writing the context, so that no application interface
+ * can take it over while the context is being restored. Returns `kDifError` if
+ * the block was granted to an application interface instead, in which case
+ * nothing has been written.
+ *
+ * Application interfaces are stalled while the block is claimed. If an error is
+ * returned after the block has been claimed, the caller must release it with
+ * `dif_kmac_context_release()`.
+ *
+ * Not available if a sideloaded key is used.
+ *
+ * @param kmac A KMAC handle.
+ * @param context The context to restore.
+ * @param[out] operation_state A KMAC operation state context.
+ * @return The result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+dif_result_t dif_kmac_context_restore(
+    const dif_kmac_t *kmac, const dif_kmac_context_t *context,
+    dif_kmac_operation_state_t *operation_state);
+
+/**
+ * Releases the KMAC HWIP after a failed context save or restore.
+ *
+ * Issues the done command, which clears the Keccak state and returns the
+ * hardware to the idle state when it has been stopped by
+ * `dif_kmac_context_save()` or claimed by `dif_kmac_context_restore()`.
+ *
+ * @param kmac A KMAC handle.
+ * @return The result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+dif_result_t dif_kmac_context_release(const dif_kmac_t *kmac);
+
+/**
  * Read the kmac error register to get the error code indicated the interrupt
  * state.
  *
@@ -797,6 +913,24 @@ dif_result_t dif_kmac_get_hash_counter(const dif_kmac_t *kmac,
  */
 OT_WARN_UNUSED_RESULT
 dif_result_t dif_kmac_config_is_locked(const dif_kmac_t *kmac, bool *is_locked);
+
+/**
+ * Reports whether or not the KMAC entropy configuration register is locked.
+ *
+ * If writes to the KMAC entropy configuration register are disabled (locked)
+ * then it is not possible to change any entropy configuration parameters. The
+ * entropy configuration register is locked when an operation (including a PRNG
+ * reseed operation) has been started and is unlocked again when it completes.
+ * In addition, it can be locked until the next reset via the entropy
+ * configuration lock register.
+ *
+ * @param kmac A KMAC handle.
+ * @param[out] is_locked Out-param reporting the lock state.
+ * @return The result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+dif_result_t dif_kmac_entropy_config_is_locked(const dif_kmac_t *kmac,
+                                               bool *is_locked);
 
 /**
  * Poll until a given flag in the status register is set.

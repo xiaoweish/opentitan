@@ -15,9 +15,9 @@ It has been generated with ./util/topgen.py -t hw/top_darjeeling/data/top_darjee
 |         |                       |            |              |      32bit       |                 CREATOR_SW_CFG_SIGVERIFY_RSA_KEY_EN                 |     0x0E8      |     8      |
 |         |                       |            |              |      32bit       |                   CREATOR_SW_CFG_SIGVERIFY_SPX_EN                   |     0x0F0      |     4      |
 |         |                       |            |              |      32bit       |                 CREATOR_SW_CFG_SIGVERIFY_SPX_KEY_EN                 |     0x0F4      |     8      |
-|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_FLASH_DATA_DEFAULT_CFG                |     0x0FC      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_FLASH_INFO_BOOT_DATA_CFG               |     0x100      |     4      |
-|         |                       |            |              |      32bit       |              CREATOR_SW_CFG_FLASH_HW_INFO_CFG_OVERRIDE              |     0x104      |     4      |
+|         |                       |            |              |      32bit       |                 CREATOR_SW_CFG_NVM_DATA_DEFAULT_CFG                 |     0x0FC      |     4      |
+|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_NVM_INFO_BOOT_DATA_CFG                |     0x100      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_NVM_HW_INFO_CFG_OVERRIDE               |     0x104      |     4      |
 |         |                       |            |              |      32bit       |                        CREATOR_SW_CFG_RNG_EN                        |     0x108      |     4      |
 |         |                       |            |              |      32bit       |                      CREATOR_SW_CFG_JITTER_EN                       |     0x10C      |     4      |
 |         |                       |            |              |      32bit       |                  CREATOR_SW_CFG_RET_RAM_RESET_MASK                  |     0x110      |     4      |
@@ -33,16 +33,17 @@ It has been generated with ./util/topgen.py -t hw/top_darjeeling/data/top_darjee
 |         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_REPCNTS_THRESHOLDS                |     0x138      |     4      |
 |         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_ADAPTP_HI_THRESHOLDS               |     0x13C      |     4      |
 |         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_ADAPTP_LO_THRESHOLDS               |     0x140      |     4      |
-|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS                 |     0x144      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_MARKOV_HI_THRESHOLDS               |     0x148      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_MARKOV_LO_THRESHOLDS               |     0x14C      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_EXTHT_HI_THRESHOLDS                |     0x150      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_EXTHT_LO_THRESHOLDS                |     0x154      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_BOOT_ALERT_THRESHOLD               |     0x158      |     4      |
-|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_FIPS_ALERT_THRESHOLD               |     0x15C      |     4      |
-|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST                |     0x160      |     4      |
-|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST                |     0x164      |     4      |
-|         |                       |            |              |      32bit       |              CREATOR_SW_CFG_SRAM_KEY_RENEW_AND_INIT_EN              |     0x168      |     4      |
+|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_ADAPTPS_THRESHOLDS                |     0x144      |     4      |
+|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS                 |     0x148      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_MARKOV_HI_THRESHOLDS               |     0x14C      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_MARKOV_LO_THRESHOLDS               |     0x150      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_EXTHT_HI_THRESHOLDS                |     0x154      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_EXTHT_LO_THRESHOLDS                |     0x158      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_BOOT_ALERT_THRESHOLD               |     0x15C      |     4      |
+|         |                       |            |              |      32bit       |               CREATOR_SW_CFG_RNG_FIPS_ALERT_THRESHOLD               |     0x160      |     4      |
+|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST                |     0x164      |     4      |
+|         |                       |            |              |      32bit       |                CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST                |     0x168      |     4      |
+|         |                       |            |              |      32bit       |              CREATOR_SW_CFG_SRAM_KEY_RENEW_AND_INIT_EN              |     0x16C      |     4      |
 |         |                       |            |              |      64bit       |        [CREATOR_SW_CFG_DIGEST](#Reg_creator_sw_cfg_digest_0)        |     0x170      |     8      |
 |    2    |     OWNER_SW_CFG      |    600     |      no      |      32bit       |                  OWNER_SW_CFG_ROM_ERROR_REPORTING                   |     0x178      |     4      |
 |         |                       |            |              |      32bit       |                   OWNER_SW_CFG_ROM_BOOTSTRAP_DIS                    |     0x17C      |     4      |
@@ -97,25 +98,24 @@ It has been generated with ./util/topgen.py -t hw/top_darjeeling/data/top_darjee
 |         |                       |            |              |      32bit       |                PLAT_OWNER_AUTH_SLOT3_UNLOCK4XFER_KEY                |     0x1328     |    160     |
 |         |                       |            |              |      64bit       | [PLAT_OWNER_AUTH_SLOT3_DIGEST](#Reg_plat_owner_auth_slot3_digest_0) |     0x13C8     |     8      |
 |   13    |        EXT_NVM        |    1024    |      no      |      32bit       |                  EXT_NVM_ANTIREPLAY_FRESHNESS_CNT                   |     0x13D0     |    1024    |
-|   14    |       ROM_PATCH       |    9856    |      no      |      32bit       |                           ROM_PATCH_DATA                            |     0x17D0     |    9192    |
-|         |                       |            |              |      64bit       |             [ROM_PATCH_DIGEST](#Reg_rom_patch_digest_0)             |     0x3E48     |     8      |
-|   15    |        HW_CFG0        |     72     |      no      |      32bit       |                              DEVICE_ID                              |     0x3E50     |     32     |
-|         |                       |            |              |      32bit       |                             MANUF_STATE                             |     0x3E70     |     32     |
-|         |                       |            |              |      64bit       |               [HW_CFG0_DIGEST](#Reg_hw_cfg0_digest_0)               |     0x3E90     |     8      |
-|   16    |        HW_CFG1        |     16     |      no      |      32bit       |                            SOC_DBG_STATE                            |     0x3E98     |     4      |
-|         |                       |            |              |      32bit       |                        EN_CSRNG_SW_APP_READ                         |     0x3E9C     |     1      |
-|         |                       |            |              |      32bit       |                           EN_SRAM_IFETCH                            |     0x3E9D     |     1      |
-|         |                       |            |              |      64bit       |               [HW_CFG1_DIGEST](#Reg_hw_cfg1_digest_0)               |     0x3EA0     |     8      |
-|   17    |        SECRET0        |     48     |     yes      |      64bit       |                          TEST_UNLOCK_TOKEN                          |     0x3EA8     |     16     |
-|         |                       |            |              |      64bit       |                           TEST_EXIT_TOKEN                           |     0x3EB8     |     16     |
-|         |                       |            |              |      64bit       |               [SECRET0_DIGEST](#Reg_secret0_digest_0)               |     0x3EC8     |     8      |
-|         |                       |            |              |      64bit       |                             SECRET0_ZER                             |     0x3ED0     |     8      |
-|   18    |        SECRET1        |     32     |     yes      |      64bit       |                         SRAM_DATA_KEY_SEED                          |     0x3ED8     |     16     |
-|         |                       |            |              |      64bit       |               [SECRET1_DIGEST](#Reg_secret1_digest_0)               |     0x3EE8     |     8      |
-|         |                       |            |              |      64bit       |                             SECRET1_ZER                             |     0x3EF0     |     8      |
-|   19    |        SECRET2        |    128     |     yes      |      64bit       |                              RMA_TOKEN                              |     0x3EF8     |     16     |
-|         |                       |            |              |      64bit       |                       CREATOR_ROOT_KEY_SHARE0                       |     0x3F08     |     32     |
-|         |                       |            |              |      64bit       |                       CREATOR_ROOT_KEY_SHARE1                       |     0x3F28     |     32     |
+|   14    |       ROM_PATCH       |    9824    |      no      |      32bit       |                           ROM_PATCH_DATA                            |     0x17D0     |    9192    |
+|         |                       |            |              |      64bit       |             [ROM_PATCH_DIGEST](#Reg_rom_patch_digest_0)             |     0x3E28     |     8      |
+|   15    |        HW_CFG0        |     72     |      no      |      32bit       |                              DEVICE_ID                              |     0x3E30     |     32     |
+|         |                       |            |              |      32bit       |                             MANUF_STATE                             |     0x3E50     |     32     |
+|         |                       |            |              |      64bit       |               [HW_CFG0_DIGEST](#Reg_hw_cfg0_digest_0)               |     0x3E70     |     8      |
+|   16    |        HW_CFG1        |     16     |      no      |      32bit       |                            SOC_DBG_STATE                            |     0x3E78     |     4      |
+|         |                       |            |              |      32bit       |                           EN_SRAM_IFETCH                            |     0x3E7C     |     1      |
+|         |                       |            |              |      64bit       |               [HW_CFG1_DIGEST](#Reg_hw_cfg1_digest_0)               |     0x3E80     |     8      |
+|   17    |        SECRET0        |     48     |     yes      |      64bit       |                          TEST_UNLOCK_TOKEN                          |     0x3E88     |     16     |
+|         |                       |            |              |      64bit       |                           TEST_EXIT_TOKEN                           |     0x3E98     |     16     |
+|         |                       |            |              |      64bit       |               [SECRET0_DIGEST](#Reg_secret0_digest_0)               |     0x3EA8     |     8      |
+|         |                       |            |              |      64bit       |                             SECRET0_ZER                             |     0x3EB0     |     8      |
+|   18    |        SECRET1        |     32     |     yes      |      64bit       |                         SRAM_DATA_KEY_SEED                          |     0x3EB8     |     16     |
+|         |                       |            |              |      64bit       |               [SECRET1_DIGEST](#Reg_secret1_digest_0)               |     0x3EC8     |     8      |
+|         |                       |            |              |      64bit       |                             SECRET1_ZER                             |     0x3ED0     |     8      |
+|   19    |        SECRET2        |    160     |     yes      |      64bit       |                              RMA_TOKEN                              |     0x3ED8     |     16     |
+|         |                       |            |              |      64bit       |                       CREATOR_ROOT_KEY_SHARE0                       |     0x3EE8     |     48     |
+|         |                       |            |              |      64bit       |                       CREATOR_ROOT_KEY_SHARE1                       |     0x3F18     |     48     |
 |         |                       |            |              |      64bit       |                            CREATOR_SEED                             |     0x3F48     |     32     |
 |         |                       |            |              |      64bit       |               [SECRET2_DIGEST](#Reg_secret2_digest_0)               |     0x3F68     |     8      |
 |         |                       |            |              |      64bit       |                             SECRET2_ZER                             |     0x3F70     |     8      |

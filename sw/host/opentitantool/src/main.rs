@@ -43,6 +43,8 @@ enum RootCommandHierarchy {
     Image(command::image::Image),
     #[command(subcommand)]
     LifeCycle(command::lc::LcCommand),
+    #[command(subcommand)]
+    Mldsa(command::mldsa::Mldsa),
     NoOp(command::NoOp),
     #[command(subcommand)]
     Otp(command::otp::Otp),
@@ -109,6 +111,10 @@ struct Opts {
     /// Parse and execute the argument as a command.
     #[arg(long, num_args = 1)]
     exec: Vec<String>,
+
+    /// De-assert reset signal before executing commands.
+    #[arg(short, long)]
+    drop_reset: bool,
 
     #[command(flatten)]
     backend_opts: backend::BackendOpts,
@@ -231,6 +237,10 @@ fn main() -> Result<()> {
     let opts = parse_command_line(Opts::parse(), args_os())?;
 
     let transport = backend::create(&opts.backend_opts)?;
+
+    if opts.drop_reset {
+        transport.pin_strapping("RESET")?.remove()?;
+    }
 
     for command in &opts.exec {
         execute(

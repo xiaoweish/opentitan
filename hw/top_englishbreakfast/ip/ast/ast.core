@@ -29,8 +29,12 @@ filesets:
       - lowrisc:systems:top_englishbreakfast_ast_pkg
     files:
       - rtl/ast_reg_pkg.sv
+      - rtl/ast_pkg.sv
       - rtl/ast_bhv_pkg.sv
+      - rtl/ast_aon_main_pkg.sv
       - rtl/ast.sv
+      - rtl/ast_aon.sv
+      - rtl/ast_main.sv
       - rtl/ast_reg_top.sv
       - rtl/adc.sv
       - rtl/adc_ana.sv
@@ -48,7 +52,8 @@ filesets:
       - rtl/usb_clk.sv
       - rtl/usb_osc.sv
       - rtl/gfr_clk_mux2.sv
-      - rtl/ast_clks_byp.sv
+      - rtl/ast_clks_byp_aon.sv
+      - rtl/ast_clks_byp_main.sv
       - rtl/rglts_pdm_3p3v.sv
       - rtl/ast_pulse_sync.sv
       - rtl/ast_entropy.sv
@@ -82,6 +87,11 @@ filesets:
     file_type: veribleLintWaiver
 
 
+  files_slang_waiver:
+    depend:
+      # common waivers
+      - lowrisc:lint:common
+
 parameters:
   SYNTHESIS:
     datatype: bool
@@ -100,6 +110,7 @@ targets:
       - tool_verilator   ? (files_verilator_waiver)
       - tool_ascentlint  ? (files_ascentlint_waiver)
       - tool_veriblelint ? (files_veriblelint_waiver)
+      - tool_slang       ? (files_slang_waiver)
       - files_rtl
     toplevel: ast
     parameters:

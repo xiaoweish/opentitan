@@ -68,10 +68,6 @@ waive -rules CONST_OUTPUT         -location {ibex_decoder.sv} -regexp {Output 'a
       -comment "not all possible mux select values are used in enum"
 waive -rules CONST_OUTPUT         -location {ibex_multdiv_fast.sv} -regexp {Output 'alu_operand_._o.0.' is driven by constant} ${"\\"}
       -comment "bottom bit set to 1 for rounding"
-waive -rules VAR_INDEX            -location {ibex_multdiv_fast.sv} -regexp {Variable index expression 'op_numerator_q.div_counter_n.' encountered} ${"\\"}
-      -comment "TODO: discuss: I don't think this is a problem"
-waive -rules VAR_INDEX            -location {ibex_register_file_ff.sv} -regexp {Variable index expression 'rf_reg.raddr_._i.' encountered} ${"\\"}
-      -comment "TODO: discuss: I don't think this is a problem"
 waive -rules NOT_READ             -location {ibex_cs_registers.sv} -regexp {Signal 'pccr_index' is not read from} ${"\\"}
       -comment "Used in non synthesis scenario"
 waive -rules NOT_READ             -location {ibex_cs_registers.sv} -regexp {Signal 'pccr_all_sel' is not read from} ${"\\"}
@@ -86,6 +82,12 @@ waive -rules INTEGER              -location {ibex_register_file_ff.sv ${module_i
       -comment "This assigns int i (signed) to a multibit logic variable (unsigned), which is fine"
 waive -rules ONE_BIT_MEM_WIDTH             -location {ibex_core.sv} -regexp {Memory 'pmp_req_err' has word width which is single bit wide} ${"\\"}
       -comment "For consistency with related signals, we use an unpacked array for this signal."
+waive -rules ONE_BIT_MEM_WIDTH             -location {ibex_core.sv} -regexp {Memory 'pmp_req_err_raw' has word width which is single bit wide} ${"\\"}
+      -comment "For consistency with related signals, we use an unpacked array for this signal."
+waive -rules HIER_NET_NOT_READ    -location {ibex_core.sv} -regexp {Net 'instr_first_cycle_id' is not read from} ${"\\"}
+      -comment "Only read by the CHERIoT execution block and RVFI, both absent in RV32I-only configurations"
+waive -rules NOT_READ             -location {ibex_core.sv} -regexp {Signal 'instr_first_cycle_id' is not read from} ${"\\"}
+      -comment "Only read by the CHERIoT execution block and RVFI, both absent in RV32I-only configurations"
 waive -rules HIER_BRANCH_NOT_READ -location {ibex_branch_predict.sv ibex_decoder.sv ibex_compressed_decoder.sv} -regexp {Net '(clk_i|rst_ni)' is not read from in module '(ibex_branch_predict|ibex_decoder|ibex_compressed_decoder)'.*} ${"\\"}
       -comment "These signals are only used for assertions inside these three modules"
 waive -rules INPUT_NOT_READ -location {ibex_branch_predict.sv ibex_decoder.sv ibex_compressed_decoder.sv} -regexp {Input port '(clk_i|rst_ni)' is not read from in module '(ibex_branch_predict|ibex_decoder|ibex_compressed_decoder)'.*} ${"\\"}
@@ -135,6 +137,10 @@ waive -rules {CLOCK_USE RESET_USE} -location {ibex_register_file_ff.sv} ${"\\"}
       -comment {The module is fully combinatorial, clk/rst are only used for assertions.}
 waive -rules CONST_FF             -location {ibex_lockstep.sv} -regexp {Flip-flop 'enable_cmp_d' is driven by constant 4'b0101} ${"\\"}
       -comment "The only purpose of the flop is to enable the lockstep comparison after reset"
+% if not cheriot_available:
+waive -rules CONST_FF             -location {ibex_load_store_unit.sv} -regexp {Flip-flop 'cheriot_err_q' is driven by constant zero} ${"\\"}
+      -comment "CHERIoT errors cannot occur when BaseIsa is BaseIsaRV32I"
+% endif
 
 # Highlighting my main concerns here, documenting areas to review in next dive
 #

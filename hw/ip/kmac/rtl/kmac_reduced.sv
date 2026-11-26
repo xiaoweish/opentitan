@@ -24,7 +24,12 @@ module kmac_reduced
   parameter lfsr_perm_t RndCnstLfsrPerm = RndCnstLfsrPermDefault,
   parameter lfsr_seed_t RndCnstLfsrSeed = RndCnstLfsrSeedDefault,
   parameter buffer_lfsr_seed_t RndCnstBufferLfsrSeed = RndCnstBufferLfsrSeedDefault,
-  parameter msg_perm_t RndCnstMsgPerm = RndCnstMsgPermDefault
+  parameter msg_perm_t RndCnstMsgPerm = RndCnstMsgPermDefault,
+
+  // The state is restored one bus word at a time, same as in kmac.sv.
+  localparam int unsigned StateWrWidth   = top_pkg::TL_DW,
+  localparam int unsigned StateWrEntries = sha3_pkg::StateW / StateWrWidth,
+  localparam int unsigned StateWrAddrW   = $clog2(StateWrEntries)
 ) (
   input logic clk_i,
   input logic rst_ni,
@@ -40,16 +45,19 @@ module kmac_reduced
                                                    // message
   input  logic                  process_i,         // 1 pulse after loading message into SHA3
   input  logic                  run_i,             // drive to 0
+  input  logic                  stop_i,            // drive to 0
+  input  logic                  continue_i,        // drive to 0
   input  prim_mubi_pkg::mubi4_t done_i,            // drive to MuBi4True after
                                                    // absorbed_o == MuBi4True
   output prim_mubi_pkg::mubi4_t absorbed_o,
+  output prim_mubi_pkg::mubi4_t stopped_o,
+  output logic                  stop_error_o,
   output logic                  squeezing_o,
   output logic                  block_processed_o,
   output sha3_st_e              sha3_fsm_o,
 
   // Entropy interface
-  input  logic                    entropy_ready_i,       // drive to 1 once ready
-  input  logic                    entropy_refresh_req_i, // one pulse at the beginning
+  input  logic                    entropy_refresh_req_i,
   input  logic [EntropyWidth-1:0] entropy_i,
   output logic                    entropy_req_o,
   input  logic                    entropy_ack_i,
@@ -63,8 +71,15 @@ module kmac_reduced
                                                     // 48'h4341_4D4B_2001 for CShake
   input logic [sha3_pkg::MsgStrbW-1:0] msg_strb_i,  // drive to all-1
 
+  // State write
+  input logic [NumShares-1:0]    state_we_i,          // drive to 0
+  input logic [StateWrAddrW-1:0] state_waddr_i,       // drive to 0
+  input logic [StateWrWidth-1:0] state_wdata_i,       // drive to 0
+  input prim_mubi_pkg::mubi4_t   state_clear_i,       // drive to MuBi4False
+
   // Entropy configuration
   input logic          msg_mask_en_i,          // drive to 1
+  input logic          entropy_boot_mode_i,    // drop to 0 to trigger PRNG reseed operation
   input entropy_mode_e entropy_mode_i,         // drive to kmac_pkg::EntropyModeEdn
   input logic          entropy_fast_process_i, // drive to 0
   input logic          entropy_in_keyblock_i,  // drive to 1
@@ -72,8 +87,6 @@ module kmac_reduced
   // Entropy reseed control
   input logic                       entropy_seed_update_i,  // drive to 0
   input logic [31:0]                entropy_seed_data_i,    // drive to 0
-  input logic [TimerPrescalerW-1:0] wait_timer_prescaler_i, // drive to 0
-  input logic [EdnWaitTimerW-1:0]   wait_timer_limit_i,     // drive to EdnWaitTimerW'1
 
   // Signals primarily kept to prevent them from being optimized away during synthesis.
   // State output
@@ -81,7 +94,8 @@ module kmac_reduced
   output logic              state_valid_o,
 
   // Entropy status signals
-  output prim_mubi_pkg::mubi4_t entropy_configured_o,
+  output logic                  entropy_ready_o,
+  output logic                  entropy_reseeding_o,
   input  logic [HashCntW-1:0]   entropy_hash_threshold_i, // drive to max
   input  logic                  entropy_hash_clr_i,       // drive to 0
   output logic [HashCntW-1:0]   entropy_hash_cnt_o,
@@ -90,8 +104,7 @@ module kmac_reduced
   input lc_ctrl_pkg::lc_tx_t lc_escalate_en_i,
 
   // Error signaling
-  output logic err_o,
-  input  logic err_processed_i // drive 0
+  output logic err_o
 );
 
   ///////////////////////////////////
@@ -185,19 +198,20 @@ module kmac_reduced
   );
 
   // Error signals
-  sha3_pkg::err_t sha3_err, entropy_err;
+  sha3_pkg::err_t sha3_err;
   logic sha3_state_error, sha3_count_error, sha3_storage_rst_error;
   logic entropy_state_error, entropy_hash_counter_error;
 
   // Collect error signals.
   assign err_o = |{sha3_err, sha3_state_error, sha3_count_error, sha3_storage_rst_error,
-                   entropy_err, entropy_state_error, entropy_hash_counter_error};
+                   entropy_state_error, entropy_hash_counter_error};
 
   /////////////////
   // SHA3 engine //
   /////////////////
   sha3 #(
-    .EnMasking(EnMasking)
+    .EnMasking   (EnMasking),
+    .StateWrWidth(StateWrWidth)
   ) u_sha3 (
     .clk_i,
     .rst_ni,
@@ -230,12 +244,24 @@ module kmac_reduced
     .done_i,            // Clear internal variables and move back into Idle state.
     .absorbed_o,        // Absorption process is done.
     .squeezing_o,       // Currently running manually triggered processing after absorption.
+
+    .stop_i,
+    .continue_i,
+    .stopped_o,
+    .stop_error_o,
+
     .block_processed_o,
     .sha3_fsm_o,
 
     // State output
     .state_valid_o(state_valid_o),
     .state_o      (state_o),
+
+    // State write
+    .state_we_i,
+    .state_waddr_i,
+    .state_wdata_i,
+    .state_clear_i,
 
     // REQ/ACK interface to avoid power spikes
     .run_req_o(),     // Not used
@@ -280,33 +306,30 @@ module kmac_reduced
     .msg_mask_o   (msg_mask),
 
     // Configuration
-    .mode_i         (entropy_mode_i),
-    .entropy_ready_i(entropy_ready_i),
-    .fast_process_i (entropy_fast_process_i),
-    .in_keyblock_i  (entropy_in_keyblock_i),
+    .entropy_boot_mode_i(entropy_boot_mode_i),
+    .entropy_mode_i     (entropy_mode_i),
+    .fast_process_i     (entropy_fast_process_i),
+    .in_keyblock_i      (entropy_in_keyblock_i),
 
     // Reseed control
     .entropy_refresh_req_i (entropy_refresh_req_i),
     .seed_update_i         (entropy_seed_update_i),
     .seed_data_i           (entropy_seed_data_i),
-    .wait_timer_prescaler_i(wait_timer_prescaler_i),
-    .wait_timer_limit_i    (wait_timer_limit_i),
 
     // Status
     .hash_threshold_i(entropy_hash_threshold_i),
     .hash_cnt_clr_i  (entropy_hash_clr_i),
     .hash_cnt_o      (entropy_hash_cnt_o),
 
-    .entropy_configured_o(entropy_configured_o),
+    .entropy_ready_o     (entropy_ready_o),
+    .entropy_reseeding_o (entropy_reseeding_o),
 
     // LC escalation
     .lc_escalate_en_i(lc_escalate_en[1]),
 
     // Error signals
-    .err_o             (entropy_err),
     .sparse_fsm_error_o(entropy_state_error),
-    .count_error_o     (entropy_hash_counter_error),
-    .err_processed_i   (err_processed_i)
+    .count_error_o     (entropy_hash_counter_error)
   );
 
 endmodule

@@ -40,15 +40,15 @@ void execute_clkmgr_external_clk_src_for_sw_test(bool fast_ext_clk) {
   CHECK_STATUS_OK(aon_timer_testutils_get_us_from_aon_cycles(
       kMeasurementsPerRound, &delay_micros));
 
-  CHECK_DIF_OK(dif_clkmgr_init_from_dt(kDtClkmgrAon, &clkmgr));
+  CHECK_DIF_OK(dif_clkmgr_init_from_dt(kDtClkmgr, &clkmgr));
 
   CHECK_DIF_OK(dif_clkmgr_recov_err_code_clear_codes(&clkmgr, UINT32_MAX));
   CHECK_DIF_OK(dif_clkmgr_recov_err_code_get_codes(&clkmgr, &err_codes));
   CHECK(err_codes == 0, "Unexpected non-zero clkmgr recoverable error code");
 
   // Configure external clock:
-  // - at low speed (48 MHz) both main and io clocks count are the nominal
-  //   IoDiv2's.
+  // - at low speed (48 MHz) both main and io clocks count half the nominal
+  //   Io count.
   // - at high speed (96 MHz) the main clock count is the nominal Io's.
   LOG_INFO("Selecting external clock and %s speed clocks",
            (fast_ext_clk ? "fast" : "slow"));

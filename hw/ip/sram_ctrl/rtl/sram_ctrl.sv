@@ -26,10 +26,14 @@ module sram_ctrl
   // PRINCE has 5 half rounds in its original form, which corresponds to 2*5 + 1 effective rounds.
   // Setting this to 3 lowers this to approximately 7 effective rounds.
   parameter int NumPrinceRoundsHalf                        = 3,
+  // Number of address scrambling rounds. Setting this to 0 disables address scrambling.
+  parameter int NumAddrScrRounds                           = 2,
   // Number of outstanding TLUL transfers
   parameter int Outstanding                                = 2,
   // Enable single-bit error correction and error logging
   parameter bit                         EccCorrection      = 0,
+  // Initialize the memory with zeros instead of pseudo-random data.
+  parameter bit                         SecZeroInit        = 0,
   // RACL configuration
   parameter bit                         EnableRacl       = 1'b0,
   parameter bit                         RaclErrorRsp     = EnableRacl,
@@ -73,8 +77,8 @@ module sram_ctrl
   output otp_ctrl_pkg::sram_otp_key_req_t                    sram_otp_key_o,
   input  otp_ctrl_pkg::sram_otp_key_rsp_t                    sram_otp_key_i,
   // config
-  input   prim_ram_1p_pkg::ram_1p_cfg_t     [NumRamInst-1:0] cfg_i,
-  output  prim_ram_1p_pkg::ram_1p_cfg_rsp_t [NumRamInst-1:0] cfg_rsp_o,
+  input   prim_ram_1p_pkg::ram_1p_cfg_req_t [NumRamInst-1:0] ram_cfg_i,
+  output  prim_ram_1p_pkg::ram_1p_cfg_rsp_t [NumRamInst-1:0] ram_cfg_o,
   // Error record
   output sram_ctrl_pkg::sram_error_t                         sram_rerror_o
 );
@@ -90,6 +94,10 @@ module sram_ctrl
   import prim_mubi_pkg::MuBi4True;
   import prim_mubi_pkg::MuBi4False;
   import prim_mubi_pkg::mubi8_test_true_strict;
+
+  // The memory can have a non-power-of-2 size (checked inside prim_ram_1p_scr) but the size needs
+  // to be divisible by 4.
+  `ASSERT_INIT(MemSizeRamDivisibleBy4_A, MemSizeRam % 4 == 0)
 
   // This is later on pruned to the correct width at the SRAM wrapper interface.
   localparam int unsigned Depth = MemSizeRam >> 2;
@@ -451,32 +459,45 @@ module sram_ctrl
   end
 
   /////////////////////////
-  // Initialization LFSR //
+  // Initialization Data //
   /////////////////////////
 
-  logic [LfsrOutWidth-1:0] lfsr_out;
-  prim_lfsr #(
-    .LfsrDw      ( LfsrWidth       ),
-    .EntropyDw   ( LfsrWidth       ),
-    .StateOutDw  ( LfsrOutWidth    ),
-    .DefaultSeed ( RndCnstLfsrSeed ),
-    .StatePermEn ( 1'b1            ),
-    .StatePerm   ( RndCnstLfsrPerm )
-  ) u_lfsr (
-    .clk_i,
-    .rst_ni,
-    .lfsr_en_i(init_req),
-    .seed_en_i(init_trig),
-    .seed_i(nonce_q[NonceWidth +: LfsrWidth]),
-    .entropy_i('0),
-    .state_o(lfsr_out)
-  );
+  // Create a lint error to reduce the risk of accidentally enabling this feature.
+  `ASSERT_STATIC_LINT_ERROR(SramCtrlSecZeroInitNonDefault, SecZeroInit == 0)
 
-  // Compute the correct integrity alongside for the pseudo-random initialization values.
-  logic [DataWidth - 1 :0] lfsr_out_integ;
+  // The memory is either initialized through the LFSR, or with zeros.
+  logic [LfsrOutWidth-1:0] init_data;
+
+  if (SecZeroInit) begin : gen_zero_init
+    // Tie-off unused nonce bits
+    logic unused_nonce_lfsr;
+    assign unused_nonce_lfsr = ^nonce_q[NonceWidth +: LfsrWidth];
+    // Initialize with zeros
+    assign init_data = '0;
+  end else begin : gen_lfsr_init
+    prim_lfsr #(
+      .LfsrDw      ( LfsrWidth       ),
+      .EntropyDw   ( LfsrWidth       ),
+      .StateOutDw  ( LfsrOutWidth    ),
+      .DefaultSeed ( RndCnstLfsrSeed ),
+      .StatePermEn ( 1'b1            ),
+      .StatePerm   ( RndCnstLfsrPerm )
+    ) u_lfsr (
+      .clk_i,
+      .rst_ni,
+      .lfsr_en_i(init_req),
+      .seed_en_i(init_trig),
+      .seed_i(nonce_q[NonceWidth +: LfsrWidth]),
+      .entropy_i('0),
+      .state_o(init_data)
+    );
+  end
+
+  // Compute the matching integrity bits for the initialization values.
+  logic [DataWidth - 1 :0] init_data_integ;
   tlul_data_integ_enc u_tlul_data_integ_enc (
-    .data_i(lfsr_out),
-    .data_intg_o(lfsr_out_integ)
+    .data_i(init_data),
+    .data_intg_o(init_data_integ)
   );
 
   ////////////////////////////
@@ -529,6 +550,7 @@ module sram_ctrl
   tlul_adapter_sram_racl #(
     .SramAw(AddrWidth),
     .SramDw(DataWidth - tlul_pkg::DataIntgWidth),
+    .SramDepth(Depth),
     .Outstanding(Outstanding),
     .ByteAccess(1),
     .CmdIntgCheck(1),
@@ -572,7 +594,7 @@ module sram_ctrl
 
   logic key_valid;
 
-  // Interposing mux logic for initialization with pseudo random data.
+  // Interposing mux logic for the memory initialization.
   assign sram_req        = tlul_req | init_req;
   // This grant signal acts more like a ready internally in tlul_adapter_sram. In particular it's
   // fine to assert it when tlul_req is low (it has no effect). So here tlul_gnt is asserted when
@@ -583,7 +605,7 @@ module sram_ctrl
   assign sram_we         = tlul_we | init_req;
   assign sram_intg_error = |bus_integ_error[2:1] & ~init_req;
   assign sram_addr       = (init_req) ? init_cnt          : tlul_addr;
-  assign sram_wdata      = (init_req) ? lfsr_out_integ    : tlul_wdata;
+  assign sram_wdata      = (init_req) ? init_data_integ   : tlul_wdata;
   assign sram_wmask      = (init_req) ? {DataWidth{1'b1}} : tlul_wmask;
 
   if (EccCorrection) begin : gen_ecc_correction
@@ -682,7 +704,8 @@ module sram_ctrl
     .InstDepth(InstDepth),
     .EnableParity(0),
     .DataBitsPerMask(DataWidth),
-    .NumPrinceRoundsHalf(NumPrinceRoundsHalf)
+    .NumPrinceRoundsHalf(NumPrinceRoundsHalf),
+    .NumAddrScrRounds(NumAddrScrRounds)
   ) u_prim_ram_1p_scr (
     .clk_i,
     .rst_ni,
@@ -702,8 +725,8 @@ module sram_ctrl
     .rvalid_o         (sram_rvalid_scr),
     .rerror_o         (sram_rerror_scr),
     .raddr_o          (sram_rerror_addr_scr),
-    .cfg_i,
-    .cfg_rsp_o,
+    .cfg_i            (ram_cfg_i),
+    .cfg_o            (ram_cfg_o),
     .wr_collision_o   (sram_wr_collision),
     .write_pending_o  (sram_wpending),
     .alert_o          (sram_alert)
@@ -738,28 +761,28 @@ module sram_ctrl
 
   // Alert assertions for redundant counters.
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(RspFifoWptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_rspfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_wptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_rspfifo.u_rspfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_wptr,
       alert_tx_o[0])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(RspFifoRptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_rspfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_rptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_rspfifo.u_rspfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_rptr,
       alert_tx_o[0])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(SramReqFifoWptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_sramreqfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_wptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_sramreqfifo.u_sramreqfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_wptr,
       alert_tx_o[0])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(SramReqFifoRptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_sramreqfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_rptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_sramreqfifo.u_sramreqfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_rptr,
       alert_tx_o[0])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(ReqFifoWptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_reqfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_wptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_reqfifo.u_reqfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_wptr,
       alert_tx_o[0])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(ReqFifoRptrCheck_A,
-      u_tlul_adapter_sram_racl.tlul_adapter_sram.u_reqfifo.gen_normal_fifo.u_fifo_cnt
-        .gen_secure_ptrs.u_rptr,
+      u_tlul_adapter_sram_racl.tlul_adapter_sram.gen_no_sec_u_reqfifo.u_reqfifo
+        .gen_normal_fifo.u_fifo_cnt.gen_secure_ptrs.u_rptr,
       alert_tx_o[0])
 
   // `tlul_gnt` doesn't factor in `sram_gnt` for timing reasons. This assertions checks that

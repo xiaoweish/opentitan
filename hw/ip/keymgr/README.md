@@ -1,14 +1,10 @@
 # Key Manager HWIP Technical Specification
 
-[`keymgr`](https://reports.opentitan.org/hw/ip/keymgr/dv/latest/report.html):
-![](https://dashboards.lowrisc.org/badges/dv/keymgr/test.svg)
-![](https://dashboards.lowrisc.org/badges/dv/keymgr/passing.svg)
-![](https://dashboards.lowrisc.org/badges/dv/keymgr/functional.svg)
-![](https://dashboards.lowrisc.org/badges/dv/keymgr/code.svg)
+This IP has been taped out in Earl Grey 1.0.0. The corresponding documentation and regression results can be found [here](https://opentitan.org/earlgrey_1.0.0/book/hw/ip/keymgr/index.html).
 
 # Overview
 
-This document specifies the functionality of the OpenTitan key manager.
+This IP is deprecated and replaced by the [Key Manager DPE](../keymgr_dpe/README.md).
 
 ## Features
 

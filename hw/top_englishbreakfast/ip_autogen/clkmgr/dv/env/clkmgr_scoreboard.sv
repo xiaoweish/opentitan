@@ -125,14 +125,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
           end
         end
       forever
-        @cfg.clkmgr_vif.peri_io_div2_cb begin
-          if (cfg.io_clk_rst_vif.rst_n && cfg.en_cov) begin
-            cov.peri_cg_wrap[PeriIoDiv2].sample(cfg.clkmgr_vif.peri_io_div2_cb.clk_enable,
-                                                cfg.clkmgr_vif.peri_io_div2_cb.ip_clk_en,
-                                                cfg.clkmgr_vif.scanmode_i == MuBi4True);
-          end
-        end
-      forever
         @cfg.clkmgr_vif.peri_io_cb begin
           if (cfg.io_clk_rst_vif.rst_n && cfg.en_cov) begin
             cov.peri_cg_wrap[PeriIo].sample(cfg.clkmgr_vif.peri_io_cb.clk_enable,
@@ -273,11 +265,8 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
     string         access_str = write ? "write" : "read";
     string         channel_str = channel == AddrChannel ? "address" : "data";
 
-    // if access was to a valid csr, get the csr handle
-    if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-      csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-      `DV_CHECK_NE_FATAL(csr, null)
-    end else begin
+    csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
+    if (csr == null) begin
       `uvm_fatal(`gfn, $sformatf("Access unexpected addr 0x%0h", csr_addr))
     end
 
@@ -337,8 +326,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
       end
       "io_meas_ctrl_en": begin
       end
-      "io_div2_meas_ctrl_en": begin
-      end
       "io_div4_meas_ctrl_en": begin
       end
       "main_meas_ctrl_en": begin
@@ -346,8 +333,6 @@ class clkmgr_scoreboard extends cip_base_scoreboard #(
       "usb_meas_ctrl_en": begin
       end
       "io_meas_ctrl_shadowed": begin
-      end
-      "io_div2_meas_ctrl_shadowed": begin
       end
       "io_div4_meas_ctrl_shadowed": begin
       end

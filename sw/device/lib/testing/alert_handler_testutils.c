@@ -58,24 +58,26 @@ status_t alert_handler_testutils_info_parse(
     alert_handler_testutils_info_t *info) {
   uint32_t word_index = 0;
   uint32_t bit_index = 0;
+  TRY_CHECK(dump_size >= kAlertHandlerCrashdumpWords,
+            "alert crash dump too short: %d words, expected %d", dump_size,
+            kAlertHandlerCrashdumpWords);
   for (int i = 0; i < ALERT_HANDLER_PARAM_N_CLASSES; ++i) {
-    info->class_esc_state[i] =
-        get_next_n_bits(3, dump, &word_index, &bit_index);
+    info->class_esc_state[i] = get_next_n_bits(kAlertHandlerClassEscStateBits,
+                                               dump, &word_index, &bit_index);
   }
   for (int i = 0; i < ALERT_HANDLER_PARAM_N_CLASSES; ++i) {
-    info->class_esc_cnt[i] = get_next_n_bits(32, dump, &word_index, &bit_index);
+    info->class_esc_cnt[i] = get_next_n_bits(kAlertHandlerClassEscCntBits, dump,
+                                             &word_index, &bit_index);
   }
   for (int i = 0; i < ALERT_HANDLER_PARAM_N_CLASSES; ++i) {
-    info->class_accum_cnt[i] =
-        (uint16_t)get_next_n_bits(16, dump, &word_index, &bit_index);
+    info->class_accum_cnt[i] = (uint16_t)get_next_n_bits(
+        kAlertHandlerClassAccumCntBits, dump, &word_index, &bit_index);
   }
-  info->loc_alert_cause =
-      (uint8_t)get_next_n_bits(7, dump, &word_index, &bit_index);
-  TRY_CHECK(word_index < dump_size);
+  info->loc_alert_cause = (uint8_t)get_next_n_bits(
+      ALERT_HANDLER_PARAM_N_LOC_ALERT, dump, &word_index, &bit_index);
   for (int i = 0; i < ALERT_HANDLER_PARAM_N_ALERTS; ++i) {
     info->alert_cause[i] = get_next_n_bits(1, dump, &word_index, &bit_index);
   }
-  TRY_CHECK(word_index < dump_size);
   return OK_STATUS();
 }
 
@@ -177,42 +179,6 @@ status_t alert_handler_testutils_get_cycles_from_us(uint64_t microseconds,
 
 uint32_t alert_handler_testutils_cycle_rescaling_factor(void) {
   return kDeviceType == kDeviceSimDV ? 1 : 10;
-}
-
-static status_t alert_handler_class_info_log(
-    const dif_alert_handler_t *alert_handler,
-    dif_alert_handler_class_t alert_class) {
-  dif_alert_handler_class_state_t state;
-  TRY(dif_alert_handler_get_class_state(alert_handler, alert_class, &state));
-
-  uint16_t num_alerts;
-  TRY(dif_alert_handler_get_accumulator(alert_handler, alert_class,
-                                        &num_alerts));
-
-  if (num_alerts > 0) {
-    LOG_INFO("Alert class %c state: %d, acc_cnt: %d",
-             kAlertClassName[alert_class], state, num_alerts);
-
-    for (dif_alert_handler_alert_t alert = 0;
-         alert < ALERT_HANDLER_PARAM_N_ALERTS; ++alert) {
-      bool is_cause;
-      TRY(dif_alert_handler_alert_is_cause(alert_handler, alert, &is_cause));
-      if (is_cause) {
-        LOG_INFO("Alert %d is set", alert);
-      }
-    }
-
-    bool can_clear;
-    TRY(dif_alert_handler_escalation_can_clear(alert_handler, alert_class,
-                                               &can_clear));
-    if (can_clear) {
-      TRY(dif_alert_handler_escalation_clear(alert_handler, alert_class));
-    } else {
-      LOG_INFO("Alert class %c can't be cleared", kAlertClassName[alert_class]);
-    }
-  }
-
-  return OK_STATUS();
 }
 
 static status_t alert_handler_class_log(

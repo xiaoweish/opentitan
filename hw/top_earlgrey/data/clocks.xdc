@@ -2,40 +2,45 @@
 ## Licensed under the Apache License, Version 2.0, see LICENSE for details.
 ## SPDX-License-Identifier: Apache-2.0
 
+## Commonly used instances. Adapt only here if their location changes.
+set clkgen          clkgen/pll
+set u_ast_primary   top_*/*_pd_main/u_ast_part_primary
+set u_ast_secondary top_*/*_pd_aon/u_ast_part_secondary
+set u_clkmgr        top_*/*_pd_aon/u_clkmgr
+set u_pinmux        top_*/*_pd_aon/u_pinmux
+set u_spi_device    top_*/*_pd_main/u_spi_device
+
 ## Clock Signal
 create_clock -add -name sys_clk_pin -period 10.00 -waveform {0 5} [get_ports IO_CLK]
 
 ## Rename MMCM outputs for less bug-prone parsing.
 ## Some auto-derived clocks can have names that include brackets.
-create_generated_clock -name clk_main [get_pin clkgen/pll/CLKOUT0]
-create_generated_clock -name clk_usb_48 [get_pin clkgen/pll/CLKOUT1]
-create_generated_clock -name clk_aon [get_pin clkgen/pll/CLKOUT4]
-set clk_io_pin [get_pin u_ast/u_ast_clks_byp/u_no_scan_clk_src_io_d1ord2/u_clk_div_buf/gen_fpga_buf.gen_bufg.bufg_i/O]
+create_generated_clock -name clk_main [get_pin ${clkgen}/CLKOUT0]
+create_generated_clock -name clk_usb_48 [get_pin ${clkgen}/CLKOUT1]
+create_generated_clock -name clk_aon [get_pin ${clkgen}/CLKOUT4]
+
+set clk_io_pin [get_pin ${u_ast_primary}/u_ast_clks_byp_primary/u_no_scan_clk_src_io_d1ord2/u_clk_div_buf/gen_fpga_buf.gen_bufg.bufg_i/O]
 create_generated_clock -name clk_io -divide_by 1 -add \
     -master_clock [get_clocks clk_main] \
-    -source [get_pins clkgen/pll/CLKOUT0] \
+    -source [get_pins ${clkgen}/CLKOUT0] \
     ${clk_io_pin}
 
 ## Clock Domain Crossings
-set clks_10_unbuf [get_clocks -of_objects [get_pin clkgen/pll/CLKOUT0]]
-set clks_48_unbuf [get_clocks -of_objects [get_pin clkgen/pll/CLKOUT1]]
-set clks_aon_unbuf [get_clocks -of_objects [get_pin clkgen/pll/CLKOUT4]]
+set clks_10_unbuf [get_clocks -of_objects [get_pin ${clkgen}/CLKOUT0]]
+set clks_48_unbuf [get_clocks -of_objects [get_pin ${clkgen}/CLKOUT1]]
+set clks_aon_unbuf [get_clocks -of_objects [get_pin ${clkgen}/CLKOUT4]]
 
 ## Divided clock
 ## This is not really recommended per Vivado's guidelines, but hopefully these clocks are slow enough and their
 ## destination flops few enough.
 
-set u_pll clkgen/pll
-set u_div2 top_*/u_clkmgr_aon/u_no_scan_io_div2_div
-create_generated_clock -name clk_io_div2 -divide_by 2 -source ${clk_io_pin} [get_pin ${u_div2}/gen_div2.u_div2/q_o[0]]
-
 # TODO: Use pin names explicitly exist from the source instead of the ones
 # after synthesis.
-set u_div4 top_*/u_clkmgr_aon/u_no_scan_io_div4_div
+set u_div4 ${u_clkmgr}/u_no_scan_io_div4_div
 create_generated_clock -name clk_io_div4 -divide_by 4 -source [get_pins ${u_div4}/gen_div.clk_int_reg/C] [get_pins ${u_div4}/gen_div.clk_int_reg/Q]
 
 
-set ast_src_io u_ast/u_ast_clks_byp/u_no_scan_clk_src_io_d1ord2
+set ast_src_io ${u_ast_primary}/u_ast_clks_byp_primary/u_no_scan_clk_src_io_d1ord2
 #create_generated_clock -name clk_src_io -divide_by 1 -source [get_pins ${u_pll}/CLKOUT0] \
 #  [get_pins ${ast_src_io}/gen_div2.u_div2/q_o[0]]
 
@@ -43,17 +48,6 @@ set_clock_sense -positive \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
       [get_pins ${ast_src_io}/u_clk_div_buf/gen_fpga_buf.gen_bufg.bufg_i/I] \
-    ] \
-  ]
-
-# the step-down mux is implemented with a LUT right now and the mux switches on the falling edge.
-# therefore, Vivado propagates both clock edges down the clock network.
-# this implementation is not ideal - but we can at least tell Vivado to only honour the rising edge for
-# timing analysis.
-set_clock_sense -positive \
-  [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
-    [get_nets -segments -of_objects \
-      [get_pins top_*/u_clkmgr_aon/u_no_scan_io_div2_div/u_clk_div_buf/gen_fpga_buf.gen_bufg.bufg_i/I] \
     ] \
   ]
 
@@ -67,39 +61,30 @@ set all_muxed_ports "${ioa_muxed_ports} ${iob_muxed_ports} ${ioc_muxed_ports} ${
 ## JTAG clocks and I/O delays
 # Create clocks for the various TAPs.
 create_clock -add -name jtag_tck -period 100.00 -waveform {0 50} [get_ports IOR3]
-create_generated_clock -name lc_jtag_tck -source [get_ports IOR3] -divide_by 1 [get_pins top_*/u_pinmux_aon/u_pinmux_strap_sampling/u_pinmux_jtag_buf_lc/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/O]
-create_generated_clock -name rv_jtag_tck -source [get_ports IOR3] -divide_by 1 [get_pins top_*/u_pinmux_aon/u_pinmux_strap_sampling/u_pinmux_jtag_buf_rv/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/O]
+create_generated_clock -name lc_jtag_tck -source [get_ports IOR3] -divide_by 1 [get_pins ${u_pinmux}/u_pinmux_strap_sampling/u_pinmux_jtag_buf_lc/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/O]
+create_generated_clock -name rv_jtag_tck -source [get_ports IOR3] -divide_by 1 [get_pins ${u_pinmux}/u_pinmux_strap_sampling/u_pinmux_jtag_buf_rv/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/O]
 
 set lc_jtag_tck_inv_pin  \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_pinmux_aon/u_pinmux_strap_sampling/u_pinmux_jtag_buf_lc/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/I]]]
+      [get_pins ${u_pinmux}/u_pinmux_strap_sampling/u_pinmux_jtag_buf_lc/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/I]]]
 set rv_jtag_tck_inv_pin  \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_pinmux_aon/u_pinmux_strap_sampling/u_pinmux_jtag_buf_rv/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/I]]]
+      [get_pins ${u_pinmux}/u_pinmux_strap_sampling/u_pinmux_jtag_buf_rv/prim_clock_buf_tck/gen_fpga_buf.gen_bufg.bufg_i/I]]]
 
 set_clock_sense -negative ${lc_jtag_tck_inv_pin}
 set_clock_sense -negative ${rv_jtag_tck_inv_pin}
 
 # Assign input and output delays.
-# Note that incidental combinatorial paths through the pinmux do not get removed
-# from timing below, but the half cycle timing for JTAG leaves a fairly generous
-# requirement. If the JTAG constraints need to be tightened and overly constrain
-# the combinational port-to-port paths,
-#   set_max_delay -datapath_only
-# may be used to apply timing exceptions for those paths.
-# However, remember that the input and output delays contribute to the path
-# delay for such a case, so the constraint value for set_max_delay must
-# accommodate them. In other words, for the constraint
-#   set_max_delay -datapath_only -from [get_ports] -through ${combo_path_pin} \
-#                 -to [get_ports] ${max_delay_value}
-# ${max_delay_value} =
-#     ${max_input_delay} + ${max_output_delay} + ${max_port_to_port_delay}
 set_output_delay -add_delay -clock_fall -clock jtag_tck -max 10.0 [get_ports IOR1]
 set_output_delay -add_delay -clock_fall -clock jtag_tck -min -5.0 [get_ports IOR1]
 set_input_delay  -add_delay -clock_fall -clock jtag_tck -min  0.0 [get_ports {IOR0 IOR2}]
-set_input_delay  -add_delay -clock_fall -clock jtag_tck -max 15.0 [get_ports {IOR0 IOR2}]
+set_input_delay  -add_delay -clock_fall -clock jtag_tck -max 12.5 [get_ports {IOR0 IOR2}]
+# The TAPs have no combinational path from TMS/TDI to TDO. Any port-to-port path
+# between them only exists through the pinmux and is not a JTAG timing path.
+# The delays above still constrain the paths to and from the TAP flops.
+set_false_path -from [get_ports {IOR0 IOR2}] -to [get_ports IOR1]
 
 ## SPI clocks
 set spi_dev_period 100.0
@@ -144,7 +129,7 @@ set_output_delay -clock clk_spi -clock_fall -max ${spi_dev_out_setup} ${spi_dev_
 set_clock_sense -positive \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_spi_device/u_passthrough/u_pt_sck_cg/gen_gate.gen_bufgce.u_bufgce/I0] \
+      [get_pins ${u_spi_device}/u_passthrough/u_pt_sck_cg/gen_gate.gen_bufgce.u_bufgce/I0] \
     ] \
   ] \
   -clocks clk_spi
@@ -152,7 +137,7 @@ set_clock_sense -positive \
 set_clock_sense -negative \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_spi_device/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
+      [get_pins ${u_spi_device}/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
     ] \
   ] \
   -clocks clk_spi
@@ -160,15 +145,15 @@ set_clock_sense -negative \
 set_clock_sense -positive \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_spi_device/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
+      [get_pins ${u_spi_device}/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
     ] \
   ] \
   -clocks clk_spi
 
 create_generated_clock -name clk_spi_in  -divide_by 1 \
-    -source [get_ports SPI_DEV_CLK] [get_pins top_*/u_spi_device/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/O]
+    -source [get_ports SPI_DEV_CLK] [get_pins ${u_spi_device}/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/O]
 create_generated_clock -name clk_spi_out -divide_by 1 \
-    -source [get_ports SPI_DEV_CLK] [get_pins top_*/u_spi_device/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/O] -invert
+    -source [get_ports SPI_DEV_CLK] [get_pins ${u_spi_device}/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/O] -invert
 
 ## SPI TPM constraints
 set spi_tpm_period 125.00
@@ -177,7 +162,7 @@ create_clock -add -name clk_spi_tpm -period ${spi_tpm_period} [get_ports SPI_DEV
 set_clock_sense -negative \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_spi_device/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
+      [get_pins ${u_spi_device}/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
     ] \
   ] \
   -clocks clk_spi_tpm
@@ -185,7 +170,7 @@ set_clock_sense -negative \
 set_clock_sense -positive \
   [get_pins -filter {DIRECTION == OUT && IS_LEAF} -of_objects \
     [get_nets -segments -of_objects \
-      [get_pins top_earlgrey/u_spi_device/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
+      [get_pins ${u_spi_device}/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/I] \
     ] \
   ] \
   -clocks clk_spi_tpm
@@ -206,9 +191,9 @@ set_output_delay -clock clk_spi_tpm -min ${spi_dev_out_hold}  ${spi_dev_data} -a
 set_output_delay -clock clk_spi_tpm -max ${spi_dev_out_setup} ${spi_dev_data} -add_delay
 
 create_generated_clock -name clk_spi_tpm_in -divide_by 1 -add -master_clock clk_spi_tpm \
-    -source [get_ports SPI_DEV_CLK] [get_pins top_*/u_spi_device/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/O]
+    -source [get_ports SPI_DEV_CLK] [get_pins ${u_spi_device}/u_clk_spi_in_buf/gen_fpga_buf.gen_bufr.bufr_i/O]
 create_generated_clock -name clk_spi_tpm_out -divide_by 1 -add -master_clock clk_spi_tpm \
-    -source [get_ports SPI_DEV_CLK] [get_pins top_*/u_spi_device/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/O] -invert
+    -source [get_ports SPI_DEV_CLK] [get_pins ${u_spi_device}/u_clk_spi_out_buf/gen_fpga_buf.gen_bufr.bufr_i/O] -invert
 
 ## SPI Passthrough constraints
 create_generated_clock -name clk_spi_pt -divide_by 1 -source [get_ports SPI_DEV_CLK] [get_ports SPI_HOST_CLK]
@@ -234,7 +219,7 @@ set_input_delay  -clock clk_spi_pt -clock_fall -max ${spi_host_in_delay_max} \
 
 ## SPI Host constraints
 # SPI Host clock origin buffer
-set spi_host_0_peri [get_pins top_earlgrey/u_clkmgr_aon/u_clk_io_peri_cg/gen_gate.gen_bufgce.u_bufgce/O]
+set spi_host_0_peri [get_pins ${u_clkmgr}/u_clk_io_peri_cg/gen_gate.gen_bufgce.u_bufgce/O]
 
 create_generated_clock -name clk_spi_host0 -divide_by 2 -add \
   -source ${spi_host_0_peri} \
@@ -275,7 +260,6 @@ set_clock_groups -asynchronous \
     -group clk_usb_48 \
     -group clk_aon \
     -group {clk_io clk_spi_host0} \
-    -group clk_io_div2 \
     -group clk_io_div4 \
     -group [get_clocks -include_generated_clocks jtag_tck] \
     -group {clk_spi clk_spi_in clk_spi_out clk_spi_pt clk_spid_csb clk_spi_tpm clk_spi_tpm_in clk_spi_tpm_out} \
@@ -324,7 +308,7 @@ set_multicycle_path -hold -end -from [get_clocks clk_spi_tpm] \
 
 ## The usb calibration handling inside ast is assumed to be async to the outside world
 ## even though its interface is also a usb clock.
-set_false_path -from ${clks_48_unbuf} -to [get_pins u_ast/u_usb_clk/u_ref_pulse_sync/u_sync*/u_sync_1/q_o_reg[0]/D]
+set_false_path -from ${clks_48_unbuf} -to [get_pins ${u_ast_primary}/u_usb_clk/u_ref_pulse_sync/u_sync*/u_sync_1/q_o_reg[0]/D]
 
 ## USB input delay to accommodate T_FST (full-speed transition time) and the
 ## PHY's sampling logic. The PHY expects to only see up to one transient / fake
@@ -332,13 +316,13 @@ set_false_path -from ${clks_48_unbuf} -to [get_pins u_ast/u_usb_clk/u_ref_pulse_
 ## for simplicity, constrain the maximum path delay to something smaller than
 ## `T_sample - T_FST(max)` to help keep the P/N skew from slipping beyond one
 ## sample period.
-set clks_48_unbuf [get_clocks -of_objects [get_pin clkgen/pll/CLKOUT1]]
+set clks_48_unbuf [get_clocks -of_objects [get_pin ${clkgen}/CLKOUT1]]
 set_input_delay -clock ${clks_48_unbuf} -min 3 [get_ports {IO_USB_DP_RX IO_USB_DN_RX IO_USB_D_RX}]
 set_input_delay -clock ${clks_48_unbuf} -add_delay -max 17 [get_ports {IO_USB_DP_RX IO_USB_DN_RX IO_USB_D_RX}]
 
 ## USB output max skew constraint
 ## Use the output-enable as a "clock" and time the P/N relative to it. Keep the skew within T_FST.
-set usb_embed_out_clk [create_generated_clock -name usb_embed_out_clk -source [get_pin clkgen/pll/CLKOUT1] -multiply_by 1 [get_ports IO_USB_OE_N]]
+set usb_embed_out_clk [create_generated_clock -name usb_embed_out_clk -source [get_pin ${clkgen}/CLKOUT1] -multiply_by 1 [get_ports IO_USB_OE_N]]
 set_false_path -from [get_clocks -include_generated_clocks clk_io_div4] -to ${usb_embed_out_clk}
 set_output_delay -min -clock ${usb_embed_out_clk} 7 [get_ports {IO_USB_DP_TX IO_USB_DN_TX}]
 set_output_delay -max -clock ${usb_embed_out_clk} 14 [get_ports {IO_USB_DP_TX IO_USB_DN_TX}] -add_delay

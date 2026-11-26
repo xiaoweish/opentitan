@@ -39,7 +39,15 @@
       design_stage:       "D3",
       verification_stage: "V2",
       dif_stage:          "S2",
-      commit_id:          "",
+      commit_id:          "5967df933a814f72d5212bd43d13a0041a3aaf9d",
+      notes:              "Use FPV to perform block level verification.",
+    }
+    {
+      version:            "2.1.0",
+      life_stage:         "L1",
+      design_stage:       "D3",
+      verification_stage: "V2",
+      dif_stage:          "S2",
       notes:              "Use FPV to perform block level verification.",
     }
   ],
@@ -179,7 +187,7 @@
       }
     },
 % for i in range(target):
-    { skipto: "${"0x{:x}".format(0x00002000 + i * 0x100)}" }
+    { skipto: "${"0x{:x}".format(0x00002000 + i * 0x80)}" }
     { multireg: {
         name: "IE${i}",
         desc: "Interrupt Enable for Target ${i}",
@@ -239,10 +247,18 @@
       hwaccess: "hro",
       hwqe:     "True",
       hwext:    "True",
+      inregwen: "regwen",
       fields: [
         { bits: "0",
           name: "fatal_fault",
           desc: "'Write 1 to trigger one alert event of this kind.'",
+        }
+        { bits: "31",
+          name: "regwen",
+          swaccess: "rw0c",
+          hwaccess: "none",
+          resval: "1",
+          desc: "Write 0 to disable alert testing until the next reset.",
         }
       ],
     }

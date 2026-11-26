@@ -26,9 +26,9 @@ Other individuals are directly appointed by the OpenTitan Governing Board.
 
 - Andreas Kurth (chair, lowRISC)*
 - Eran Meisner (Nuvoton)*
-- Tim Trippel (Google)*
-- Shimeon Greenberg (Nuvoton)
+- Johann Heyszl (Google) *
 - Rupert Swarbrick (lowRISC)
+- Ziv Hershman (Nuvoton)
 - No current appointee (Giesecke & Devrient)*
 
 ## Roles

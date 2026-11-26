@@ -77,6 +77,32 @@ static status_t spi_device_send_data(dif_spi_device_handle_t *spi_device,
   return OK_STATUS();
 }
 
+static status_t spi_device_clear_header(dif_spi_device_handle_t *spi_device,
+                                        size_t address) {
+  const uint8_t kEmptyHeader[kSpiDeviceFrameHeaderSizeBytes] = {0};
+  return spi_device_send_data(spi_device, kEmptyHeader,
+                              kSpiDeviceFrameHeaderSizeBytes, address);
+}
+
+static status_t spi_device_send_header(dif_spi_device_handle_t *spi_device,
+                                       uint32_t frame_num, size_t data_len,
+                                       size_t address) {
+  uint8_t frame_header_bytes[kSpiDeviceFrameHeaderSizeBytes];
+  for (size_t i = 0; i < 4; ++i) {
+    frame_header_bytes[i] = (kSpiDeviceFrameMagicNumber >> (i * 8)) & 0xff;
+    frame_header_bytes[i + 4] = (frame_num >> (i * 8)) & 0xff;
+    frame_header_bytes[i + 8] = (data_len >> (i * 8)) & 0xff;
+  }
+
+  // Write frame_num and data_len first, then magic number last so the host
+  // polling SPI never sees a valid magic number before frame_num and data_len
+  // are written.
+  TRY(spi_device_send_data(spi_device, frame_header_bytes + 4,
+                           kSpiDeviceFrameHeaderSizeBytes - 4,
+                           (address + 4) % kSpiDeviceReadBufferSizeBytes));
+  return spi_device_send_data(spi_device, frame_header_bytes, 4, address);
+}
+
 /**
  * Sends data out of the SPI device.
  *
@@ -102,25 +128,11 @@ static size_t spi_device_send_frame(ottf_console_t *console, const char *buf,
   const size_t data_packet_size_bytes = ((len + 3u) & ~3u);
   const size_t frame_size_bytes =
       kSpiDeviceFrameHeaderSizeBytes + data_packet_size_bytes;
-  uint8_t frame_header_bytes[kSpiDeviceFrameHeaderSizeBytes];
 
   static uint32_t next_write_address = 0;
 
   if (frame_size_bytes >= kSpiDeviceReadBufferSizeBytes) {
     return 0;
-  }
-
-  // Add the magic bytes.
-  for (size_t i = 0; i < 4; ++i) {
-    frame_header_bytes[i] = (kSpiDeviceFrameMagicNumber >> (i * 8)) & 0xff;
-  }
-  // Add the frame number.
-  for (size_t i = 0; i < 4; ++i) {
-    frame_header_bytes[i + 4] = (console->data.spi.frame_num >> (i * 8)) & 0xff;
-  }
-  // Add the data length.
-  for (size_t i = 0; i < 4; ++i) {
-    frame_header_bytes[i + 8] = (len >> (i * 8)) & 0xff;
   }
 
   // Wait for enough space to free up in the SPI flash buffer if we are in
@@ -201,16 +213,25 @@ static size_t spi_device_send_frame(ottf_console_t *console, const char *buf,
     }
   }
 
-  // Send frame header.
-  if (!status_ok(spi_device_send_data(spi_device, frame_header_bytes,
-                                      kSpiDeviceFrameHeaderSizeBytes,
-                                      next_write_address))) {
+  uint32_t next_frame_address =
+      (next_write_address + frame_size_bytes) % kSpiDeviceReadBufferSizeBytes;
+
+  // Clear the upcoming frame header slot before committing the current frame
+  // so that when the circular buffer wraps around, the host polling SPI never
+  // sees stale header words at the next read address.
+  if (console->data.spi.tx_ready_gpio == kOttfSpiNoTxGpio) {
+    if (!status_ok(spi_device_clear_header(spi_device, next_frame_address))) {
+      return 0;
+    }
+  }
+
+  if (!status_ok(spi_device_send_header(spi_device, console->data.spi.frame_num,
+                                        len, next_write_address))) {
     return 0;
   }
 
   // Update the next write address and frame number.
-  next_write_address =
-      (next_write_address + frame_size_bytes) % kSpiDeviceReadBufferSizeBytes;
+  next_write_address = next_frame_address;
   console->data.spi.frame_num++;
 
   // If using the GPIO TX-ready indicator pin, toggle it high to signal to the
@@ -218,52 +239,39 @@ static size_t spi_device_send_frame(ottf_console_t *console, const char *buf,
   // reads out the entire frame. Clear the TX-ready indicator pin before
   // continuing.
   if (console->data.spi.tx_ready_gpio != kOttfSpiNoTxGpio) {
-    // Where possible, for synchronization use the last read address to
-    // determine whether the host has started/finished reading the data to avoid
-    // reliance on HW chip select signals, which could be missed depending on
-    // Ibex/SPI clock speeds and are difficult to handle in emulation
-    // environments.
-    uint32_t target_read_addr = 0;
-    if (next_write_address == 0) {
-      target_read_addr = kSpiDeviceReadBufferSizeBytes - 1;
-    } else {
-      target_read_addr = next_write_address - 1;
-    }
-
-    uint32_t initial_read_addr;
-    if (dif_spi_device_get_last_read_address(spi_device, &initial_read_addr) !=
-        kDifOk) {
-      return 0;
-    }
     OT_DISCARD(dif_gpio_write(&ottf_console_gpio,
                               console->data.spi.tx_ready_gpio, true));
+    bool cs_state = true;
+    bool target_cs_state = false;
+    // There will be two bulk transfers that can be synchronized by the
+    // chip-select action. First the host will read out the 12-byte frame
+    // header, followed by the N-byte payload. Each transfer is framed on the
+    // wire by observing the chip-select first toggling high->low then
+    // low->high.
+    //
+    // After the first toggle low, when the host begins reading out the frame
+    // header, we can deassert the TX-ready pin as the host will continue to
+    // complete two SPI transfers regardless.
+    for (size_t i = 0; i < 4; ++i) {
+      // Repeat four times, because there are 4 CSB-toggle events in two
+      // standard SPI transfers.
 
-    // Wait until a /CS low or a read address change to toggle TX ready low
-    bool cs_state;
-    uint32_t last_read_addr;
-    do {
-      if (dif_spi_device_get_csb_status(spi_device, &cs_state) != kDifOk ||
-          dif_spi_device_get_last_read_address(spi_device, &last_read_addr) !=
-              kDifOk) {
-        return 0;
+      // Query the state of CSB until it changes.
+      do {
+        if (dif_spi_device_get_csb_status(spi_device, &cs_state) != kDifOk) {
+          return 0;
+        }
+      } while (cs_state != target_cs_state);
+      target_cs_state = !target_cs_state;
+
+      // After the first toggle of CSB (high->low, the start of the header
+      // transfer), the HOST is already going to queue up and complete 2 full
+      // transfers, so we can de-assert the TX-Ready indicator GPIO.
+      if (i == 0) {
+        OT_DISCARD(dif_gpio_write(&ottf_console_gpio,
+                                  console->data.spi.tx_ready_gpio, false));
       }
-    } while (cs_state && last_read_addr == initial_read_addr);
-
-    // After the host begins reading out the frame header, we can deassert the
-    // TX-ready pin as the host will continue to complete two SPI transfers
-    // (the header and payload) regardless.
-    OT_DISCARD(dif_gpio_write(&ottf_console_gpio,
-                              console->data.spi.tx_ready_gpio, false));
-
-    // Finished only when the read address matches the last written byte of
-    // data, and /CS is high (deasserted).
-    do {
-      if (dif_spi_device_get_csb_status(spi_device, &cs_state) != kDifOk ||
-          dif_spi_device_get_last_read_address(spi_device, &last_read_addr) !=
-              kDifOk) {
-        return 0;
-      }
-    } while (!cs_state || last_read_addr != target_read_addr);
+    }
 
     // Reset the write_address before returning.
     next_write_address = 0;
@@ -465,11 +473,11 @@ void ottf_console_configure_spi_device(ottf_console_t *console,
   if (tx_ready_enable) {
     console->data.spi.tx_ready_gpio = tx_ready_gpio;
 
-    CHECK_DIF_OK(dif_gpio_init_from_dt(kDtGpioFirst, &ottf_console_gpio));
+    CHECK_DIF_OK(dif_gpio_init_from_dt(kDtGpio0, &ottf_console_gpio));
     CHECK_DIF_OK(dif_pinmux_init_from_dt(kDtPinmuxFirst, &ottf_console_pinmux));
     CHECK_DIF_OK(dif_pinmux_mio_select_output(
         &ottf_console_pinmux, tx_ready_mio,
-        dt_gpio_periph_io(kDtGpioFirst, kDtGpioPeriphIoGpio0 + tx_ready_gpio)));
+        dt_gpio_periph_io(kDtGpio0, kDtGpioPeriphIoGpio0 + tx_ready_gpio)));
     CHECK_DIF_OK(dif_gpio_write(&ottf_console_gpio, tx_ready_gpio, false));
     CHECK_DIF_OK(
         dif_gpio_output_set_enabled(&ottf_console_gpio, tx_ready_gpio, true));

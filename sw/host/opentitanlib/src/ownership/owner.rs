@@ -33,10 +33,11 @@ with_unknown! {
     }
 
     pub enum OwnershipUpdateMode: u32 [default = Self::Open] {
-        Open = u32::from_le_bytes(*b"OPEN"),
-        UnlockSelf = u32::from_le_bytes(*b"SELF"),
-        SelfVersion = u32::from_le_bytes(*b"SELV"),
-        NewVersion = u32::from_le_bytes(*b"NEWV"),
+        Open = bindgen::ownership_datatypes::ownership_update_mode::kOwnershipUpdateModeOpen as u32,
+        UnlockSelf = bindgen::ownership_datatypes::ownership_update_mode::kOwnershipUpdateModeSelf as u32,
+        SelfVersion = bindgen::ownership_datatypes::ownership_update_mode::kOwnershipUpdateModeSelfVersion as u32,
+        NewVersion = bindgen::ownership_datatypes::ownership_update_mode::kOwnershipUpdateModeNewVersion as u32,
+        AnyVersion = bindgen::ownership_datatypes::ownership_update_mode::kOwnershipUpdateModeAnyVersion as u32,
     }
 }
 
@@ -129,7 +130,7 @@ impl OwnerBlock {
     const NO_CONSTRAINT: u32 = 0x7e7e7e7e;
 
     pub fn default_header() -> TlvHeader {
-        TlvHeader::new(TlvTag::Owner, 0, "0.0")
+        TlvHeader::new(TlvTag::Owner, Self::SIZE, "0.0")
     }
     pub fn basic() -> Self {
         Self {
@@ -144,8 +145,7 @@ impl OwnerBlock {
     }
 
     pub fn write(&self, dest: &mut impl Write) -> Result<()> {
-        let header = TlvHeader::new(TlvTag::Owner, Self::SIZE, "0.0");
-        header.write(dest)?;
+        self.header.write(dest)?;
         dest.write_u32::<LittleEndian>(self.config_version)?;
         dest.write_u32::<LittleEndian>(u32::from(self.sram_exec))?;
         dest.write_u32::<LittleEndian>(u32::from(self.ownership_key_alg))?;

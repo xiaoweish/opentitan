@@ -6,9 +6,8 @@
 
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/base/status.h"
-#include "sw/device/lib/crypto/drivers/cryptolib_build_info.h"
+#include "sw/device/lib/crypto/include/config.h"
 #include "sw/device/lib/crypto/include/cryptolib_build_info.h"
-#include "sw/device/lib/crypto/include/security_config.h"
 #include "sw/device/lib/dif/dif_rv_core_ibex.h"
 #include "sw/device/lib/runtime/log.h"
 #include "sw/device/lib/testing/test_framework/ottf_test_config.h"
@@ -47,7 +46,14 @@ status_t handle_cryptolib_fi_sym_aes(ujson_t *uj) {
 
   cryptolib_fi_sym_aes_out_t uj_output;
   uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
   uj_output.status = (size_t)cryptolib_fi_aes_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -94,6 +100,16 @@ status_t handle_cryptolib_fi_sym_cmac(ujson_t *uj) {
   cryptolib_fi_sym_cmac_out_t uj_output;
   memset(&uj_output, 0, sizeof(uj_output));
 
+  uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
+  uj_output.status = (size_t)cryptolib_fi_cmac_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
+
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
   // Get registered local alerts from alert handler.
@@ -110,6 +126,56 @@ status_t handle_cryptolib_fi_sym_cmac(ujson_t *uj) {
          sizeof(sensor_alerts.alerts));
   /////////////// STUB END ///////////////
   RESP_OK(ujson_serialize_cryptolib_fi_sym_cmac_out_t, uj, &uj_output);
+
+  return OK_STATUS();
+}
+
+status_t handle_cryptolib_fi_sym_cmac_kdf(ujson_t *uj) {
+  cryptolib_fi_sym_cmac_kdf_in_t uj_input;
+  TRY(ujson_deserialize_cryptolib_fi_sym_cmac_kdf_in_t(uj, &uj_input));
+
+  // Clear registered alerts in alert handler.
+  pentest_registered_alerts_t reg_alerts = pentest_get_triggered_alerts();
+  // Clear registered local alerts in alert handler.
+  pentest_registered_loc_alerts_t reg_loc_alerts =
+      pentest_get_triggered_loc_alerts();
+  // Clear the AST recoverable alerts.
+  pentest_clear_sensor_recov_alerts();
+  // Configure Ibex to allow reading ERR_STATUS register.
+  TRY(dif_rv_core_ibex_init(
+      mmio_region_from_addr(TOP_EARLGREY_RV_CORE_IBEX_CFG_BASE_ADDR),
+      &rv_core_ibex));
+
+  cryptolib_fi_sym_cmac_kdf_out_t uj_output;
+  memset(&uj_output, 0, sizeof(uj_output));
+
+  uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
+  uj_output.status =
+      (size_t)cryptolib_fi_cmac_kdf_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
+
+  // Get registered alerts from alert handler.
+  reg_alerts = pentest_get_triggered_alerts();
+  // Get registered local alerts from alert handler.
+  reg_loc_alerts = pentest_get_triggered_loc_alerts();
+  // Get fatal and recoverable AST alerts from sensor controller.
+  pentest_sensor_alerts_t sensor_alerts = pentest_get_sensor_alerts();
+  // Read ERR_STATUS register.
+  dif_rv_core_ibex_error_status_t codes;
+  TRY(dif_rv_core_ibex_get_error_status(&rv_core_ibex, &codes));
+  uj_output.err_status = codes;
+  memcpy(uj_output.alerts, reg_alerts.alerts, sizeof(reg_alerts.alerts));
+  uj_output.loc_alerts = reg_loc_alerts.loc_alerts;
+  memcpy(uj_output.ast_alerts, sensor_alerts.alerts,
+         sizeof(sensor_alerts.alerts));
+
+  RESP_OK(ujson_serialize_cryptolib_fi_sym_cmac_kdf_out_t, uj, &uj_output);
 
   return OK_STATUS();
 }
@@ -137,7 +203,14 @@ status_t handle_cryptolib_fi_sym_gcm(ujson_t *uj) {
 
   cryptolib_fi_sym_gcm_out_t uj_output;
   uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
   uj_output.status = (size_t)cryptolib_fi_gcm_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -225,7 +298,14 @@ status_t handle_cryptolib_fi_sym_hmac(ujson_t *uj) {
 
   cryptolib_fi_sym_hmac_out_t uj_output;
   uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
   uj_output.status = (size_t)cryptolib_fi_hmac_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -269,8 +349,15 @@ status_t handle_cryptolib_fi_sym_drbg_generate(ujson_t *uj) {
 
   cryptolib_fi_sym_drbg_generate_out_t uj_output;
   uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
   uj_output.status =
       (size_t)cryptolib_fi_drbg_generate_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -314,8 +401,15 @@ status_t handle_cryptolib_fi_sym_drbg_reseed(ujson_t *uj) {
 
   cryptolib_fi_sym_drbg_reseed_out_t uj_output;
   uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
   uj_output.status =
       (size_t)cryptolib_fi_drbg_reseed_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -401,7 +495,16 @@ status_t handle_cryptolib_fi_sym_trng_init(ujson_t *uj) {
       &rv_core_ibex));
 
   cryptolib_fi_sym_trng_init_out_t uj_output;
-  memset(&uj_output, 0, sizeof(uj_output));
+  uj_output.status = kUnknown;
+  uj_output.magic = kOutputPending;
+  uj_output.status =
+      (size_t)cryptolib_fi_trng_init_impl(uj_input, &uj_output).value;
+
+  if (uj_output.status == OK_STATUS().value) {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputComplete);
+  } else {
+    HARDENED_CHECK_EQ(uj_output.magic, kOutputPending);
+  }
 
   // Get registered alerts from alert handler.
   reg_alerts = pentest_get_triggered_alerts();
@@ -444,15 +547,16 @@ status_t handle_cryptolib_fi_sym_init(ujson_t *uj) {
   uint32_t build_hash_high;
   TRY(otcrypto_build_info(&version, &released, &build_hash_low,
                           &build_hash_high));
+  uint32_t major, minor, patch;
+  otcrypto_version_decode(version, &major, &minor, &patch);
   char cryptolib_version[150];
   memset(cryptolib_version, '\0', sizeof(cryptolib_version));
   base_snprintf(cryptolib_version, sizeof(cryptolib_version),
-                "CRYPTO version %08x, released %s, hash %08x%08x", version,
-                released ? "true" : "false", build_hash_high, build_hash_low);
+                "CRYPTO version %u.%u.%u, released %s, hash %08x%08x", major,
+                minor, patch, released ? "true" : "false", build_hash_high,
+                build_hash_low);
   RESP_OK(ujson_serialize_string, uj, cryptolib_version);
 
-  // Check the security config of the device.
-  TRY(otcrypto_security_config_check(kOtcryptoKeySecurityLevelHigh));
   /////////////// STUB END ///////////////
 
   return OK_STATUS();
@@ -466,6 +570,8 @@ status_t handle_cryptolib_fi_sym(ujson_t *uj) {
       return handle_cryptolib_fi_sym_aes(uj);
     case kCryptoLibFiSymSubcommandCmac:
       return handle_cryptolib_fi_sym_cmac(uj);
+    case kCryptoLibFiSymSubcommandCmacKdf:
+      return handle_cryptolib_fi_sym_cmac_kdf(uj);
     case kCryptoLibFiSymSubcommandGcm:
       return handle_cryptolib_fi_sym_gcm(uj);
     case kCryptoLibFiSymSubcommandTdes:

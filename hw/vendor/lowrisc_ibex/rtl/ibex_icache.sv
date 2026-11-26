@@ -17,7 +17,8 @@ module ibex_icache import ibex_pkg::*; #(
   parameter int unsigned TagSizeECC      = IC_TAG_SIZE,
   parameter int unsigned LineSizeECC     = IC_LINE_SIZE,
   // Only cache branch targets
-  parameter bit          BranchCache     = 1'b0
+  parameter bit          BranchCache     = 1'b0,
+  parameter bit          TweakInfection  = 1'b0
 ) (
   // Clock and reset
   input  logic                           clk_i,
@@ -98,14 +99,21 @@ module ibex_icache import ibex_pkg::*; #(
   logic [IC_NUM_WAYS-1:0]                 data_banks_ic0;
   logic                                   data_write_ic0;
   logic [LineSizeECC-1:0]                 data_wdata_ic0;
+
+  // Tweak Infection signals
+  logic [LineSizeECC-1:0]                 data_tweak_lw_ic0;
+  logic [LineSizeECC-1:0]                 data_tweak_lw_ic1;
+  logic [TagSizeECC-1:0]                  tag_tweak_lw_ic0;
+  logic [TagSizeECC-1:0]                  tag_tweak_lw_ic1;
+
   // Cache pipeline IC1 signals
   logic [TagSizeECC-1:0]                  tag_rdata_ic1  [IC_NUM_WAYS];
-  logic [LineSizeECC-1:0]                 data_rdata_ic1 [IC_NUM_WAYS];
   logic [LineSizeECC-1:0]                 hit_data_ecc_ic1;
   logic [IC_LINE_SIZE-1:0]                hit_data_ic1;
   logic                                   lookup_valid_ic1;
   logic [ADDR_W-1:IC_INDEX_HI+1]          lookup_addr_ic1;
   logic [IC_NUM_WAYS-1:0]                 tag_match_ic1;
+  logic [IC_NUM_WAYS-1:0]                 hit_way_ic1;
   logic                                   tag_hit_ic1;
   logic [IC_NUM_WAYS-1:0]                 tag_invalid_ic1;
   logic [IC_NUM_WAYS-1:0]                 lowest_invalid_way_ic1;
@@ -187,7 +195,7 @@ module ibex_icache import ibex_pkg::*; #(
     OUT_OF_RESET,
     AWAIT_SCRAMBLE_KEY,
     INVAL_CACHE,
-    IDLE
+    INVAL_IDLE
   } inval_state_e;
 
   inval_state_e          inval_state_q, inval_state_d;
@@ -307,6 +315,129 @@ module ibex_icache import ibex_pkg::*; #(
     assign data_wdata_ic0 = fill_wdata_ic0;
   end
 
+  /////////////////////
+  // Tweak Infection //
+  /////////////////////
+  // SEC_CM: ICACHE.MEM.ADDR_INFECTION
+  if (TweakInfection) begin : gen_tweak_infection
+    // Before writing the data to the data bank, XOR the tweak on top of the data.
+    // When reading back the data, undo this XOR.
+    // Determine the full address used for the outgoing data bank request. Apply '0, wich
+    // effectively disabled the tweak infection, when (a) invalidating the cache and (b)
+    // when there is already an ECC error (we have already raised a minor alert).
+    logic [ADDR_W-1:0]           data_address_ic0;
+    logic [ADDR_W-IC_LINE_W-1:0] data_tweak_ic0;
+    assign data_address_ic0 = inval_write_req ? '0 :
+                              ecc_write_req   ? '0 :
+                              fill_grant_ic0  ? fill_ram_req_addr :
+                                                lookup_addr_ic0;
+
+    // Mask the IC_LINE_W LSBs to remove the offset within a cache line.
+    assign data_tweak_ic0 = data_address_ic0[ADDR_W-1:IC_LINE_W];
+
+    // Tie off the unused LSBs.
+    logic unused_data_address_ic0;
+    assign unused_data_address_ic0 = ^data_address_ic0[IC_LINE_W-1:0];
+
+    // Replicate the ADDR_W-bit tweak to match the LineSizeECC width.
+    if (ICacheECC) begin : gen_ecc_tweak
+      always_comb begin
+        data_tweak_lw_ic0 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          data_tweak_lw_ic0 |= (LineSizeECC'({data_tweak_ic0, {IC_LINE_W{1'b0}}}) <<
+                               (i * (ADDR_W + IC_DATA_ECC_SIZE)));
+        end
+      end
+    end else begin: gen_no_ecc_tweak
+      always_comb begin
+        data_tweak_lw_ic0 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          data_tweak_lw_ic0 |= (LineSizeECC'({data_tweak_ic0, {IC_LINE_W{1'b0}}}) <<
+                               (i * ADDR_W));
+        end
+      end
+    end
+
+    // Pipeline the tweak to IC1 to align with the data RAM output timing.
+    logic [ADDR_W-IC_LINE_W-1:0] data_tweak_ic1;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        data_tweak_ic1 <= '0;
+      end else if (data_req_ic0) begin
+        data_tweak_ic1 <= data_tweak_ic0;
+      end
+    end
+
+    // Replicate the ADDR_W-bit tweak to match the LineSizeECC width.
+    if (ICacheECC) begin : gen_ecc_tweak_ic1
+      always_comb begin
+        data_tweak_lw_ic1 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          data_tweak_lw_ic1 |= (LineSizeECC'({data_tweak_ic1, {IC_LINE_W{1'b0}}}) <<
+                               (i * (ADDR_W + IC_DATA_ECC_SIZE)));
+        end
+      end
+    end else begin : gen_no_ecc_tweak_ic1
+      always_comb begin
+        data_tweak_lw_ic1 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          data_tweak_lw_ic1 |= (LineSizeECC'({data_tweak_ic1, {IC_LINE_W{1'b0}}}) << (i * ADDR_W));
+        end
+      end
+    end
+
+    // Setup the tweak for the tag bank. Here, use the tag index as a tweak.
+    if (ICacheECC) begin : gen_ecc_tag_tweak
+      always_comb begin
+        tag_tweak_lw_ic0 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          tag_tweak_lw_ic0 |= (TagSizeECC'({tag_index_ic0}) <<
+                              (i * (IC_INDEX_W + IC_TAG_ECC_SIZE)));
+        end
+      end
+    end else begin: gen_no_ecc_tag_tweak
+      always_comb begin
+        tag_tweak_lw_ic0 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          tag_tweak_lw_ic0 |= (TagSizeECC'({tag_index_ic0}) << (i * IC_INDEX_W));
+        end
+      end
+    end
+
+    // Pipeline the tag tweak to IC1 to align with the tag RAM output timing.
+    logic [IC_INDEX_W-1:0] tag_index_ic1;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        tag_index_ic1 <= '0;
+      end else if (tag_req_ic0) begin
+        tag_index_ic1 <= tag_index_ic0;
+      end
+    end
+
+    // Extend tag_index_ic1 to full TagSizeECC width for use at the read XOR.
+    if (ICacheECC) begin : gen_ecc_tag_tweak_ic1
+      always_comb begin
+        tag_tweak_lw_ic1 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          tag_tweak_lw_ic1 |= (TagSizeECC'({tag_index_ic1}) <<
+                              (i * (IC_INDEX_W + IC_TAG_ECC_SIZE)));
+        end
+      end
+    end else begin : gen_no_ecc_tag_tweak_ic1
+      always_comb begin
+        tag_tweak_lw_ic1 = '0;
+        for (int i = 0; i < IC_LINE_BEATS; i++) begin
+          tag_tweak_lw_ic1 |= (TagSizeECC'({tag_index_ic1}) << (i * IC_INDEX_W));
+        end
+      end
+    end
+  end else begin: gen_no_tweak_infection
+    assign data_tweak_lw_ic0 = '0;
+    assign data_tweak_lw_ic1 = '0;
+    assign tag_tweak_lw_ic0 = '0;
+    assign tag_tweak_lw_ic1 = '0;
+  end
+
   ////////////////
   // IC0 -> IC1 //
   ////////////////
@@ -315,19 +446,23 @@ module ibex_icache import ibex_pkg::*; #(
   assign ic_tag_req_o    = {IC_NUM_WAYS{tag_req_ic0}} & tag_banks_ic0;
   assign ic_tag_write_o  = tag_write_ic0;
   assign ic_tag_addr_o   = tag_index_ic0;
-  assign ic_tag_wdata_o  = tag_wdata_ic0;
+
+  // Tweak infection, XOR the tag with the tweak.
+  assign ic_tag_wdata_o  = tag_wdata_ic0 ^ tag_tweak_lw_ic0;
 
   // Tag RAMs inputs
-  assign tag_rdata_ic1   = ic_tag_rdata_i;
+  // Tweak infection, un-XOR the tag using the tweak.
+  for (genvar way = 0; way < IC_NUM_WAYS; way++) begin : gen_tag_untweak
+    assign tag_rdata_ic1[way] = ic_tag_rdata_i[way] ^ tag_tweak_lw_ic1;
+  end
 
   // Data RAMs outputs
   assign ic_data_req_o   = {IC_NUM_WAYS{data_req_ic0}} & data_banks_ic0;
   assign ic_data_write_o = data_write_ic0;
   assign ic_data_addr_o  = data_index_ic0;
-  assign ic_data_wdata_o = data_wdata_ic0;
 
-  // Data RAMs inputs
-  assign data_rdata_ic1  = ic_data_rdata_i;
+  // Tweak infection, XOR the data with the tweak before writing to RAM.
+  assign ic_data_wdata_o = data_wdata_ic0 ^ data_tweak_lw_ic0;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
@@ -369,12 +504,19 @@ module ibex_icache import ibex_pkg::*; #(
 
   assign tag_hit_ic1 = |tag_match_ic1;
 
-  // Hit data mux
+  // A line can be held in more than one way. Read only the lowest matching way so that data from
+  // two ways is never merged before the ECC check.
+  assign hit_way_ic1[0] = tag_match_ic1[0];
+  for (genvar way = 1; way < IC_NUM_WAYS; way++) begin : gen_hit_way
+    assign hit_way_ic1[way] = tag_match_ic1[way] & ~|tag_match_ic1[way-1:0];
+  end
+
+  // Hit data mux. Un-XOR the tweak only for the selected way.
   always_comb begin
     hit_data_ecc_ic1 = 'b0;
     for (int way = 0; way < IC_NUM_WAYS; way++) begin
-      if (tag_match_ic1[way]) begin
-        hit_data_ecc_ic1 |= data_rdata_ic1[way];
+      if (hit_way_ic1[way]) begin
+        hit_data_ecc_ic1 |= ic_data_rdata_i[way] ^ data_tweak_lw_ic1;
       end
     end
   end
@@ -429,7 +571,6 @@ module ibex_icache import ibex_pkg::*; #(
     end
 
     // Data ECC checking
-    // Note - could generate for all ways and mux after
     for (genvar bank = 0; bank < IC_LINE_BEATS; bank++) begin : gen_ecc_banks
       prim_secded_inv_39_32_dec data_ecc_dec (
         .data_i     (hit_data_ecc_ic1[bank*BusSizeECC+:BusSizeECC]),
@@ -1080,7 +1221,7 @@ module ibex_icache import ibex_pkg::*; #(
 
     // Prevent other cache activity (cache lookups and cache allocations) whilst an invalidation is
     // in progress. Set to 1 by default as the only time we don't block is when the state machine is
-    // IDLE.
+    // INVAL_IDLE.
     inval_block_cache = 1'b1;
 
     unique case (inval_state_q)
@@ -1118,16 +1259,16 @@ module ibex_icache import ibex_pkg::*; #(
           inval_state_d = AWAIT_SCRAMBLE_KEY;
         end else if (&inval_index_q) begin
           // When the final index is written we're done
-            inval_state_d = IDLE;
+            inval_state_d = INVAL_IDLE;
         end
       end
-      IDLE: begin
+      INVAL_IDLE: begin
         // Usual running state
         if (icache_inval_i) begin
           ic_scr_key_req_o = 1'b1;
           inval_state_d = AWAIT_SCRAMBLE_KEY;
         end else begin
-          // Allow other cache activities whilst in IDLE and no invalidation has been requested
+          // Allow other cache activities whilst in INVAL_IDLE; no invalidation requested
           inval_block_cache = 1'b0;
         end
       end
@@ -1135,7 +1276,7 @@ module ibex_icache import ibex_pkg::*; #(
     endcase
   end
 
-  assign inval_active = inval_state_q != IDLE;
+  assign inval_active = inval_state_q != INVAL_IDLE;
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin

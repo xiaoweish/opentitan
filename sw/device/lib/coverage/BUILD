@@ -12,6 +12,7 @@ cc_library(
     name = "api",
     hdrs = ["api.h"],
     deps = [
+        ":empty_runtime",
         "//sw/device/lib/base:macros",
     ],
 )
@@ -34,6 +35,23 @@ cc_library(
         "//sw/device/lib/base:macros",
     ],
     alwayslink = True,  # replacing weak symbol
+)
+
+cc_library(
+    name = "empty_runtime_real",
+    srcs = ["empty_runtime.c"],
+    features = ["-coverage"],
+    deps = [
+        "//sw/device/lib/base:macros",
+    ],
+)
+
+alias(
+    name = "empty_runtime",
+    actual = select({
+        "//rules/coverage:enabled": ":empty_runtime_real",
+        "//conditions:default": "//sw/device:nothing",
+    }),
 )
 
 cc_library(
@@ -67,6 +85,43 @@ alias(
     actual = select({
         "//rules/coverage:instrumented": ":ottf_runtime_real",
         "//rules/coverage:enabled": ":ottf_runtime_skip",
+        "//conditions:default": "//sw/device:nothing",
+    }),
+)
+
+cc_library(
+    name = "uart_runtime_real",
+    srcs = ["uart_runtime.c"],
+    features = ["-coverage"],
+    target_compatible_with = [OPENTITAN_CPU],
+    deps = [
+        ":printer",
+        "//sw/device/lib/arch:device",
+        "//sw/device/silicon_creator/lib:dbg_print",
+        "//sw/device/silicon_creator/lib/drivers:pinmux",
+        "//sw/device/silicon_creator/lib/drivers:uart",
+    ],
+    alwayslink = True,  # replacing weak symbol
+)
+
+cc_library(
+    name = "uart_runtime_skip",
+    srcs = ["uart_runtime_skip.c"],
+    features = ["-coverage"],
+    deps = [
+        "//sw/device/lib/arch:device",
+        "//sw/device/silicon_creator/lib:dbg_print",
+        "//sw/device/silicon_creator/lib/drivers:pinmux",
+        "//sw/device/silicon_creator/lib/drivers:uart",
+    ],
+    alwayslink = True,  # replacing weak symbol
+)
+
+alias(
+    name = "uart_runtime",
+    actual = select({
+        "//rules/coverage:instrumented": ":uart_runtime_real",
+        "//rules/coverage:enabled": ":uart_runtime_skip",
         "//conditions:default": "//sw/device:nothing",
     }),
 )

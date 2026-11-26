@@ -4,7 +4,7 @@
 
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from .constants import ErrBits, LcTx, Status, read_lc_tx_t
+from .constants import BN_MAC_PERMUTATION, ErrBits, LcTx, Status, read_lc_tx_t
 from .decode import EmptyInsn
 from .isa import OTBNInsn
 from .state import OTBNState, FsmState
@@ -16,6 +16,7 @@ from .trace import Trace
 # warps[PC][cnt] = new_cnt means that we should warp the current count to
 # new_cnt.
 LoopWarps = Dict[int, Dict[int, int]]
+
 
 # The return type of the Step function: a possible instruction that was
 # executed, together with a list of changes.
@@ -108,6 +109,7 @@ class OTBNSim:
         if verbose:
             self._print_trace(self.state.pc, '(stall)', changes)
 
+        self._update_mac_rnd_offset_predec()
         return changes
 
     def _on_retire(self,
@@ -136,6 +138,7 @@ class OTBNSim:
         if verbose:
             self._print_trace(pc_before, disasm, changes)
 
+        self._update_mac_rnd_offset_predec()
         return changes
 
     def _delayed_insn_cnt_zero(self, delay_if_locking: int) -> None:
@@ -244,7 +247,7 @@ class OTBNSim:
             # wiping state (because the entropy complex might not have been set
             # up yet, we might not even be able to seed URND). In that case, we
             # jump straight to the LOCKED state.
-            if self.state.wsrs.URND.running:
+            if self.state.wsrs.URND.reseed_done:
                 # If URND finishes, it's probably the seed for a secure wipe.
                 # But there's an extra possibility: we might have seen an RMA
                 # request before any instructions get run. In that case, the
@@ -279,7 +282,7 @@ class OTBNSim:
         In this state, we're waiting for a URND seed. Once that appears, we
         switch to EXEC.
         '''
-        if self.state.wsrs.URND.running:
+        if self.state.wsrs.URND.reseed_done:
             self.state.set_fsm_state(FsmState.EXEC)
 
         changes = self._on_stall(verbose, fetch_next=False)
@@ -301,7 +304,21 @@ class OTBNSim:
         # The initial secure wipe *must* be done when executing code.
         assert self.state.init_sec_wipe_is_done()
 
-        self.state.wsrs.URND.step()
+        # The PRNG for URND can be stopped. If it is stopped, any instruction using URND still
+        # forces the PRNG to advance. Also, if the current instruction sampled URND in the
+        # predecode stage, we need to model the PRNG advance of the previous cycle here (a predec
+        # sampling forces the PRNG to advance). The simulator only knows the current instruction,
+        # so we have to do two updates in this simulator step. Note, the URND.step() does an actual
+        # update whereas any other state advance is just scheduled and executed when the
+        # instruction retires.
+        predec_read = (self._next_insn is not None and
+                       self._next_insn.reads_urnd_first_cycle())
+        self.state.wsrs.URND.step(predec_read)
+
+        # The predecoder samples URND one cycle before a vectorized multiply reaches the execute
+        # stage. Advance the sampled offset by one cycle here. The resample happens at the end of
+        # this function, once we know what will execute next cycle.
+        self.state.mac_rnd_offset = self.state.mac_rnd_offset_predec
 
         insn = self._next_insn
         if insn is None:
@@ -377,6 +394,17 @@ class OTBNSim:
 
         return (None, self._on_stall(verbose, fetch_next=False))
 
+    def _update_mac_rnd_offset_predec(self) -> None:
+        '''Resample the URND predecode used by vectorized multiplies for next cycle.
+
+        Only instructions with samples_urnd set require a sampling of URND, so skip the
+        permutation entirely when we already know next cycle's instruction won't need it.
+        '''
+        if self._next_insn is not None and self._next_insn.samples_urnd:
+            # This runs after the commit, so take the URND value of the cycle that just ended.
+            self.state.mac_rnd_offset_predec = BN_MAC_PERMUTATION.apply(
+                self.state.wsrs.URND.read_unsigned_step(), 2, 192)
+
     def _step_pre_wipe(self, verbose: bool) -> StepRes:
         '''Step the simulation when waiting for a URND seed for wipe'''
 
@@ -411,7 +439,7 @@ class OTBNSim:
         # Zero INSN_CNT once if we're going to lock after wipe.
         self._delayed_insn_cnt_zero(0)
 
-        if self.state.wsrs.URND.running:
+        if self.state.wsrs.URND.reseed_done:
             # Reflect wiping in STATUS register if it has not been updated yet.
             if ((self.state.ext_regs.read('STATUS', True) not in
                  [Status.BUSY_SEC_WIPE_INT, Status.LOCKED])):
@@ -433,6 +461,10 @@ class OTBNSim:
         was_wiping = self.state.wipe_cycles > 0
         if was_wiping:
             self.state.wipe_cycles -= 1
+            # Step the URND Bivium every wipe cycle, matching the RTL where prim_trivium
+            # runs continuously. This keeps the Bivium in sync with the RTL so that the
+            # MAI's cnt bits captured in on_sec_wipe_zero_step() match in_cnt_load_val_q.
+            self.state.wsrs.URND.step()
 
         is_good = not self.state.lock_after_wipe
         locking = self.state.rma_req == LcTx.ON or not is_good
@@ -469,6 +501,15 @@ class OTBNSim:
         else:
             self._delayed_insn_cnt_zero(1)
 
+        if self.state.wipe_cycles == 3:
+            # Corresponds to the RTL cycle where sec_wipe_mai_i (= sec_wipe_zero_o)
+            # fires, which is when the FSM enters OtbnStartStopSecureWipeAllZero after
+            # completing the three register-overwriting phases.
+            final_wipe_round_cnt = (self.state.wipe_rounds_done ==
+                                    (self.state.wipe_rounds_to_do - 1))
+            if final_wipe_round_cnt:
+                self.state.mai.on_sec_wipe_zero_step()
+
         if self.state.wipe_cycles == 1:
             # This is the penultimate clock cycle of a wipe round. We want to
             # model the behaviour that we expect "at the end of a wipe round".
@@ -490,7 +531,8 @@ class OTBNSim:
                 self.state.wipe()
             else:
                 self.state.wsrs.URND.running = False
-                self.state._urnd_client.request()
+                self.state.wsrs.URND.reseed_done = False
+                self.state.wsrs.URND.requesting = True
 
         if self.state.wipe_cycles == 0:
             if was_wiping:
@@ -559,8 +601,15 @@ class OTBNSim:
 
     def send_err_escalation(self,
                             err_val: int, lock_immediately: bool) -> None:
-        '''React to an error escalation'''
-        assert err_val & ~ErrBits.MASK == 0
+        '''React to an error escalation
+
+        err_val uses the layout of the ERR_BITS register.
+
+        '''
+        assert err_val & ~ErrBits.MASK == 0, \
+            ('Injected error 0x{:x} sets bits (0x{:x}) that are not defined in '
+             'the ERR_BITS register.'
+             .format(err_val, err_val & ~ErrBits.MASK))
         self.state.injected_err_bits |= err_val
         self.state.lock_immediately = lock_immediately
 

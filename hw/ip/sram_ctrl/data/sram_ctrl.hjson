@@ -17,11 +17,23 @@
   dv_doc:             "../doc/dv",
   hw_checklist:       "../doc/checklist",
   sw_checklist:       "/sw/device/lib/dif/dif_sram_ctrl",
-  version:            "1.1.0",
-  life_stage:         "L1",
-  design_stage:       "D3",
-  verification_stage: "V2S",
-  dif_stage:          "S2",
+  revisions: [
+      {
+          version:            "1.1.0",
+          life_stage:         "L1",
+          design_stage:       "D3",
+          verification_stage: "V2S",
+          dif_stage:          "S2",
+          commit_id:          "11988f61b91d9e89fd34ead3a9da6a340ce0315d",
+      },
+      {
+          version:            "1.2.0",
+          life_stage:         "L1",
+          design_stage:       "D2",
+          verification_stage: "V1",
+          dif_stage:          "S1",
+      }
+  ],
   clocking: [
     {clock: "clk_i", reset: "rst_ni", primary: true},
     {clock: "clk_otp_i", reset: "rst_otp_ni"}
@@ -75,7 +87,13 @@
     }
     // This parameter is overridden by topgen to set the actual RAM size.
     { name:      "MemSizeRam",
-      desc:      "Memory size of the RAM (in bytes).",
+      desc:      '''
+                 Memory size of the RAM (in bytes).
+                 If address scrambling is enabled, this must be a power of 2 or a multiple of
+                 2 KiB, and non-power-of-2 sizes that are not a multiple of 16 KiB trigger a lint
+                 error.
+                 For details, check the SRAM scrambling primitive (prim_ram_1p_scr).
+                 ''',
       type:      "int",
       default:   "0x1000"
     },
@@ -83,8 +101,8 @@
       desc:      "Memory size of a single RAM tile (in bytes).",
       type:      "int",
       default:   "4096"
-      local:   "false"
-      expose:  "true"
+      local:     "false"
+      expose:    "true"
     },
     { name:      "NumRamInst",
       desc:      "Number of internal RAM instances. Must be the same as ceil(MemSizeRam / InstSize) .",
@@ -107,6 +125,13 @@
       expose:    "true",
       default:   "3"
     },
+    { name:      "NumAddrScrRounds",
+      desc:      "Number of address scrambling rounds. 0 disables address scrambling.",
+      type:      "int",
+      local:     "false",
+      expose:    "true",
+      default:   "2"
+    },
     { name:      "Outstanding",
       desc:      "Number of outstanding TLUL transactions",
       type:      "int",
@@ -116,6 +141,15 @@
     }
     { name:      "EccCorrection",
       desc:      "Enable single-bit error correction and error logging",
+      type:      "bit",
+      local:     "false",
+      expose:    "true",
+      default:   "0"
+    },
+    { name:      "SecZeroInit",
+      desc:      '''
+                 Initialize the memory with zeros instead of pseudo-random data.
+                 ''',
       type:      "bit",
       local:     "false",
       expose:    "true",
@@ -178,21 +212,12 @@
       act:     "req"
       package: "otp_ctrl_pkg"
     },
-    // SRAM attribute input
+    // SRAM attributes
     { struct:  "ram_1p_cfg"
-      type:    "uni"
-      name:    "cfg"
-      act:     "rcv"
+      type:    "req_rsp"
+      name:    "ram_cfg"
+      act:     "rsp"
       width:   "NumRamInst",
-      default: "'0"
-      package: "prim_ram_1p_pkg"
-    },
-    { struct:  "ram_1p_cfg_rsp"
-      type:    "uni"
-      name:    "cfg_rsp"
-      act:     "req"
-      width:   "NumRamInst",
-      default: "'0"
       package: "prim_ram_1p_pkg"
     },
     // Broadcast from LC
@@ -428,10 +453,16 @@
             name: "EN",
             mubi: true,
             desc: '''
-                  Write kMultiBitBool4True to this field to enable execution from SRAM.
-                  Note that this register only takes effect if the EN_SRAM_IFETCH switch
-                  in the OTP HW_CFG1 partition is set to kMultiBitBool8True. Otherwise execution
-                  from SRAM cannot be enabled via this register.
+                  This register only has any effect if the value of the incoming
+                  otp_en_sram_ifetch_i signal is set to kMultiBitBool8True (in
+                  Earlgrey, this comes from the OTP HW_CFG1 partition).
+
+                  If so, execution from SRAM requires this register to contain
+                  kMultiBitBool4True.
+
+                  If otp_en_sram_ifetch_i is not kMultiBitBool8True, execution
+                  from SRAM is instead controlled by a signal from lc_ctrl. See
+                  "Theory of Operation" for more details.
                   ''',
             resval: false
           },

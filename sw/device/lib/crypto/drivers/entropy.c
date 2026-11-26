@@ -9,9 +9,11 @@
 #include "hw/top/dt/entropy_src.h"
 #include "sw/device/lib/base/abs_mmio.h"
 #include "sw/device/lib/base/bitfield.h"
+#include "sw/device/lib/base/hardened_memory.h"
 #include "sw/device/lib/base/math.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/base/multibits.h"
+#include "sw/device/lib/crypto/impl/state.h"
 #include "sw/device/lib/crypto/impl/status.h"
 
 #include "hw/top/csrng_regs.h"        // Generated
@@ -53,6 +55,18 @@ enum {
    * CSRNG genbits buffer size in uint32_t words.
    */
   kEntropyCsrngBitsBufferNumWords = 4,
+
+  // Fast timeout for checking if hardware is ready to accept a command word
+  kEntropyPollReadyTimeout = 1000000,
+  // Longer timeout for waiting for a command to finish executing
+  kEntropyPollCmdDoneTimeout = 1000000,
+  // Timeout for waiting for GenBits to become valid
+  kEntropyPollGenBitsTimeout = 131071,
+
+  /**
+   * Sparse FSM encoding for MainSmIdle in csrng_pkg.sv.
+   */
+  kCsrngMainSmStateIdle = 0x17,
 };
 
 /**
@@ -61,7 +75,6 @@ enum {
  * https://opentitan.org/book/hw/ip/csrng/doc/theory_of_operation.html#command-header
  * for details.
  */
-// TODO(#14542): Harden csrng/edn command fields.
 typedef enum entropy_csrng_op {
   kEntropyDrbgOpInstantiate = 1,
   kEntropyDrbgOpReseed = 2,
@@ -98,10 +111,18 @@ typedef struct entropy_csrng_cmd {
  */
 typedef enum entropy_complex_config_id {
   /**
-   * Entropy complex in continuous mode. This is the default runtime
+   * Entropy complex in continuous mode. This is the default boot
    * configuration.
    */
   kEntropyComplexConfigIdContinuous,
+  /**
+   * Entropy complex in continuous mode with fips thresholds for the health
+   * tests of the entropy src. This is the default cryptolib configuration.
+   */
+  kEntropyComplexConfigIdFipsContinuous,
+  /**
+   * Marker for the number of configurations.
+   */
   kEntropyComplexConfigIdNumEntries,
 } entropy_complex_config_id_t;
 
@@ -156,9 +177,20 @@ typedef struct entropy_src_config {
    */
   multi_bit_bool_t bypass_conditioner;
   /**
+   * If set, the esfinal FIFO holding previously produced entropy seeds is
+   * cleared upon disabling the module. Otherwise, previously produced entropy
+   * seeds get served to CSRNG upon request or can alternatively get read out
+   * via ENTROPY_DATA CSR even after disabling the module.
+   */
+  multi_bit_bool_t clear_esfinal_fifo_while_disabled;
+  /**
    * Enables single bit entropy mode.
    */
   multi_bit_bool_t single_bit_mode;
+  /**
+   * Scope of the health checks.
+   */
+  multi_bit_bool_t threshold_scope;
   /**
    * The size of the window used for health tests.
    */
@@ -184,6 +216,10 @@ typedef struct entropy_src_config {
    * Adaptive proportion test low threshold.
    */
   uint16_t adaptp_lo_threshold;
+  /**
+   * Adaptive proportion symbol test threshold.
+   */
+  uint16_t adaptps_threshold;
   /**
    * Bucket test threshold.
    */
@@ -238,6 +274,7 @@ static const entropy_complex_config_t
     kEntropyComplexConfigs[kEntropyComplexConfigIdNumEntries] = {
         [kEntropyComplexConfigIdContinuous] =
             {
+                .id = kEntropyComplexConfigIdContinuous,
                 .entropy_src =
                     {
                         .fips_enable = kMultiBitBool4True,
@@ -245,7 +282,9 @@ static const entropy_complex_config_t
                         .rng_fips = kMultiBitBool4True,
                         .route_to_firmware = kMultiBitBool4False,
                         .bypass_conditioner = kMultiBitBool4False,
+                        .clear_esfinal_fifo_while_disabled = kMultiBitBool4True,
                         .single_bit_mode = kMultiBitBool4False,
+                        .threshold_scope = kMultiBitBool4False,
                         .fips_test_window_size = 0x200,
                         .alert_threshold = 2,
                         // TODO(#19392): Figure out appropriate thresholds.
@@ -253,6 +292,7 @@ static const entropy_complex_config_t
                         .repcnts_threshold = 0xffff,
                         .adaptp_hi_threshold = 0xffff,
                         .adaptp_lo_threshold = 0x0,
+                        .adaptps_threshold = 0xffff,
                         .bucket_threshold = 0xffff,
                         .markov_hi_threshold = 0xffff,
                         .markov_lo_threshold = 0x0,
@@ -309,6 +349,87 @@ static const entropy_complex_config_t
                             },
                     },
             },
+        [kEntropyComplexConfigIdFipsContinuous] =
+            // All cut off values are calculated with the assumption that:
+            // H = 0.5 per bit => H = 2 for 4-bit symbols
+            // α = 2⁻⁴⁰ (alpha = 2^-40), false positive probability
+            // Please note that entropy H per bit will depend on silicon and
+            // will likely need to be adapted
+        {
+            .id = kEntropyComplexConfigIdFipsContinuous,
+            .entropy_src =
+                {
+                    .fips_enable = kMultiBitBool4True,
+                    .fips_flag = kMultiBitBool4True,
+                    .rng_fips = kMultiBitBool4True,
+                    .route_to_firmware = kMultiBitBool4False,
+                    .bypass_conditioner = kMultiBitBool4False,
+                    .clear_esfinal_fifo_while_disabled = kMultiBitBool4True,
+                    .single_bit_mode = kMultiBitBool4False,
+                    .threshold_scope = kMultiBitBool4True,
+                    .fips_test_window_size = 512,
+                    .alert_threshold = 4,
+                    .repcnt_threshold = 81,
+                    .repcnts_threshold = 21,
+                    .adaptp_hi_threshold = 1591,
+                    .adaptp_lo_threshold = 2048 - 1591,  // 457
+                    .adaptps_threshold = 201,
+                    .bucket_threshold = 201,
+                    .markov_hi_threshold = 824,
+                    .markov_lo_threshold = 1024 - 824,  // 200
+                    .extht_hi_threshold = 0xffff,
+                    .extht_lo_threshold = 0x0,
+                },
+            .edn0 =
+                {
+                    .reseed_interval = 128,
+                    .instantiate =
+                        {
+                            .id = kEntropyDrbgOpInstantiate,
+                            .disable_trng_input = kHardenedBoolFalse,
+                            .seed_material = NULL,
+                            .generate_len = 0,
+                        },
+                    .generate =
+                        {
+                            .id = kEntropyDrbgOpGenerate,
+                            .disable_trng_input = kHardenedBoolFalse,
+                            .seed_material = NULL,
+                            .generate_len = 32,
+                        },
+                    .reseed =
+                        {
+                            .id = kEntropyDrbgOpReseed,
+                            .disable_trng_input = kHardenedBoolFalse,
+                            .seed_material = NULL,
+                            .generate_len = 0,
+                        },
+                },
+            .edn1 =
+                {
+                    .reseed_interval = 4,
+                    .instantiate =
+                        {
+                            .id = kEntropyDrbgOpInstantiate,
+                            .disable_trng_input = kHardenedBoolFalse,
+                            .seed_material = NULL,
+                            .generate_len = 0,
+                        },
+                    .generate =
+                        {
+                            .id = kEntropyDrbgOpGenerate,
+                            .seed_material = NULL,
+                            .generate_len = 4,
+                        },
+                    .reseed =
+                        {
+                            .id = kEntropyDrbgOpReseed,
+                            .disable_trng_input = kHardenedBoolFalse,
+                            .seed_material = NULL,
+                            .generate_len = 0,
+                        },
+                },
+        },
 };
 
 // Write a CSRNG command to a register. That register can be the SW interface
@@ -317,10 +438,9 @@ static const entropy_complex_config_t
 // passes to CSRNG. In this case, the check_completion argument should only be
 // true for non-generate commands issued to the SW register.
 OT_WARN_UNUSED_RESULT
-static status_t csrng_send_app_cmd(uint32_t base_address,
-                                   entropy_csrng_cmd_t cmd,
-                                   entropy_csrng_send_app_cmd_type_t cmd_type,
-                                   bool check_completion) {
+OT_USED static status_t csrng_send_app_cmd(
+    uint32_t base_address, entropy_csrng_cmd_t cmd,
+    entropy_csrng_send_app_cmd_type_t cmd_type, bool check_completion) {
   enum {
     // This is to maintain full compliance with NIST SP 800-90A, which requires
     // the max generate output to be constrained to gen < 2 ^ 12 bits or 0x800
@@ -332,9 +452,9 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
   }
 
   uint32_t cmd_reg_addr;
-  uint32_t sts_reg_addr;
-  uint32_t rdy_bit_offset;
-  uint32_t reg_rdy_bit_offset;
+  uint32_t sts_reg_addr = 0;
+  uint32_t rdy_bit_offset = 0;
+  uint32_t reg_rdy_bit_offset = 0;
   uint32_t reg;
   bool ready;
 
@@ -376,10 +496,17 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
   if ((cmd_type == kEntropyCsrngSendAppCmdTypeCsrng) ||
       (cmd_type == kEntropyCsrngSendAppCmdTypeEdnSw)) {
     // Wait for the status register to be ready to accept the next command.
+    uint32_t timeout = kEntropyPollReadyTimeout;
     do {
       reg = abs_mmio_read32(sts_reg_addr);
       ready = bitfield_bit32_read(reg, rdy_bit_offset);
-    } while (!ready);
+    } while (!ready && --timeout);
+
+    if (timeout == 0) {
+      return OTCRYPTO_RECOV_ERR;
+    }
+    reg = abs_mmio_read32(sts_reg_addr);
+    HARDENED_CHECK_EQ(bitfield_bit32_read(reg, rdy_bit_offset), true);
   }
 
 #define ENTROPY_CMD(m, i) ((bitfield_field32_t){.mask = m, .index = i})
@@ -394,16 +521,7 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
 
   uint32_t cmd_len = cmd.seed_material == NULL ? 0 : cmd.seed_material->len;
 
-  if (cmd_len & ~kAppCmdFieldCmdLen.mask) {
-    return OTCRYPTO_RECOV_ERR;
-  }
-
-  // TODO: Consider removing this since the driver will be constructing these
-  // commands internally.
-  // Ensure the `seed_material` array is word-aligned, so it can be loaded to a
-  // CPU register with natively aligned loads.
-  if (cmd.seed_material != NULL &&
-      misalignment32_of((uintptr_t)cmd.seed_material->data) != 0) {
+  if (cmd_len > kEntropySeedWords) {
     return OTCRYPTO_RECOV_ERR;
   }
 
@@ -423,6 +541,7 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
   reg = bitfield_field32_write(reg, kAppCmdFieldFlag0, kMultiBitBool4False);
 
   if (launder32(cmd.disable_trng_input) == kHardenedBoolTrue) {
+    HARDENED_CHECK_EQ(cmd.disable_trng_input, kHardenedBoolTrue);
     reg = bitfield_field32_write(reg, kAppCmdFieldFlag0, kMultiBitBool4True);
   }
 
@@ -434,10 +553,17 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
     // SW register of EDN, respectively.
     if (cmd_type == kEntropyCsrngSendAppCmdTypeCsrng ||
         cmd_type == kEntropyCsrngSendAppCmdTypeEdnSw) {
+      uint32_t timeout = kEntropyPollReadyTimeout;
       do {
         reg = abs_mmio_read32(sts_reg_addr);
         ready = bitfield_bit32_read(reg, reg_rdy_bit_offset);
-      } while (!ready);
+      } while (!ready && --timeout);
+
+      if (timeout == 0) {
+        return OTCRYPTO_RECOV_ERR;
+      }
+      reg = abs_mmio_read32(sts_reg_addr);
+      HARDENED_CHECK_EQ(bitfield_bit32_read(reg, reg_rdy_bit_offset), true);
     }
     abs_mmio_write32(cmd_reg_addr, cmd.seed_material->data[i]);
   }
@@ -447,23 +573,45 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
       // The Generate command is complete only after all entropy bits have been
       // consumed. Thus poll the register that indicates if entropy bits are
       // available.
+      uint32_t timeout = kEntropyPollGenBitsTimeout;
       do {
         reg = abs_mmio_read32(csrng_base() + CSRNG_GENBITS_VLD_REG_OFFSET);
-      } while (!bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_VLD_BIT));
+      } while (!bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_VLD_BIT) &&
+               --timeout);
+
+      if (timeout == 0) {
+        return OTCRYPTO_RECOV_ERR;
+      }
+      HARDENED_CHECK_EQ(bitfield_bit32_read(launder32(reg),
+                                            CSRNG_GENBITS_VLD_GENBITS_VLD_BIT),
+                        true);
 
     } else {
       // The non-Generate commands complete earlier, so poll the "command
       // request done" interrupt bit.  Once it is set, the "status" bit is
       // updated.
+      uint32_t timeout = kEntropyPollCmdDoneTimeout;
       do {
         reg = abs_mmio_read32(csrng_base() + CSRNG_INTR_STATE_REG_OFFSET);
-      } while (!bitfield_bit32_read(reg, CSRNG_INTR_STATE_CS_CMD_REQ_DONE_BIT));
+      } while (
+          !bitfield_bit32_read(reg, CSRNG_INTR_STATE_CS_CMD_REQ_DONE_BIT) &&
+          --timeout);
 
-      // Check the "status" bit, which will be 0 unless there was an error.
+      if (timeout == 0) {
+        return OTCRYPTO_RECOV_ERR;
+      }
+      HARDENED_CHECK_EQ(
+          bitfield_bit32_read(launder32(reg),
+                              CSRNG_INTR_STATE_CS_CMD_REQ_DONE_BIT),
+          true);
+
       reg = abs_mmio_read32(csrng_base() + CSRNG_SW_CMD_STS_REG_OFFSET);
       if (bitfield_field32_read(reg, CSRNG_SW_CMD_STS_CMD_STS_FIELD)) {
         return OTCRYPTO_RECOV_ERR;
       }
+      HARDENED_CHECK_EQ(
+          bitfield_field32_read(launder32(reg), CSRNG_SW_CMD_STS_CMD_STS_FIELD),
+          CSRNG_SW_CMD_STS_CMD_STS_VALUE_SUCCESS);
     }
   }
 
@@ -472,11 +620,16 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
     // entropy is consumed. Thus the acknowledgement bit shall only be polled
     // for non-generate commands.
     if (cmd.id != kEntropyDrbgOpGenerate) {
+      uint32_t timeout = kEntropyPollCmdDoneTimeout;
       do {
         reg = abs_mmio_read32(sts_reg_addr);
-      } while (!bitfield_bit32_read(reg, EDN_SW_CMD_STS_CMD_ACK_BIT));
+      } while (!bitfield_bit32_read(reg, EDN_SW_CMD_STS_CMD_ACK_BIT) &&
+               --timeout);
 
-      // Check the "status" bit, which will be 0 unless there was an error.
+      if (timeout == 0) {
+        return OTCRYPTO_RECOV_ERR;
+      }
+
       if (bitfield_field32_read(reg, CSRNG_SW_CMD_STS_CMD_STS_FIELD)) {
         return OTCRYPTO_RECOV_ERR;
       }
@@ -490,20 +643,25 @@ static status_t csrng_send_app_cmd(uint32_t base_address,
  * Enables the CSRNG block with the SW application and internal state registers
  * enabled, and FIPS flag forcing disabled.
  */
-static void csrng_configure(void) {
+OT_USED static void csrng_configure(void) {
+  // Clear the CSRNG recoverable alert status register.
+  abs_mmio_write32(csrng_base() + CSRNG_RECOV_ALERT_STS_REG_OFFSET, 0);
+
   uint32_t reg =
       bitfield_field32_write(0, CSRNG_CTRL_ENABLE_FIELD, kMultiBitBool4True);
   reg = bitfield_field32_write(reg, CSRNG_CTRL_SW_APP_ENABLE_FIELD,
                                kMultiBitBool4True);
   reg = bitfield_field32_write(reg, CSRNG_CTRL_READ_INT_STATE_FIELD,
                                kMultiBitBool4True);
+  reg = bitfield_field32_write(reg, CSRNG_CTRL_WRITE_INT_STATE_FIELD,
+                               kMultiBitBool4False);
   reg = bitfield_field32_write(reg, CSRNG_CTRL_FIPS_FORCE_ENABLE_FIELD,
                                kMultiBitBool4False);
   abs_mmio_write32(csrng_base() + CSRNG_CTRL_REG_OFFSET, reg);
 }
 
 /**
- * Verify the CTRL register from the CSRNG.
+ * Verify the CTRL and error status registers from the CSRNG.
  */
 static void csrng_verify(void) {
   uint32_t reg =
@@ -512,9 +670,13 @@ static void csrng_verify(void) {
                                kMultiBitBool4True);
   reg = bitfield_field32_write(reg, CSRNG_CTRL_READ_INT_STATE_FIELD,
                                kMultiBitBool4True);
+  reg = bitfield_field32_write(reg, CSRNG_CTRL_WRITE_INT_STATE_FIELD,
+                               kMultiBitBool4False);
   reg = bitfield_field32_write(reg, CSRNG_CTRL_FIPS_FORCE_ENABLE_FIELD,
                                kMultiBitBool4False);
   HARDENED_CHECK_EQ(abs_mmio_read32(csrng_base() + CSRNG_CTRL_REG_OFFSET), reg);
+  HARDENED_CHECK_EQ(abs_mmio_read32(csrng_base() + CSRNG_ERR_CODE_REG_OFFSET),
+                    0);
 }
 
 /**
@@ -545,11 +707,18 @@ static void edn_stop(uint32_t edn_address) {
  * @returns an error if the EDN error status bit is set.
  */
 OT_WARN_UNUSED_RESULT
-static status_t edn_ready_block(uint32_t edn_address) {
+OT_USED static status_t edn_ready_block(uint32_t edn_address) {
   uint32_t reg;
+  uint32_t timeout = kEntropyPollReadyTimeout;
   do {
     reg = abs_mmio_read32(edn_address + EDN_SW_CMD_STS_REG_OFFSET);
-  } while (!bitfield_bit32_read(reg, EDN_SW_CMD_STS_CMD_RDY_BIT));
+  } while (!bitfield_bit32_read(reg, EDN_SW_CMD_STS_CMD_RDY_BIT) && --timeout);
+
+  if (timeout == 0) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  reg = abs_mmio_read32(edn_address + EDN_SW_CMD_STS_REG_OFFSET);
+  HARDENED_CHECK_EQ(bitfield_bit32_read(reg, EDN_SW_CMD_STS_CMD_RDY_BIT), true);
 
   if (bitfield_field32_read(reg, CSRNG_SW_CMD_STS_CMD_STS_FIELD)) {
     return OTCRYPTO_RECOV_ERR;
@@ -564,14 +733,20 @@ static status_t edn_ready_block(uint32_t edn_address) {
  * @returns error on failure.
  */
 OT_WARN_UNUSED_RESULT
-static status_t edn_configure(const edn_config_t *config) {
+OT_USED static status_t edn_configure(const edn_config_t *config) {
   // Determine which EDN instance this is based on the config pointer
   uint32_t base_address;
   if (config ==
-      &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn0) {
+          &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn0 ||
+      config ==
+          &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous].edn0) {
     base_address = edn0_base();
   } else if (config ==
-             &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn1) {
+                 &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous]
+                      .edn1 ||
+             config ==
+                 &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous]
+                      .edn1) {
     base_address = edn1_base();
   } else {
     return OTCRYPTO_FATAL_ERR;
@@ -613,12 +788,26 @@ static void entropy_src_stop(void) {
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET,
                    ENTROPY_SRC_MODULE_ENABLE_REG_RESVAL);
 
+  // Wait for the entropy_src state machine to become idle and verify that
+  // REGWEN is asserted before writing REGWEN-protected configuration registers.
+  uint32_t timeout = kEntropyPollReadyTimeout;
+  while (
+      !bitfield_bit32_read(abs_mmio_read32(entropy_src_base() +
+                                           ENTROPY_SRC_DEBUG_STATUS_REG_OFFSET),
+                           ENTROPY_SRC_DEBUG_STATUS_MAIN_SM_IDLE_BIT) &&
+      --timeout > 0) {
+  }
+  HARDENED_CHECK_EQ(
+      abs_mmio_read32(entropy_src_base() + ENTROPY_SRC_REGWEN_REG_OFFSET), 1);
+
   // Set default values for other critical registers to avoid synchronization
   // issues.
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_ENTROPY_CONTROL_REG_OFFSET,
                    ENTROPY_SRC_ENTROPY_CONTROL_REG_RESVAL);
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_CONF_REG_OFFSET,
                    ENTROPY_SRC_CONF_REG_RESVAL);
+  abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_FW_OV_CONTROL_REG_OFFSET,
+                   ENTROPY_SRC_FW_OV_CONTROL_REG_RESVAL);
   abs_mmio_write32(
       entropy_src_base() + ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_OFFSET,
       ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_RESVAL);
@@ -641,11 +830,25 @@ static void entropy_src_stop(void) {
  *
  * See hw/ip/csrng/doc/_index.md#module-enable-and-disable for more details.
  */
-static void entropy_complex_stop_all(void) {
+void entropy_complex_stop_all(void) {
+  crypto_state_t state;
+  status_t res = read_state(&state);
+
   edn_stop(edn0_base());
   edn_stop(edn1_base());
   abs_mmio_write32(csrng_base() + CSRNG_CTRL_REG_OFFSET, CSRNG_CTRL_REG_RESVAL);
+  // Read back CSRNG state to synchronize the disable write on the bus and
+  // ensure any in-flight block encryption drains while CSRNG is disabled.
+  HARDENED_CHECK_EQ(
+      abs_mmio_read32(csrng_base() + CSRNG_MAIN_SM_STATE_REG_OFFSET),
+      kCsrngMainSmStateIdle);
   entropy_src_stop();
+
+  if (status_ok(res)) {
+    state.csrng_instantiated = kHardenedByteBoolFalse;
+    state.csrng_is_manual = kHardenedByteBoolFalse;
+    OT_DISCARD(store_state(&state).value);
+  }
 }
 
 /**
@@ -655,53 +858,62 @@ static void entropy_complex_stop_all(void) {
  * @return error on failure.
  */
 OT_WARN_UNUSED_RESULT
-static status_t entropy_src_configure(const entropy_src_config_t *config) {
+OT_USED static status_t entropy_src_configure(
+    const entropy_src_config_t *config) {
   if (config->bypass_conditioner != kMultiBitBool4False) {
+    HARDENED_CHECK_NE(config->bypass_conditioner, kMultiBitBool4False);
     // Bypassing the conditioner is not supported.
     return OTCRYPTO_BAD_ARGS;
   }
 
   // Control register configuration.
-  uint32_t reg = bitfield_field32_write(
+  uint32_t entropy_control = bitfield_field32_write(
       0, ENTROPY_SRC_ENTROPY_CONTROL_ES_ROUTE_FIELD, config->route_to_firmware);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_ENTROPY_CONTROL_ES_TYPE_FIELD,
-                               config->bypass_conditioner);
+  entropy_control = bitfield_field32_write(
+      entropy_control, ENTROPY_SRC_ENTROPY_CONTROL_ES_TYPE_FIELD,
+      config->bypass_conditioner);
+  entropy_control = bitfield_field32_write(
+      entropy_control,
+      ENTROPY_SRC_ENTROPY_CONTROL_ESFINAL_FIFO_CLEAR_WHILE_DISABLED_FIELD,
+      config->clear_esfinal_fifo_while_disabled);
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_ENTROPY_CONTROL_REG_OFFSET,
-                   reg);
+                   entropy_control);
 
   // Config register configuration
-  reg = bitfield_field32_write(0, ENTROPY_SRC_CONF_FIPS_ENABLE_FIELD,
-                               config->fips_enable);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_CONF_FIPS_FLAG_FIELD,
-                               config->fips_flag);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_CONF_RNG_FIPS_FIELD,
-                               config->rng_fips);
-  reg = bitfield_field32_write(reg,
-                               ENTROPY_SRC_CONF_ENTROPY_DATA_REG_ENABLE_FIELD,
-                               config->route_to_firmware);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_CONF_THRESHOLD_SCOPE_FIELD,
-                               kMultiBitBool4False);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_CONF_RNG_BIT_ENABLE_FIELD,
-                               config->single_bit_mode);
-  reg = bitfield_field32_write(reg, ENTROPY_SRC_CONF_RNG_BIT_SEL_FIELD, 0);
-  abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_CONF_REG_OFFSET, reg);
+  uint32_t conf = bitfield_field32_write(0, ENTROPY_SRC_CONF_FIPS_ENABLE_FIELD,
+                                         config->fips_enable);
+  conf = bitfield_field32_write(conf, ENTROPY_SRC_CONF_FIPS_FLAG_FIELD,
+                                config->fips_flag);
+  conf = bitfield_field32_write(conf, ENTROPY_SRC_CONF_RNG_FIPS_FIELD,
+                                config->rng_fips);
+  conf = bitfield_field32_write(conf,
+                                ENTROPY_SRC_CONF_ENTROPY_DATA_REG_ENABLE_FIELD,
+                                config->route_to_firmware);
+  conf = bitfield_field32_write(conf, ENTROPY_SRC_CONF_THRESHOLD_SCOPE_FIELD,
+                                config->threshold_scope);
+  conf = bitfield_field32_write(conf, ENTROPY_SRC_CONF_RNG_BIT_ENABLE_FIELD,
+                                config->single_bit_mode);
+  conf = bitfield_field32_write(conf, ENTROPY_SRC_CONF_RNG_BIT_SEL_FIELD, 0);
+  abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_CONF_REG_OFFSET, conf);
 
   // Configure health test window. Conditioning bypass is not supported.
-  abs_mmio_write32(
-      entropy_src_base() + ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_OFFSET,
+  uint32_t health_test_windows =
       bitfield_field32_write(ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_RESVAL,
                              ENTROPY_SRC_HEALTH_TEST_WINDOWS_FIPS_WINDOW_FIELD,
-                             config->fips_test_window_size));
+                             config->fips_test_window_size);
+  abs_mmio_write32(
+      entropy_src_base() + ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_OFFSET,
+      health_test_windows);
 
   // Configure alert threshold
-  reg = bitfield_field32_write(
+  uint32_t alert_threshold = bitfield_field32_write(
       0, ENTROPY_SRC_ALERT_THRESHOLD_ALERT_THRESHOLD_FIELD,
       config->alert_threshold);
-  reg = bitfield_field32_write(
-      reg, ENTROPY_SRC_ALERT_THRESHOLD_ALERT_THRESHOLD_INV_FIELD,
-      ~(uint32_t)(config->alert_threshold));
+  alert_threshold = bitfield_field32_write(
+      alert_threshold, ENTROPY_SRC_ALERT_THRESHOLD_ALERT_THRESHOLD_INV_FIELD,
+      (uint32_t)~config->alert_threshold);
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_ALERT_THRESHOLD_REG_OFFSET,
-                   reg);
+                   alert_threshold);
 
   // Configure health test thresholds.
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_REPCNT_THRESHOLD_REG_OFFSET,
@@ -715,6 +927,9 @@ static status_t entropy_src_configure(const entropy_src_config_t *config) {
   abs_mmio_write32(
       entropy_src_base() + ENTROPY_SRC_ADAPTP_LO_THRESHOLD_REG_OFFSET,
       config->adaptp_lo_threshold);
+  abs_mmio_write32(
+      entropy_src_base() + ENTROPY_SRC_ADAPTPS_THRESHOLD_REG_OFFSET,
+      config->adaptps_threshold);
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_BUCKET_THRESHOLD_REG_OFFSET,
                    config->bucket_threshold);
   abs_mmio_write32(
@@ -730,11 +945,30 @@ static status_t entropy_src_configure(const entropy_src_config_t *config) {
       entropy_src_base() + ENTROPY_SRC_EXTHT_LO_THRESHOLD_REG_OFFSET,
       config->extht_lo_threshold);
 
+  HARDENED_CHECK_EQ(abs_mmio_read32(entropy_src_base() +
+                                    ENTROPY_SRC_ENTROPY_CONTROL_REG_OFFSET),
+                    entropy_control);
+  HARDENED_CHECK_EQ(
+      abs_mmio_read32(entropy_src_base() + ENTROPY_SRC_CONF_REG_OFFSET), conf);
+  HARDENED_CHECK_EQ(abs_mmio_read32(entropy_src_base() +
+                                    ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_OFFSET),
+                    health_test_windows);
+  HARDENED_CHECK_EQ(abs_mmio_read32(entropy_src_base() +
+                                    ENTROPY_SRC_ALERT_THRESHOLD_REG_OFFSET),
+                    alert_threshold);
+
+  // Clear the entropy_src recoverable alert status register.
+  abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_RECOV_ALERT_STS_REG_OFFSET,
+                   0);
+
   // Enable entropy_src.
   abs_mmio_write32(entropy_src_base() + ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET,
                    kMultiBitBool4True);
 
-  // TODO: Add FI checks.
+  HARDENED_CHECK_EQ(abs_mmio_read32(entropy_src_base() +
+                                    ENTROPY_SRC_MODULE_ENABLE_REG_OFFSET),
+                    kMultiBitBool4True);
+
   return OTCRYPTO_OK;
 }
 
@@ -749,7 +983,7 @@ static status_t entropy_src_configure(const entropy_src_config_t *config) {
  * @return error on failure.
  */
 OT_WARN_UNUSED_RESULT
-static status_t entropy_src_check(const entropy_src_config_t *config) {
+OT_USED static status_t entropy_src_check(const entropy_src_config_t *config) {
   if (config->fips_enable != kMultiBitBool4True ||
       config->bypass_conditioner != kMultiBitBool4False ||
       config->route_to_firmware != kMultiBitBool4False) {
@@ -771,7 +1005,8 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
   //   1. CONF.FIPS_ENABLE = true
   //   2. CONF.RNG_BIT_ENABLE = false
   //   3. CONTROL.ES_TYPE = false
-  //   3. CONTROL.ES_ROUTE = false
+  //   4. CONTROL.ES_ROUTE = false
+  //   5. CONTROL.ESFINAL_FIFO_CLEAR_WHILE_DISABLED_FIELD = true
   reg = abs_mmio_read32(entropy_src_base() + ENTROPY_SRC_CONF_REG_OFFSET);
   uint32_t conf_fips_enable =
       bitfield_field32_read(reg, ENTROPY_SRC_CONF_FIPS_ENABLE_FIELD);
@@ -787,8 +1022,11 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
       bitfield_field32_read(reg, ENTROPY_SRC_ENTROPY_CONTROL_ES_TYPE_FIELD);
   uint32_t control_es_route =
       bitfield_field32_read(reg, ENTROPY_SRC_ENTROPY_CONTROL_ES_ROUTE_FIELD);
+  uint32_t control_esfinal_fifo_clear_while_disabled = bitfield_field32_read(
+      reg, ENTROPY_SRC_ENTROPY_CONTROL_ESFINAL_FIFO_CLEAR_WHILE_DISABLED_FIELD);
   if (control_es_type != kMultiBitBool4False ||
-      control_es_route != kMultiBitBool4False) {
+      control_es_route != kMultiBitBool4False ||
+      control_esfinal_fifo_clear_while_disabled != kMultiBitBool4True) {
     return OTCRYPTO_RECOV_ERR;
   }
 
@@ -813,6 +1051,13 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
     return OTCRYPTO_RECOV_ERR;
   }
 
+  // Check recoverable alerts.
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_RECOV_ALERT_STS_REG_OFFSET) != 0) {
+    // COVERAGE (HW ERR) This is only reached when we detect a HW alert.
+    return OTCRYPTO_RECOV_ERR;
+  }
+
   // Check health test thresholds.
   if (abs_mmio_read32(entropy_src_base() +
                       ENTROPY_SRC_REPCNT_THRESHOLD_REG_OFFSET) !=
@@ -832,6 +1077,11 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
   if (abs_mmio_read32(entropy_src_base() +
                       ENTROPY_SRC_ADAPTP_LO_THRESHOLD_REG_OFFSET) !=
       config->adaptp_lo_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_ADAPTPS_THRESHOLD_REG_OFFSET) !=
+      config->adaptps_threshold) {
     return OTCRYPTO_RECOV_ERR;
   }
   if (abs_mmio_read32(entropy_src_base() +
@@ -860,7 +1110,6 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
     return OTCRYPTO_RECOV_ERR;
   }
 
-  // TODO: more FI checks on comparisons here.
   return OTCRYPTO_OK;
 }
 
@@ -873,7 +1122,7 @@ static status_t entropy_src_check(const entropy_src_config_t *config) {
  * @return error on failure.
  */
 OT_WARN_UNUSED_RESULT
-static status_t csrng_check(void) {
+OT_USED static status_t csrng_check(void) {
   uint32_t reg = abs_mmio_read32(csrng_base() + CSRNG_CTRL_REG_OFFSET);
   uint32_t enable = bitfield_field32_read(reg, CSRNG_CTRL_ENABLE_FIELD);
   if (enable == kMultiBitBool4True) {
@@ -892,14 +1141,20 @@ static status_t csrng_check(void) {
  * @return error on failure.
  */
 OT_WARN_UNUSED_RESULT
-static status_t edn_check(const edn_config_t *config) {
+OT_USED static status_t edn_check(const edn_config_t *config) {
   // Determine which EDN instance this is based on the config pointer
   uint32_t base_address;
   if (config ==
-      &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn0) {
+          &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn0 ||
+      config ==
+          &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous].edn0) {
     base_address = edn0_base();
   } else if (config ==
-             &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].edn1) {
+                 &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous]
+                      .edn1 ||
+             config ==
+                 &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous]
+                      .edn1) {
     base_address = edn1_base();
   } else {
     return OTCRYPTO_FATAL_ERR;
@@ -915,12 +1170,20 @@ static status_t edn_check(const edn_config_t *config) {
   return OTCRYPTO_RECOV_ERR;
 }
 
-status_t entropy_complex_init(void) {
+status_t entropy_complex_init(hardened_bool_t fips) {
   entropy_complex_stop_all();
 
   const entropy_complex_config_t *config =
-      &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous];
-  if (launder32(config->id) != kEntropyComplexConfigIdContinuous) {
+      &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous];
+
+  if (launder32(fips) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(fips, kHardenedBoolFalse);
+    config = &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous];
+  }
+
+  if (launder32(config->id) != ((fips == kHardenedBoolFalse)
+                                    ? kEntropyComplexConfigIdContinuous
+                                    : kEntropyComplexConfigIdFipsContinuous)) {
     return OTCRYPTO_RECOV_ERR;
   }
 
@@ -930,10 +1193,18 @@ status_t entropy_complex_init(void) {
   return edn_configure(&config->edn1);
 }
 
-status_t entropy_complex_check(void) {
+status_t entropy_complex_check(hardened_bool_t fips) {
   const entropy_complex_config_t *config =
-      &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous];
-  if (launder32(config->id) != kEntropyComplexConfigIdContinuous) {
+      &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous];
+
+  if (launder32(fips) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(fips, kHardenedBoolFalse);
+    config = &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous];
+  }
+
+  if (launder32(config->id) != ((fips == kHardenedBoolFalse)
+                                    ? kEntropyComplexConfigIdContinuous
+                                    : kEntropyComplexConfigIdFipsContinuous)) {
     return OTCRYPTO_RECOV_ERR;
   }
 
@@ -943,21 +1214,164 @@ status_t entropy_complex_check(void) {
   return edn_check(&config->edn1);
 }
 
+OT_WARN_UNUSED_RESULT
+status_t entropy_complex_health_test_config_check(hardened_bool_t fips) {
+  const entropy_src_config_t *entropy_src_config =
+      &kEntropyComplexConfigs[kEntropyComplexConfigIdFipsContinuous]
+           .entropy_src;
+
+  if (launder32(fips) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(fips, kHardenedBoolFalse);
+    entropy_src_config =
+        &kEntropyComplexConfigs[kEntropyComplexConfigIdContinuous].entropy_src;
+  }
+
+  uint32_t reg;
+  // Check health test window
+  reg = abs_mmio_read32(entropy_src_base() +
+                        ENTROPY_SRC_HEALTH_TEST_WINDOWS_REG_OFFSET);
+  if (bitfield_field32_read(
+          reg, ENTROPY_SRC_HEALTH_TEST_WINDOWS_FIPS_WINDOW_FIELD) !=
+      entropy_src_config->fips_test_window_size) {
+    // COVERAGE (HW ERR) This is only reached if the entropy_src register was
+    // unexpectedly modified or corrupted.
+    return OTCRYPTO_RECOV_ERR;
+  }
+
+  // Check recoverable alerts
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_RECOV_ALERT_STS_REG_OFFSET) != 0 ||
+      abs_mmio_read32(csrng_base() + CSRNG_RECOV_ALERT_STS_REG_OFFSET) != 0 ||
+      abs_mmio_read32(edn0_base() + EDN_RECOV_ALERT_STS_REG_OFFSET) != 0 ||
+      abs_mmio_read32(edn1_base() + EDN_RECOV_ALERT_STS_REG_OFFSET) != 0) {
+    // COVERAGE (HW ERR) This is only reached when we detect a HW alert.
+    return OTCRYPTO_RECOV_ERR;
+  }
+
+  // Check health test thresholds
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_REPCNT_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->repcnt_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_REPCNTS_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->repcnts_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_ADAPTP_HI_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->adaptp_hi_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_ADAPTP_LO_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->adaptp_lo_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_ADAPTPS_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->adaptps_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_BUCKET_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->bucket_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_MARKOV_HI_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->markov_hi_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+  if (abs_mmio_read32(entropy_src_base() +
+                      ENTROPY_SRC_MARKOV_LO_THRESHOLD_REG_OFFSET) !=
+      entropy_src_config->markov_lo_threshold) {
+    return OTCRYPTO_RECOV_ERR;
+  }
+
+  return OTCRYPTO_OK;
+}
+
 status_t entropy_csrng_instantiate(
     hardened_bool_t disable_trng_input,
     const entropy_seed_material_t *seed_material) {
-  return csrng_send_app_cmd(csrng_base(),
-                            (entropy_csrng_cmd_t){
-                                .id = kEntropyDrbgOpInstantiate,
-                                .disable_trng_input = disable_trng_input,
-                                .seed_material = seed_material,
-                                .generate_len = 0,
-                            },
-                            kEntropyCsrngSendAppCmdTypeCsrng, true);
+  crypto_state_t state;
+  bool has_state = status_ok(read_state(&state));
+
+  uint8_t is_manual = kHardenedByteBoolTrue;
+  if (launder32(disable_trng_input) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(disable_trng_input, kHardenedBoolFalse);
+    is_manual = kHardenedByteBoolFalse;
+  }
+
+  hardened_bool_t skip_inst = kHardenedBoolFalse;
+  if (has_state) {
+    if ((seed_material == NULL || seed_material->len == 0) &&
+        launder32(is_manual) == kHardenedByteBoolFalse &&
+        launder32(state.csrng_instantiated) == kHardenedByteBoolTrue &&
+        launder32(state.csrng_is_manual) == kHardenedByteBoolFalse) {
+      HARDENED_CHECK_EQ(is_manual, kHardenedByteBoolFalse);
+      HARDENED_CHECK_EQ(state.csrng_instantiated, kHardenedByteBoolTrue);
+      HARDENED_CHECK_EQ(state.csrng_is_manual, kHardenedByteBoolFalse);
+      skip_inst = kHardenedBoolTrue;
+    }
+  }
+
+  if (launder32(skip_inst) == kHardenedBoolTrue) {
+    HARDENED_CHECK_EQ(skip_inst, kHardenedBoolTrue);
+    return OTCRYPTO_OK;
+  }
+
+  if (has_state && state.csrng_instantiated == kHardenedByteBoolTrue) {
+    HARDENED_TRY(entropy_csrng_uninstantiate());
+  }
+
+  HARDENED_TRY(csrng_send_app_cmd(csrng_base(),
+                                  (entropy_csrng_cmd_t){
+                                      .id = kEntropyDrbgOpInstantiate,
+                                      .disable_trng_input = disable_trng_input,
+                                      .seed_material = seed_material,
+                                      .generate_len = 0,
+                                  },
+                                  kEntropyCsrngSendAppCmdTypeCsrng, true));
+
+  if (has_state) {
+    state.csrng_instantiated = kHardenedByteBoolTrue;
+    state.csrng_is_manual = is_manual;
+    HARDENED_TRY(store_state(&state));
+  }
+
+  return OTCRYPTO_OK;
 }
 
 status_t entropy_csrng_reseed(hardened_bool_t disable_trng_input,
                               const entropy_seed_material_t *seed_material) {
+  crypto_state_t state;
+  if (status_ok(read_state(&state))) {
+    if (state.csrng_instantiated != kHardenedByteBoolTrue) {
+      // COVERAGE (SW ERR) Internal callers instantiate CSRNG before reseeding.
+      return OTCRYPTO_RECOV_ERR;
+    }
+
+    // Re-instantiate when switching between manual and non-manual modes to
+    // flush the CSRNG state registers and avoid mixing approved and
+    // non-approved data.
+    if (launder32(disable_trng_input) == kHardenedBoolFalse) {
+      HARDENED_CHECK_EQ(disable_trng_input, kHardenedBoolFalse);
+      if (state.csrng_is_manual == kHardenedByteBoolTrue) {
+        return entropy_csrng_instantiate(disable_trng_input, seed_material);
+      }
+      state.csrng_is_manual = kHardenedByteBoolFalse;
+    } else {
+      if (state.csrng_is_manual == kHardenedByteBoolFalse) {
+        return entropy_csrng_instantiate(disable_trng_input, seed_material);
+      }
+      state.csrng_is_manual = kHardenedByteBoolTrue;
+    }
+    HARDENED_TRY(store_state(&state));
+  }
+
   return csrng_send_app_cmd(csrng_base(),
                             (entropy_csrng_cmd_t){
                                 .id = kEntropyDrbgOpReseed,
@@ -980,6 +1394,16 @@ status_t entropy_csrng_update(const entropy_seed_material_t *seed_material) {
 
 status_t entropy_csrng_generate_start(
     const entropy_seed_material_t *seed_material, size_t len) {
+  crypto_state_t state;
+  // Check whether the state is present and use it if so
+  if (status_ok(read_state(&state))) {
+    if (launder32(state.csrng_instantiated) != kHardenedByteBoolTrue) {
+      // COVERAGE (SW ERR) Internal callers instantiate CSRNG before generating.
+      return OTCRYPTO_RECOV_ERR;
+    }
+    HARDENED_CHECK_EQ(state.csrng_instantiated, kHardenedByteBoolTrue);
+  }
+
   // Round up the number of 128bit blocks. Aligning with respect to uint32_t.
   // TODO(#6112): Consider using a canonical reference for alignment operations.
   const uint32_t num_128bit_blocks = ceil_div(len, 4);
@@ -996,28 +1420,54 @@ status_t entropy_csrng_generate_data_get(uint32_t *buf, size_t len,
                                          hardened_bool_t fips_check) {
   static_assert(kEntropyCsrngBitsBufferNumWords == 4,
                 "kEntropyCsrngBitsBufferNumWords must be 4.");
+  crypto_state_t state;
+  bool has_state = status_ok(read_state(&state));
+  if (has_state) {
+    if (launder32(fips_check) == kHardenedBoolFalse) {
+      HARDENED_CHECK_EQ(fips_check, kHardenedBoolFalse);
+      state.csrng_is_manual = kHardenedByteBoolTrue;
+      HARDENED_TRY(store_state(&state));
+    }
+  }
+
   size_t nblocks = ceil_div(len, 4);
   status_t res = OTCRYPTO_OK;
-  for (size_t block_idx = 0; block_idx < nblocks; ++block_idx) {
+  size_t block_idx = 0;
+  for (; launder32(block_idx) < nblocks; ++block_idx) {
     // Block until there is more data available in the genbits buffer. CSRNG
     // generates data in 128bit chunks (i.e. 4 words).
     uint32_t reg;
+    uint32_t timeout = kEntropyPollGenBitsTimeout;
+
     do {
       reg = abs_mmio_read32(csrng_base() + CSRNG_GENBITS_VLD_REG_OFFSET);
-    } while (!bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_VLD_BIT));
+    } while (!bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_VLD_BIT) &&
+             --timeout);
+
+    if (timeout == 0) {
+      return OTCRYPTO_RECOV_ERR;
+    }
+    HARDENED_CHECK_EQ(
+        bitfield_bit32_read(launder32(reg), CSRNG_GENBITS_VLD_GENBITS_VLD_BIT),
+        true);
 
     if (fips_check != kHardenedBoolFalse &&
-        !bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_FIPS_BIT)) {
+        (!bitfield_bit32_read(reg, CSRNG_GENBITS_VLD_GENBITS_FIPS_BIT) ||
+         (has_state && state.csrng_is_manual == kHardenedByteBoolTrue))) {
       // Entropy isn't FIPS-compatible, so we should return an error when
       // done. However, we still need to read the result to clear CSRNG's FIFO.
       res = OTCRYPTO_RECOV_ERR;
+    } else if (launder32(fips_check) != kHardenedBoolFalse) {
+      HARDENED_CHECK_EQ(bitfield_bit32_read(launder32(reg),
+                                            CSRNG_GENBITS_VLD_GENBITS_FIPS_BIT),
+                        true);
     }
 
     // Read the full 128-bit block, in reverse word order to match known-answer
     // tests. To clear the FIFO, we need to read all blocks generated by the
     // request even if we don't use them.
-    for (size_t offset = 0; offset < kEntropyCsrngBitsBufferNumWords;
-         ++offset) {
+    size_t offset = 0;
+    for (; launder32(offset) < kEntropyCsrngBitsBufferNumWords; ++offset) {
       uint32_t word = abs_mmio_read32(csrng_base() + CSRNG_GENBITS_REG_OFFSET);
       size_t word_idx = (block_idx * kEntropyCsrngBitsBufferNumWords) +
                         kEntropyCsrngBitsBufferNumWords - 1 - offset;
@@ -1025,9 +1475,24 @@ status_t entropy_csrng_generate_data_get(uint32_t *buf, size_t len,
         buf[word_idx] = word;
       }
     }
+    HARDENED_CHECK_EQ(offset, kEntropyCsrngBitsBufferNumWords);
+  }
+  HARDENED_CHECK_EQ(block_idx, nblocks);
+
+  // For Generate commands, CSRNG only asserts CMD_ACK and updates CMD_STS once
+  // all requested 128-bit blocks have been drained from the genbits FIFO.
+  if (nblocks > 0) {
+    uint32_t sts_reg =
+        abs_mmio_read32(csrng_base() + CSRNG_SW_CMD_STS_REG_OFFSET);
+    HARDENED_CHECK_EQ(
+        bitfield_bit32_read(sts_reg, CSRNG_SW_CMD_STS_CMD_ACK_BIT), true);
+    HARDENED_CHECK_EQ(
+        bitfield_field32_read(sts_reg, CSRNG_SW_CMD_STS_CMD_STS_FIELD),
+        CSRNG_SW_CMD_STS_CMD_STS_VALUE_SUCCESS);
   }
 
-  // Check the CTRL register from the CSRNG to protect against fault attacks.
+  // Check the CTRL and status registers from the CSRNG to protect against fault
+  // attacks.
   csrng_verify();
 
   return res;
@@ -1041,11 +1506,21 @@ status_t entropy_csrng_generate(const entropy_seed_material_t *seed_material,
 }
 
 status_t entropy_csrng_uninstantiate(void) {
-  return csrng_send_app_cmd(csrng_base(),
-                            (entropy_csrng_cmd_t){
-                                .id = kEntropyDrbgOpUninstantiate,
-                                .seed_material = NULL,
-                                .generate_len = 0,
-                            },
-                            kEntropyCsrngSendAppCmdTypeCsrng, true);
+  HARDENED_TRY(csrng_send_app_cmd(csrng_base(),
+                                  (entropy_csrng_cmd_t){
+                                      .id = kEntropyDrbgOpUninstantiate,
+                                      .seed_material = NULL,
+                                      .generate_len = 0,
+                                  },
+                                  kEntropyCsrngSendAppCmdTypeCsrng, true));
+
+  crypto_state_t state;
+  // Check whether the state is present and use it if so
+  if (status_ok(read_state(&state))) {
+    state.csrng_instantiated = kHardenedByteBoolFalse;
+    state.csrng_is_manual = kHardenedByteBoolFalse;
+    HARDENED_TRY(store_state(&state));
+  }
+
+  return OTCRYPTO_OK;
 }

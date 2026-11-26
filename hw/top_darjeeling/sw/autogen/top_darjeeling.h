@@ -49,22 +49,22 @@ extern "C" {
 #define TOP_DARJEELING_UART0_SIZE_BYTES 0x40u
 
 /**
- * Peripheral base address for gpio in top darjeeling.
+ * Peripheral base address for gpio0 in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_GPIO_BASE_ADDR 0x30000000u
+#define TOP_DARJEELING_GPIO0_BASE_ADDR 0x30000000u
 
 /**
- * Peripheral size for gpio in top darjeeling.
+ * Peripheral size for gpio0 in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_GPIO_BASE_ADDR and
- * `TOP_DARJEELING_GPIO_BASE_ADDR + TOP_DARJEELING_GPIO_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_GPIO0_BASE_ADDR and
+ * `TOP_DARJEELING_GPIO0_BASE_ADDR + TOP_DARJEELING_GPIO0_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_GPIO_SIZE_BYTES 0x100u
+#define TOP_DARJEELING_GPIO0_SIZE_BYTES 0x100u
 
 /**
  * Peripheral base address for spi_device in top darjeeling.
@@ -211,94 +211,94 @@ extern "C" {
 #define TOP_DARJEELING_SPI_HOST0_SIZE_BYTES 0x40u
 
 /**
- * Peripheral base address for pwrmgr_aon in top darjeeling.
+ * Peripheral base address for pwrmgr in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_PWRMGR_AON_BASE_ADDR 0x30400000u
+#define TOP_DARJEELING_PWRMGR_BASE_ADDR 0x30400000u
 
 /**
- * Peripheral size for pwrmgr_aon in top darjeeling.
+ * Peripheral size for pwrmgr in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_PWRMGR_AON_BASE_ADDR and
- * `TOP_DARJEELING_PWRMGR_AON_BASE_ADDR + TOP_DARJEELING_PWRMGR_AON_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_PWRMGR_BASE_ADDR and
+ * `TOP_DARJEELING_PWRMGR_BASE_ADDR + TOP_DARJEELING_PWRMGR_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_PWRMGR_AON_SIZE_BYTES 0x80u
+#define TOP_DARJEELING_PWRMGR_SIZE_BYTES 0x80u
 
 /**
- * Peripheral base address for rstmgr_aon in top darjeeling.
+ * Peripheral base address for rstmgr in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_RSTMGR_AON_BASE_ADDR 0x30410000u
+#define TOP_DARJEELING_RSTMGR_BASE_ADDR 0x30410000u
 
 /**
- * Peripheral size for rstmgr_aon in top darjeeling.
+ * Peripheral size for rstmgr in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_RSTMGR_AON_BASE_ADDR and
- * `TOP_DARJEELING_RSTMGR_AON_BASE_ADDR + TOP_DARJEELING_RSTMGR_AON_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_RSTMGR_BASE_ADDR and
+ * `TOP_DARJEELING_RSTMGR_BASE_ADDR + TOP_DARJEELING_RSTMGR_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_RSTMGR_AON_SIZE_BYTES 0x80u
+#define TOP_DARJEELING_RSTMGR_SIZE_BYTES 0x80u
 
 /**
- * Peripheral base address for clkmgr_aon in top darjeeling.
+ * Peripheral base address for clkmgr in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_CLKMGR_AON_BASE_ADDR 0x30420000u
+#define TOP_DARJEELING_CLKMGR_BASE_ADDR 0x30420000u
 
 /**
- * Peripheral size for clkmgr_aon in top darjeeling.
+ * Peripheral size for clkmgr in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_CLKMGR_AON_BASE_ADDR and
- * `TOP_DARJEELING_CLKMGR_AON_BASE_ADDR + TOP_DARJEELING_CLKMGR_AON_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_CLKMGR_BASE_ADDR and
+ * `TOP_DARJEELING_CLKMGR_BASE_ADDR + TOP_DARJEELING_CLKMGR_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_CLKMGR_AON_SIZE_BYTES 0x40u
+#define TOP_DARJEELING_CLKMGR_SIZE_BYTES 0x40u
 
 /**
- * Peripheral base address for pinmux_aon in top darjeeling.
+ * Peripheral base address for pinmux in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_PINMUX_AON_BASE_ADDR 0x30460000u
+#define TOP_DARJEELING_PINMUX_BASE_ADDR 0x30460000u
 
 /**
- * Peripheral size for pinmux_aon in top darjeeling.
+ * Peripheral size for pinmux in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_PINMUX_AON_BASE_ADDR and
- * `TOP_DARJEELING_PINMUX_AON_BASE_ADDR + TOP_DARJEELING_PINMUX_AON_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_PINMUX_BASE_ADDR and
+ * `TOP_DARJEELING_PINMUX_BASE_ADDR + TOP_DARJEELING_PINMUX_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_PINMUX_AON_SIZE_BYTES 0x800u
+#define TOP_DARJEELING_PINMUX_SIZE_BYTES 0x800u
 
 /**
- * Peripheral base address for aon_timer_aon in top darjeeling.
+ * Peripheral base address for aon_timer in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_AON_TIMER_AON_BASE_ADDR 0x30470000u
+#define TOP_DARJEELING_AON_TIMER_BASE_ADDR 0x30470000u
 
 /**
- * Peripheral size for aon_timer_aon in top darjeeling.
+ * Peripheral size for aon_timer in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_AON_TIMER_AON_BASE_ADDR and
- * `TOP_DARJEELING_AON_TIMER_AON_BASE_ADDR + TOP_DARJEELING_AON_TIMER_AON_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_AON_TIMER_BASE_ADDR and
+ * `TOP_DARJEELING_AON_TIMER_BASE_ADDR + TOP_DARJEELING_AON_TIMER_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_AON_TIMER_AON_SIZE_BYTES 0x40u
+#define TOP_DARJEELING_AON_TIMER_SIZE_BYTES 0x40u
 
 /**
  * Peripheral base address for ast in top darjeeling.
@@ -337,22 +337,22 @@ extern "C" {
 #define TOP_DARJEELING_SOC_PROXY_CORE_SIZE_BYTES 0x8u
 
 /**
- * Peripheral base address for regs device on sram_ctrl_ret_aon in top darjeeling.
+ * Peripheral base address for regs device on sram_ctrl_ret in top darjeeling.
  *
  * This should be used with #mmio_region_from_addr to access the memory-mapped
  * registers associated with the peripheral (usually via a DIF).
  */
-#define TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_BASE_ADDR 0x30500000u
+#define TOP_DARJEELING_SRAM_CTRL_RET_REGS_BASE_ADDR 0x30500000u
 
 /**
- * Peripheral size for regs device on sram_ctrl_ret_aon in top darjeeling.
+ * Peripheral size for regs device on sram_ctrl_ret in top darjeeling.
  *
  * This is the size (in bytes) of the peripheral's reserved memory area. All
  * memory-mapped registers associated with this peripheral should have an
- * address between #TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_BASE_ADDR and
- * `TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_BASE_ADDR + TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_SIZE_BYTES`.
+ * address between #TOP_DARJEELING_SRAM_CTRL_RET_REGS_BASE_ADDR and
+ * `TOP_DARJEELING_SRAM_CTRL_RET_REGS_BASE_ADDR + TOP_DARJEELING_SRAM_CTRL_RET_REGS_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_SRAM_CTRL_RET_AON_REGS_SIZE_BYTES 0x40u
+#define TOP_DARJEELING_SRAM_CTRL_RET_REGS_SIZE_BYTES 0x40u
 
 /**
  * Peripheral base address for regs device on rv_dm in top darjeeling.
@@ -496,7 +496,7 @@ extern "C" {
  * address between #TOP_DARJEELING_KEYMGR_DPE_BASE_ADDR and
  * `TOP_DARJEELING_KEYMGR_DPE_BASE_ADDR + TOP_DARJEELING_KEYMGR_DPE_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_KEYMGR_DPE_SIZE_BYTES 0x100u
+#define TOP_DARJEELING_KEYMGR_DPE_SIZE_BYTES 0x200u
 
 /**
  * Peripheral base address for csrng in top darjeeling.
@@ -514,7 +514,7 @@ extern "C" {
  * address between #TOP_DARJEELING_CSRNG_BASE_ADDR and
  * `TOP_DARJEELING_CSRNG_BASE_ADDR + TOP_DARJEELING_CSRNG_SIZE_BYTES`.
  */
-#define TOP_DARJEELING_CSRNG_SIZE_BYTES 0x80u
+#define TOP_DARJEELING_CSRNG_SIZE_BYTES 0x100u
 
 /**
  * Peripheral base address for entropy_src in top darjeeling.
@@ -888,14 +888,14 @@ extern "C" {
 #define TOP_DARJEELING_SOC_PROXY_CTN_SIZE_BYTES 0x80000000u
 
 /**
- * Memory base address for ram memory on sram_ctrl_ret_aon in top darjeeling.
+ * Memory base address for ram memory on sram_ctrl_ret in top darjeeling.
  */
-#define TOP_DARJEELING_SRAM_CTRL_RET_AON_RAM_BASE_ADDR 0x30600000u
+#define TOP_DARJEELING_SRAM_CTRL_RET_RAM_BASE_ADDR 0x30600000u
 
 /**
- * Memory size for ram memory on sram_ctrl_ret_aon in top darjeeling.
+ * Memory size for ram memory on sram_ctrl_ret in top darjeeling.
  */
-#define TOP_DARJEELING_SRAM_CTRL_RET_AON_RAM_SIZE_BYTES 0x1000u
+#define TOP_DARJEELING_SRAM_CTRL_RET_RAM_SIZE_BYTES 0x1000u
 
 /**
  * Memory base address for ram memory on sram_ctrl_main in top darjeeling.
@@ -947,15 +947,15 @@ extern "C" {
 typedef enum top_darjeeling_plic_peripheral {
   kTopDarjeelingPlicPeripheralUnknown = 0, /**< Unknown Peripheral */
   kTopDarjeelingPlicPeripheralUart0 = 1, /**< uart0 */
-  kTopDarjeelingPlicPeripheralGpio = 2, /**< gpio */
+  kTopDarjeelingPlicPeripheralGpio0 = 2, /**< gpio0 */
   kTopDarjeelingPlicPeripheralSpiDevice = 3, /**< spi_device */
   kTopDarjeelingPlicPeripheralI2c0 = 4, /**< i2c0 */
   kTopDarjeelingPlicPeripheralRvTimer = 5, /**< rv_timer */
   kTopDarjeelingPlicPeripheralOtpCtrl = 6, /**< otp_ctrl */
   kTopDarjeelingPlicPeripheralAlertHandler = 7, /**< alert_handler */
   kTopDarjeelingPlicPeripheralSpiHost0 = 8, /**< spi_host0 */
-  kTopDarjeelingPlicPeripheralPwrmgrAon = 9, /**< pwrmgr_aon */
-  kTopDarjeelingPlicPeripheralAonTimerAon = 10, /**< aon_timer_aon */
+  kTopDarjeelingPlicPeripheralPwrmgr = 9, /**< pwrmgr */
+  kTopDarjeelingPlicPeripheralAonTimer = 10, /**< aon_timer */
   kTopDarjeelingPlicPeripheralHmac = 11, /**< hmac */
   kTopDarjeelingPlicPeripheralKmac = 12, /**< kmac */
   kTopDarjeelingPlicPeripheralOtbn = 13, /**< otbn */
@@ -997,38 +997,38 @@ typedef enum top_darjeeling_plic_irq_id {
   kTopDarjeelingPlicIrqIdUart0RxTimeout = 7, /**< uart0_rx_timeout */
   kTopDarjeelingPlicIrqIdUart0RxParityErr = 8, /**< uart0_rx_parity_err */
   kTopDarjeelingPlicIrqIdUart0TxEmpty = 9, /**< uart0_tx_empty */
-  kTopDarjeelingPlicIrqIdGpioGpio0 = 10, /**< gpio_gpio 0 */
-  kTopDarjeelingPlicIrqIdGpioGpio1 = 11, /**< gpio_gpio 1 */
-  kTopDarjeelingPlicIrqIdGpioGpio2 = 12, /**< gpio_gpio 2 */
-  kTopDarjeelingPlicIrqIdGpioGpio3 = 13, /**< gpio_gpio 3 */
-  kTopDarjeelingPlicIrqIdGpioGpio4 = 14, /**< gpio_gpio 4 */
-  kTopDarjeelingPlicIrqIdGpioGpio5 = 15, /**< gpio_gpio 5 */
-  kTopDarjeelingPlicIrqIdGpioGpio6 = 16, /**< gpio_gpio 6 */
-  kTopDarjeelingPlicIrqIdGpioGpio7 = 17, /**< gpio_gpio 7 */
-  kTopDarjeelingPlicIrqIdGpioGpio8 = 18, /**< gpio_gpio 8 */
-  kTopDarjeelingPlicIrqIdGpioGpio9 = 19, /**< gpio_gpio 9 */
-  kTopDarjeelingPlicIrqIdGpioGpio10 = 20, /**< gpio_gpio 10 */
-  kTopDarjeelingPlicIrqIdGpioGpio11 = 21, /**< gpio_gpio 11 */
-  kTopDarjeelingPlicIrqIdGpioGpio12 = 22, /**< gpio_gpio 12 */
-  kTopDarjeelingPlicIrqIdGpioGpio13 = 23, /**< gpio_gpio 13 */
-  kTopDarjeelingPlicIrqIdGpioGpio14 = 24, /**< gpio_gpio 14 */
-  kTopDarjeelingPlicIrqIdGpioGpio15 = 25, /**< gpio_gpio 15 */
-  kTopDarjeelingPlicIrqIdGpioGpio16 = 26, /**< gpio_gpio 16 */
-  kTopDarjeelingPlicIrqIdGpioGpio17 = 27, /**< gpio_gpio 17 */
-  kTopDarjeelingPlicIrqIdGpioGpio18 = 28, /**< gpio_gpio 18 */
-  kTopDarjeelingPlicIrqIdGpioGpio19 = 29, /**< gpio_gpio 19 */
-  kTopDarjeelingPlicIrqIdGpioGpio20 = 30, /**< gpio_gpio 20 */
-  kTopDarjeelingPlicIrqIdGpioGpio21 = 31, /**< gpio_gpio 21 */
-  kTopDarjeelingPlicIrqIdGpioGpio22 = 32, /**< gpio_gpio 22 */
-  kTopDarjeelingPlicIrqIdGpioGpio23 = 33, /**< gpio_gpio 23 */
-  kTopDarjeelingPlicIrqIdGpioGpio24 = 34, /**< gpio_gpio 24 */
-  kTopDarjeelingPlicIrqIdGpioGpio25 = 35, /**< gpio_gpio 25 */
-  kTopDarjeelingPlicIrqIdGpioGpio26 = 36, /**< gpio_gpio 26 */
-  kTopDarjeelingPlicIrqIdGpioGpio27 = 37, /**< gpio_gpio 27 */
-  kTopDarjeelingPlicIrqIdGpioGpio28 = 38, /**< gpio_gpio 28 */
-  kTopDarjeelingPlicIrqIdGpioGpio29 = 39, /**< gpio_gpio 29 */
-  kTopDarjeelingPlicIrqIdGpioGpio30 = 40, /**< gpio_gpio 30 */
-  kTopDarjeelingPlicIrqIdGpioGpio31 = 41, /**< gpio_gpio 31 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio0 = 10, /**< gpio0_gpio 0 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio1 = 11, /**< gpio0_gpio 1 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio2 = 12, /**< gpio0_gpio 2 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio3 = 13, /**< gpio0_gpio 3 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio4 = 14, /**< gpio0_gpio 4 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio5 = 15, /**< gpio0_gpio 5 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio6 = 16, /**< gpio0_gpio 6 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio7 = 17, /**< gpio0_gpio 7 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio8 = 18, /**< gpio0_gpio 8 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio9 = 19, /**< gpio0_gpio 9 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio10 = 20, /**< gpio0_gpio 10 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio11 = 21, /**< gpio0_gpio 11 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio12 = 22, /**< gpio0_gpio 12 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio13 = 23, /**< gpio0_gpio 13 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio14 = 24, /**< gpio0_gpio 14 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio15 = 25, /**< gpio0_gpio 15 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio16 = 26, /**< gpio0_gpio 16 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio17 = 27, /**< gpio0_gpio 17 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio18 = 28, /**< gpio0_gpio 18 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio19 = 29, /**< gpio0_gpio 19 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio20 = 30, /**< gpio0_gpio 20 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio21 = 31, /**< gpio0_gpio 21 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio22 = 32, /**< gpio0_gpio 22 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio23 = 33, /**< gpio0_gpio 23 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio24 = 34, /**< gpio0_gpio 24 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio25 = 35, /**< gpio0_gpio 25 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio26 = 36, /**< gpio0_gpio 26 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio27 = 37, /**< gpio0_gpio 27 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio28 = 38, /**< gpio0_gpio 28 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio29 = 39, /**< gpio0_gpio 29 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio30 = 40, /**< gpio0_gpio 30 */
+  kTopDarjeelingPlicIrqIdGpio0Gpio31 = 41, /**< gpio0_gpio 31 */
   kTopDarjeelingPlicIrqIdSpiDeviceUploadCmdfifoNotEmpty = 42, /**< spi_device_upload_cmdfifo_not_empty */
   kTopDarjeelingPlicIrqIdSpiDeviceUploadPayloadNotEmpty = 43, /**< spi_device_upload_payload_not_empty */
   kTopDarjeelingPlicIrqIdSpiDeviceUploadPayloadOverflow = 44, /**< spi_device_upload_payload_overflow */
@@ -1061,9 +1061,9 @@ typedef enum top_darjeeling_plic_irq_id {
   kTopDarjeelingPlicIrqIdAlertHandlerClassd = 71, /**< alert_handler_classd */
   kTopDarjeelingPlicIrqIdSpiHost0Error = 72, /**< spi_host0_error */
   kTopDarjeelingPlicIrqIdSpiHost0SpiEvent = 73, /**< spi_host0_spi_event */
-  kTopDarjeelingPlicIrqIdPwrmgrAonWakeup = 74, /**< pwrmgr_aon_wakeup */
-  kTopDarjeelingPlicIrqIdAonTimerAonWkupTimerExpired = 75, /**< aon_timer_aon_wkup_timer_expired */
-  kTopDarjeelingPlicIrqIdAonTimerAonWdogTimerBark = 76, /**< aon_timer_aon_wdog_timer_bark */
+  kTopDarjeelingPlicIrqIdPwrmgrWakeup = 74, /**< pwrmgr_wakeup */
+  kTopDarjeelingPlicIrqIdAonTimerWkupTimerExpired = 75, /**< aon_timer_wkup_timer_expired */
+  kTopDarjeelingPlicIrqIdAonTimerWdogTimerBark = 76, /**< aon_timer_wdog_timer_bark */
   kTopDarjeelingPlicIrqIdHmacHmacDone = 77, /**< hmac_hmac_done */
   kTopDarjeelingPlicIrqIdHmacFifoEmpty = 78, /**< hmac_fifo_empty */
   kTopDarjeelingPlicIrqIdHmacHmacErr = 79, /**< hmac_hmac_err */
@@ -1152,20 +1152,20 @@ typedef enum top_darjeeling_plic_target {
 typedef enum top_darjeeling_alert_peripheral {
   kTopDarjeelingAlertPeripheralExternal = 0, /**< External Peripheral */
   kTopDarjeelingAlertPeripheralUart0 = 1, /**< uart0 */
-  kTopDarjeelingAlertPeripheralGpio = 2, /**< gpio */
+  kTopDarjeelingAlertPeripheralGpio0 = 2, /**< gpio0 */
   kTopDarjeelingAlertPeripheralSpiDevice = 3, /**< spi_device */
   kTopDarjeelingAlertPeripheralI2c0 = 4, /**< i2c0 */
   kTopDarjeelingAlertPeripheralRvTimer = 5, /**< rv_timer */
   kTopDarjeelingAlertPeripheralOtpCtrl = 6, /**< otp_ctrl */
   kTopDarjeelingAlertPeripheralLcCtrl = 7, /**< lc_ctrl */
   kTopDarjeelingAlertPeripheralSpiHost0 = 8, /**< spi_host0 */
-  kTopDarjeelingAlertPeripheralPwrmgrAon = 9, /**< pwrmgr_aon */
-  kTopDarjeelingAlertPeripheralRstmgrAon = 10, /**< rstmgr_aon */
-  kTopDarjeelingAlertPeripheralClkmgrAon = 11, /**< clkmgr_aon */
-  kTopDarjeelingAlertPeripheralPinmuxAon = 12, /**< pinmux_aon */
-  kTopDarjeelingAlertPeripheralAonTimerAon = 13, /**< aon_timer_aon */
+  kTopDarjeelingAlertPeripheralPwrmgr = 9, /**< pwrmgr */
+  kTopDarjeelingAlertPeripheralRstmgr = 10, /**< rstmgr */
+  kTopDarjeelingAlertPeripheralClkmgr = 11, /**< clkmgr */
+  kTopDarjeelingAlertPeripheralPinmux = 12, /**< pinmux */
+  kTopDarjeelingAlertPeripheralAonTimer = 13, /**< aon_timer */
   kTopDarjeelingAlertPeripheralSocProxy = 14, /**< soc_proxy */
-  kTopDarjeelingAlertPeripheralSramCtrlRetAon = 15, /**< sram_ctrl_ret_aon */
+  kTopDarjeelingAlertPeripheralSramCtrlRet = 15, /**< sram_ctrl_ret */
   kTopDarjeelingAlertPeripheralRvDm = 16, /**< rv_dm */
   kTopDarjeelingAlertPeripheralRvPlic = 17, /**< rv_plic */
   kTopDarjeelingAlertPeripheralAes = 18, /**< aes */
@@ -1207,7 +1207,7 @@ typedef enum top_darjeeling_alert_peripheral {
  */
 typedef enum top_darjeeling_alert_id {
   kTopDarjeelingAlertIdUart0FatalFault = 0, /**< uart0_fatal_fault */
-  kTopDarjeelingAlertIdGpioFatalFault = 1, /**< gpio_fatal_fault */
+  kTopDarjeelingAlertIdGpio0FatalFault = 1, /**< gpio0_fatal_fault */
   kTopDarjeelingAlertIdSpiDeviceFatalFault = 2, /**< spi_device_fatal_fault */
   kTopDarjeelingAlertIdI2c0FatalFault = 3, /**< i2c0_fatal_fault */
   kTopDarjeelingAlertIdRvTimerFatalFault = 4, /**< rv_timer_fatal_fault */
@@ -1220,15 +1220,15 @@ typedef enum top_darjeeling_alert_id {
   kTopDarjeelingAlertIdLcCtrlFatalStateError = 11, /**< lc_ctrl_fatal_state_error */
   kTopDarjeelingAlertIdLcCtrlFatalBusIntegError = 12, /**< lc_ctrl_fatal_bus_integ_error */
   kTopDarjeelingAlertIdSpiHost0FatalFault = 13, /**< spi_host0_fatal_fault */
-  kTopDarjeelingAlertIdPwrmgrAonFatalFault = 14, /**< pwrmgr_aon_fatal_fault */
-  kTopDarjeelingAlertIdRstmgrAonFatalFault = 15, /**< rstmgr_aon_fatal_fault */
-  kTopDarjeelingAlertIdRstmgrAonFatalCnstyFault = 16, /**< rstmgr_aon_fatal_cnsty_fault */
-  kTopDarjeelingAlertIdClkmgrAonRecovFault = 17, /**< clkmgr_aon_recov_fault */
-  kTopDarjeelingAlertIdClkmgrAonFatalFault = 18, /**< clkmgr_aon_fatal_fault */
-  kTopDarjeelingAlertIdPinmuxAonFatalFault = 19, /**< pinmux_aon_fatal_fault */
-  kTopDarjeelingAlertIdAonTimerAonFatalFault = 20, /**< aon_timer_aon_fatal_fault */
+  kTopDarjeelingAlertIdPwrmgrFatalFault = 14, /**< pwrmgr_fatal_fault */
+  kTopDarjeelingAlertIdRstmgrFatalFault = 15, /**< rstmgr_fatal_fault */
+  kTopDarjeelingAlertIdRstmgrFatalCnstyFault = 16, /**< rstmgr_fatal_cnsty_fault */
+  kTopDarjeelingAlertIdClkmgrRecovFault = 17, /**< clkmgr_recov_fault */
+  kTopDarjeelingAlertIdClkmgrFatalFault = 18, /**< clkmgr_fatal_fault */
+  kTopDarjeelingAlertIdPinmuxFatalFault = 19, /**< pinmux_fatal_fault */
+  kTopDarjeelingAlertIdAonTimerFatalFault = 20, /**< aon_timer_fatal_fault */
   kTopDarjeelingAlertIdSocProxyFatalAlertIntg = 21, /**< soc_proxy_fatal_alert_intg */
-  kTopDarjeelingAlertIdSramCtrlRetAonFatalError = 22, /**< sram_ctrl_ret_aon_fatal_error */
+  kTopDarjeelingAlertIdSramCtrlRetFatalError = 22, /**< sram_ctrl_ret_fatal_error */
   kTopDarjeelingAlertIdRvDmFatalFault = 23, /**< rv_dm_fatal_fault */
   kTopDarjeelingAlertIdRvPlicFatalFault = 24, /**< rv_plic_fatal_fault */
   kTopDarjeelingAlertIdAesRecovCtrlUpdateErr = 25, /**< aes_recov_ctrl_update_err */
@@ -1384,38 +1384,38 @@ typedef enum top_darjeeling_direct_pads {
   kTopDarjeelingDirectPadsSpiDeviceSd3 = 7, /**<  */
   kTopDarjeelingDirectPadsI2c0Scl = 8, /**<  */
   kTopDarjeelingDirectPadsI2c0Sda = 9, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio0 = 10, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio1 = 11, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio2 = 12, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio3 = 13, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio4 = 14, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio5 = 15, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio6 = 16, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio7 = 17, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio8 = 18, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio9 = 19, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio10 = 20, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio11 = 21, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio12 = 22, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio13 = 23, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio14 = 24, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio15 = 25, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio16 = 26, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio17 = 27, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio18 = 28, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio19 = 29, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio20 = 30, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio21 = 31, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio22 = 32, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio23 = 33, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio24 = 34, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio25 = 35, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio26 = 36, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio27 = 37, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio28 = 38, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio29 = 39, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio30 = 40, /**<  */
-  kTopDarjeelingDirectPadsGpioGpio31 = 41, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio0 = 10, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio1 = 11, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio2 = 12, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio3 = 13, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio4 = 14, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio5 = 15, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio6 = 16, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio7 = 17, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio8 = 18, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio9 = 19, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio10 = 20, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio11 = 21, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio12 = 22, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio13 = 23, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio14 = 24, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio15 = 25, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio16 = 26, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio17 = 27, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio18 = 28, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio19 = 29, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio20 = 30, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio21 = 31, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio22 = 32, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio23 = 33, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio24 = 34, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio25 = 35, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio26 = 36, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio27 = 37, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio28 = 38, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio29 = 39, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio30 = 40, /**<  */
+  kTopDarjeelingDirectPadsGpio0Gpio31 = 41, /**<  */
   kTopDarjeelingDirectPadsSpiDeviceSck = 42, /**<  */
   kTopDarjeelingDirectPadsSpiDeviceCsb = 43, /**<  */
   kTopDarjeelingDirectPadsSpiDeviceTpmCsb = 44, /**<  */
@@ -1473,8 +1473,8 @@ typedef enum top_darjeeling_muxed_pads {
  * Power Manager Wakeup Signals
  */
 typedef enum top_darjeeling_power_manager_wake_ups {
-  kTopDarjeelingPowerManagerWakeUpsPinmuxAonPinWkupReq = 0, /**<  */
-  kTopDarjeelingPowerManagerWakeUpsAonTimerAonWkupReq = 1, /**<  */
+  kTopDarjeelingPowerManagerWakeUpsPinmuxPinWkupReq = 0, /**<  */
+  kTopDarjeelingPowerManagerWakeUpsAonTimerWkupReq = 1, /**<  */
   kTopDarjeelingPowerManagerWakeUpsSocProxyWkupExternalReq = 2, /**<  */
   kTopDarjeelingPowerManagerWakeUpsLast = 2, /**< \internal Last valid pwrmgr wakeup signal */
 } top_darjeeling_power_manager_wake_ups_t;
@@ -1493,7 +1493,7 @@ typedef enum top_darjeeling_reset_manager_sw_resets {
  * Power Manager Reset Request Signals
  */
 typedef enum top_darjeeling_power_manager_reset_requests {
-  kTopDarjeelingPowerManagerResetRequestsAonTimerAonAonTimerRstReq = 0, /**<  */
+  kTopDarjeelingPowerManagerResetRequestsAonTimerAonTimerRstReq = 0, /**<  */
   kTopDarjeelingPowerManagerResetRequestsSocProxyRstReqExternal = 1, /**<  */
   kTopDarjeelingPowerManagerResetRequestsLast = 1, /**< \internal Last valid pwrmgr reset_request signal */
 } top_darjeeling_power_manager_reset_requests_t;

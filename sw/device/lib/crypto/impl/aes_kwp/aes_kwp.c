@@ -11,8 +11,10 @@
 #include "sw/device/lib/base/hardened_memory.h"
 #include "sw/device/lib/base/macros.h"
 #include "sw/device/lib/base/math.h"
+#include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/crypto/drivers/aes.h"
 #include "sw/device/lib/crypto/impl/status.h"
+#include "sw/device/lib/crypto/include/datatypes.h"
 
 // Module ID for status codes.
 #define MODULE_ID MAKE_MODULE_ID('k', 'w', 'p')
@@ -26,8 +28,19 @@ enum {
 
 status_t aes_kwp_wrap(const aes_key_t kek, const uint32_t *plaintext,
                       const size_t plaintext_len, uint32_t *ciphertext) {
-  // The plaintext length is expected to be at most 2^32 bytes.
-  if (plaintext_len > UINT32_MAX || plaintext_len == 0) {
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (plaintext == NULL || ciphertext == NULL) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
+  if (kek.mode != kAesCipherModeEcb) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
+  // The plaintext length must be non-empty and not overflow semiblock rounding.
+  if (plaintext_len > UINT32_MAX - kSemiblockBytes || plaintext_len == 0) {
+    // COVERAGE (SW ERR) Internal callers always pass a valid non-zero
+    // plaintext_len.
     return OTCRYPTO_BAD_ARGS;
   }
 
@@ -38,6 +51,8 @@ status_t aes_kwp_wrap(const aes_key_t kek, const uint32_t *plaintext,
 
   if (plaintext_semiblocks < 2) {
     // Plaintext is too short.
+    // COVERAGE (SW ERR) Wrapped keys include metadata and are always at least
+    // 2 semiblocks long.
     return OTCRYPTO_BAD_ARGS;
   }
 
@@ -88,16 +103,26 @@ status_t aes_kwp_wrap(const aes_key_t kek, const uint32_t *plaintext,
 
   // Copy A into the first semiblock of the ciphertext.
   HARDENED_TRY(hardened_memcpy(ciphertext, block.data, kSemiblockWords));
-  return OTCRYPTO_OK;
+  return aes_end(NULL);
 }
 
 status_t aes_kwp_unwrap(const aes_key_t kek, const uint32_t *ciphertext,
                         const size_t ciphertext_len, hardened_bool_t *success,
-                        uint32_t *plaintext) {
-  // The ciphertext length is expected to be nonempty, at most 2^32 bytes, and
-  // a multiple of the semiblock size.
-  if (ciphertext_len > UINT32_MAX || ciphertext_len == 0 ||
-      ciphertext_len % kSemiblockBytes != 0) {
+                        uint32_t *plaintext, size_t *plaintext_len) {
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (ciphertext == NULL || success == NULL || plaintext == NULL ||
+      plaintext_len == NULL) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
+  if (kek.mode != kAesCipherModeEcb) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
+  // The ciphertext length is expected to be nonempty, bounded by the maximum
+  // wrapped key size, and a multiple of the semiblock size.
+  if (ciphertext_len > kOtcryptoWrappedKeyMaxWords * sizeof(uint32_t) ||
+      ciphertext_len == 0 || ciphertext_len % kSemiblockBytes != 0) {
     return OTCRYPTO_BAD_ARGS;
   }
 
@@ -106,6 +131,8 @@ status_t aes_kwp_unwrap(const aes_key_t kek, const uint32_t *ciphertext,
 
   if (ciphertext_semiblocks < 3) {
     // Ciphertext is too short.
+    // COVERAGE (SW ERR) Wrapped keys include metadata and are always at least
+    // 3 semiblocks long.
     return OTCRYPTO_BAD_ARGS;
   }
 
@@ -147,41 +174,48 @@ status_t aes_kwp_unwrap(const aes_key_t kek, const uint32_t *ciphertext,
     }
   }
 
+  uintptr_t is_bad = 0;
+
   // Check that the first 32 bits of A match the AES-KWP fixed prefix.
-  if (block.data[0] != 0xa65959a6) {
-    *success = kHardenedBoolFalse;
-    return OTCRYPTO_OK;
-  }
+  is_bad |= (block.data[0] ^ 0xa65959a6);
 
   // Decode the next 32 bits of A as the plaintext length.
-  size_t plaintext_len = __builtin_bswap32(block.data[1]);
-  size_t pad_len =
-      kSemiblockBytes * (ciphertext_semiblocks - 1) - plaintext_len;
+  size_t ptext_len = __builtin_bswap32(block.data[1]);
+  size_t total_len = kSemiblockBytes * (ciphertext_semiblocks - 1);
+  size_t pad_len = total_len - ptext_len;
 
   // Check that the padding length is valid.
-  if (pad_len >= kSemiblockBytes) {
-    *success = kHardenedBoolFalse;
-    return OTCRYPTO_OK;
-  }
+  // If invalid, mark bad and clamp pad_len to 0.
+  ct_boolw_t valid_pad = ct_sltuw(pad_len, kSemiblockBytes);
+  is_bad |= ~valid_pad;
+  pad_len = ct_cmovw(valid_pad, pad_len, 0);
+  ptext_len = ct_cmovw(valid_pad, ptext_len, total_len);
 
-  // Check that the padding bytes are zero. Note: this should happen only after
-  // the prefix check. Otherwise it could expose a padding oracle, because
-  // memcmp is not constant-time.
-  if (pad_len != 0) {
-    uint8_t exp_pad[pad_len];
-    memset(exp_pad, 0, pad_len);
-    unsigned char *pad_start = ((unsigned char *)r) + plaintext_len;
-    if (memcmp(pad_start, exp_pad, pad_len) != 0) {
-      *success = kHardenedBoolFalse;
-      return OTCRYPTO_OK;
-    }
+  // Check that the padding bytes are zero.
+  unsigned char *tail = ((unsigned char *)r) + total_len - kSemiblockBytes;
+  uint8_t bad_padding = 0;
+  for (size_t i = 0; i < kSemiblockBytes; i++) {
+    size_t threshold = kSemiblockBytes - pad_len;
+    ct_boolw_t not_padding = ct_sltuw(i, threshold);
+    uint8_t is_padding = (uint8_t)(~not_padding);
+    bad_padding |= tail[i] & is_padding;
+  }
+  is_bad |= bad_padding;
+
+  if (launderw(is_bad) != 0) {
+    *success = kHardenedBoolFalse;
+    *plaintext_len = 0;
+    hardened_memshred(r, ARRAYSIZE(r));
+    return aes_end(NULL);
   }
 
   // Copy the plaintext into the destination buffer.
-  size_t plaintext_words = ceil_div(plaintext_len, sizeof(uint32_t));
+  size_t plaintext_words = ceil_div(ptext_len, sizeof(uint32_t));
   HARDENED_TRY(hardened_memcpy(plaintext, r, plaintext_words));
+  hardened_memshred(r, ARRAYSIZE(r));
 
   // Return success.
   *success = kHardenedBoolTrue;
-  return OTCRYPTO_OK;
+  *plaintext_len = ptext_len;
+  return aes_end(NULL);
 }

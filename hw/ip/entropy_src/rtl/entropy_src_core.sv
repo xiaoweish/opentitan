@@ -11,7 +11,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   parameter int RngBusBitSelWidth     = 2,
   parameter int HealthTestWindowWidth = 18,
   parameter int EsFifoDepth           = 3,
-  parameter int DistrFifoDepth        = 2,
+  parameter int DistrFifoDepth        = 3,
   parameter int BucketHtDataWidth     = 4,
   parameter int NumBucketHtInst       = prim_util_pkg::ceil_div(RngBusWidth, BucketHtDataWidth)
 ) (
@@ -20,10 +20,6 @@ module entropy_src_core import entropy_src_pkg::*; #(
 
   input  entropy_src_reg_pkg::entropy_src_reg2hw_t reg2hw,
   output entropy_src_reg_pkg::entropy_src_hw2reg_t hw2reg,
-
-  // Efuse Interface
-  input prim_mubi_pkg::mubi8_t otp_en_entropy_src_fw_read_i,
-  input prim_mubi_pkg::mubi8_t otp_en_entropy_src_fw_over_i,
 
   // RNG Interface
   output logic rng_fips_o,
@@ -81,7 +77,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   localparam int PipelineDepthW =
       prim_util_pkg::vbits(1 + DistrFifoDepth + PreCondWidth / PostHTWidth + 1);
   localparam int Clog2ObserveFifoDepth = $clog2(ObserveFifoDepth);
-  localparam int EsEnableCopies = 20;
+  localparam int EsEnableCopies = 15;
   localparam int EsEnPulseCopies = 1;
   localparam int unsigned NumSwReadsSeed = SeedLen / FullRegWidth;
   localparam int unsigned LastSwRead = NumSwReadsSeed - 1;
@@ -186,6 +182,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   logic                   any_fail_pulse;
   logic                   main_stage_push;
   logic                   main_stage_push_raw;
+  logic                   bypass_flush;
   logic                   bypass_stage_pop;
   logic                   boot_phase_done;
   logic [HalfRegWidth-1:0] any_fail_count;
@@ -213,6 +210,9 @@ module entropy_src_core import entropy_src_pkg::*; #(
   logic                     es_route_to_sw;
   logic                     es_bypass_to_sw;
   logic                     es_bypass_mode;
+  logic                     esfinal_fifo_clear_while_disabled_pfe;
+  logic                     esfinal_fifo_clear_while_disabled_pfa;
+  logic                     esfinal_fifo_clear_while_disabled;
   logic                     alert_cntr_clr_ok;
   logic                     threshold_scope;
   logic                     threshold_scope_pfe;
@@ -265,6 +265,16 @@ module entropy_src_core import entropy_src_pkg::*; #(
   logic                     adaptp_lo_fails_cntr_err;
   logic                     adaptp_hi_alert_cntr_err;
   logic                     adaptp_lo_alert_cntr_err;
+
+  logic   [HalfRegWidth-1:0] adaptps_threshold;
+  logic   [HalfRegWidth-1:0] adaptps_threshold_oneway;
+  logic                      adaptps_threshold_wr;
+  logic   [HalfRegWidth-1:0] adaptps_event_cnt;
+  logic   [FullRegWidth-1:0] adaptps_total_fails;
+  logic [EighthRegWidth-1:0] adaptps_fail_count;
+  logic                      adaptps_fail_pulse;
+  logic                      adaptps_fails_cntr_err;
+  logic                      adaptps_alert_cntr_err;
 
   logic [HalfRegWidth-1:0] bucket_threshold;
   logic [HalfRegWidth-1:0] bucket_threshold_oneway;
@@ -417,14 +427,13 @@ module entropy_src_core import entropy_src_pkg::*; #(
   logic                    repcnt_cntr_err;
   logic                    repcnts_cntr_err;
   logic                    adaptp_cntr_err;
+  logic                    adaptps_cntr_err;
   logic [NumBucketHtInst-1:0] bucket_cntr_err;
   logic                    markov_cntr_err;
   logic                    es_cntr_err;
   logic                    es_cntr_err_sum;
   logic                    sha3_state_error_sum;
   logic                    sha3_rst_storage_err_sum;
-  logic                    efuse_es_sw_reg_en;
-  logic                    efuse_es_sw_ov_en;
 
   logic                    sha3_state_error;
   logic                    sha3_count_error;
@@ -447,9 +456,6 @@ module entropy_src_core import entropy_src_pkg::*; #(
   logic                    unused_fw_ov_rd_data;
   logic                    unused_sfifo_esrng_not_full;
   logic                    unused_sfifo_esfinal_not_full;
-
-  prim_mubi_pkg::mubi8_t en_entropy_src_fw_read;
-  prim_mubi_pkg::mubi8_t en_entropy_src_fw_over;
 
   mubi4_t mubi_es_enable;
   mubi4_t mubi_module_en_pulse;
@@ -771,28 +777,12 @@ module entropy_src_core import entropy_src_pkg::*; #(
   );
 
   // firmware override controls
-  assign fw_ov_mode = efuse_es_sw_ov_en && fw_ov_mode_pfe;
+  assign fw_ov_mode = fw_ov_mode_pfe;
   assign fw_ov_mode_entropy_insert = fw_ov_mode && fw_ov_entropy_insert_pfe;
   assign fw_ov_fifo_rd_pulse = reg2hw.fw_ov_rd_data.re;
   assign hw2reg.fw_ov_rd_data.d = sfifo_observe_rdata;
   assign fw_ov_fifo_wr_pulse = reg2hw.fw_ov_wr_data.qe;
   assign fw_ov_wr_data = reg2hw.fw_ov_wr_data.q;
-
-  assign efuse_es_sw_ov_en = prim_mubi_pkg::mubi8_test_true_strict(en_entropy_src_fw_over);
-
-  prim_mubi8_sync #(
-    .NumCopies(1),
-    .AsyncOn(1) // must be set to one, see note below
-  ) u_prim_mubi8_sync_es_fw_over (
-    .clk_i,
-    .rst_ni,
-    .mubi_i(otp_en_entropy_src_fw_over_i),
-    .mubi_o({en_entropy_src_fw_over})
-  );
-
-  // note: the input to the above sync module is from the OTP block.
-  //       It is assumed that the source is in a different time domain,
-  //       and requires the AsyncOn parameter to be set.
 
   // rng_enable is being used in other clock domains. Need to latch the
   // signal.
@@ -873,7 +863,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
 
   // set the interrupt event when enabled
   assign event_es_entropy_valid =
-      sfifo_esfinal_not_empty && es_route_to_sw && es_data_reg_rd_en && es_enable_fo[2];
+      sfifo_esfinal_not_empty && es_route_to_sw && es_data_reg_rd_en;
 
 
   // Collect all internal FIFO errors.
@@ -892,7 +882,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
                             sha3_state_error_sum;
 
   // set the interrupt sources
-  assign event_es_fatal_err = (es_enable_fo[3] &&
+  assign event_es_fatal_err = (es_enable_fo[2] &&
                                  (sfifo_esrng_err_sum   ||
                                   sfifo_distr_err_sum   ||
                                   sfifo_observe_err_sum ||
@@ -1019,7 +1009,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign hw2reg.debug_status.sha3_err.d = sha3_err_q;
 
   assign sha3_err_d =
-         es_enable_fo[4] ? 1'b0 :
+         es_enable_fo[3] ? 1'b0 :
          {|sha3_err} ? 1'b1 :
          sha3_err_q;
 
@@ -1065,7 +1055,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   // fifo controls
   // We can't handle any backpressure at this point. Unless the ENTROPY_SRC block is turned off,
   // the input coming from the noise source / RNG needs to be accepted without dropping samples.
-  assign sfifo_esrng_push = es_enable_fo[5] && es_delayed_enable && entropy_src_rng_valid_i &&
+  assign sfifo_esrng_push = es_enable_fo[4] && es_delayed_enable && entropy_src_rng_valid_i &&
                             rng_enable_q;
 
   assign sfifo_esrng_clr   = ~es_delayed_enable;
@@ -1205,6 +1195,27 @@ module entropy_src_core import entropy_src_pkg::*; #(
     .event_i             (adaptp_lo_threshold_wr),
     .value_i             (adaptp_lo_threshold),
     .value_o             (adaptp_lo_threshold_oneway)
+  );
+
+  //------------------------------
+  // adaptps one-way thresholds
+  //------------------------------
+  assign adaptps_threshold = reg2hw.adaptps_threshold.q;
+  assign adaptps_threshold_wr = reg2hw.adaptps_threshold.qe;
+  assign hw2reg.adaptps_threshold.d = adaptps_threshold_oneway;
+
+  entropy_src_watermark_reg #(
+    .RegWidth(HalfRegWidth),
+    .ResVal({HalfRegWidth{1'b1}})
+  ) u_entropy_src_watermark_reg_adaptps_thresh (
+    .clk_i               (clk_i),
+    .rst_ni              (rst_ni),
+    .high_i              (1'b0),
+    .clear_i             (1'b0),
+    .oneway_i            (threshold_oneway_pfe),
+    .event_i             (adaptps_threshold_wr),
+    .value_i             (adaptps_threshold),
+    .value_o             (adaptps_threshold_oneway)
   );
 
   //------------------------------
@@ -1353,6 +1364,30 @@ module entropy_src_core import entropy_src_pkg::*; #(
   );
 
   // SEC_CM: CONFIG.MUBI
+  mubi4_t mubi_esfinal_fifo_clear_while_disabled;
+  mubi4_t [1:0] mubi_esfinal_fifo_clear_while_disabled_fanout;
+  assign mubi_esfinal_fifo_clear_while_disabled =
+      mubi4_t'(reg2hw.entropy_control.esfinal_fifo_clear_while_disabled.q);
+  assign esfinal_fifo_clear_while_disabled_pfe =
+      mubi4_test_true_loose(mubi_esfinal_fifo_clear_while_disabled_fanout[0]);
+  assign esfinal_fifo_clear_while_disabled_pfa =
+      mubi4_test_invalid(mubi_esfinal_fifo_clear_while_disabled_fanout[1]);
+  assign hw2reg.recov_alert_sts.esfinal_fifo_clear_while_disabled_field_alert.de =
+      esfinal_fifo_clear_while_disabled_pfa;
+  assign hw2reg.recov_alert_sts.esfinal_fifo_clear_while_disabled_field_alert.d =
+      esfinal_fifo_clear_while_disabled_pfa;
+
+  prim_mubi4_sync #(
+    .NumCopies(2),
+    .AsyncOn(0)
+  ) u_prim_mubi4_sync_esfinal_fifo_clear_while_disabled (
+    .clk_i,
+    .rst_ni,
+    .mubi_i(mubi_esfinal_fifo_clear_while_disabled),
+    .mubi_o(mubi_esfinal_fifo_clear_while_disabled_fanout)
+  );
+
+  // SEC_CM: CONFIG.MUBI
   mubi4_t mubi_thresh_scope;
   assign mubi_thresh_scope = mubi4_t'(reg2hw.conf.threshold_scope.q);
   assign threshold_scope_pfe = mubi4_test_true_strict(mubi_thresh_scope);
@@ -1363,6 +1398,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign es_route_to_sw = es_route_pfe;
   assign es_bypass_to_sw = es_type_pfe;
   assign threshold_scope = threshold_scope_pfe;
+  assign esfinal_fifo_clear_while_disabled = esfinal_fifo_clear_while_disabled_pfe;
 
   // The es_bypass_mode signal determines whether the conditioner is bypassed or not.
   // The conditioner can be bypassed by either disabling fips_enable_pfe or by enabling
@@ -1442,6 +1478,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
           repcnt_cntr_err ||
           repcnts_cntr_err ||
           adaptp_cntr_err ||
+          adaptps_cntr_err ||
           (|bucket_cntr_err) ||
           markov_cntr_err ||
           repcnt_fails_cntr_err ||
@@ -1452,6 +1489,8 @@ module entropy_src_core import entropy_src_pkg::*; #(
           adaptp_lo_fails_cntr_err ||
           adaptp_hi_alert_cntr_err ||
           adaptp_lo_alert_cntr_err ||
+          adaptps_fails_cntr_err ||
+          adaptps_alert_cntr_err ||
           bucket_fails_cntr_err ||
           bucket_alert_cntr_err ||
           markov_hi_fails_cntr_err ||
@@ -1467,7 +1506,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
           sha3_count_error);
 
   //--------------------------------------------
-  // repetitive count test
+  // Repetition Count Test
   //--------------------------------------------
 
   // SEC_CM: RNG.BKGN_CHK
@@ -1506,7 +1545,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign hw2reg.repcnt_total_fails.d = repcnt_total_fails;
 
   //--------------------------------------------
-  // repetitive count symbol test
+  // Repetition Count Symbol Test
   //--------------------------------------------
 
   // SEC_CM: RNG.BKGN_CHK
@@ -1599,6 +1638,42 @@ module entropy_src_core import entropy_src_pkg::*; #(
   );
 
   assign hw2reg.adaptp_lo_total_fails.d = adaptp_lo_total_fails;
+
+  //--------------------------------------------
+  // Adaptive Proportion Symbol Test
+  //--------------------------------------------
+
+  // SEC_CM: RNG.BKGN_CHK
+  entropy_src_adaptps_ht #(
+    .RegWidth(HalfRegWidth),
+    .RngBusWidth(RngBusWidth)
+  ) u_entropy_src_adaptps_ht (
+    .clk_i              (clk_i),
+    .rst_ni             (rst_ni),
+    .entropy_bit_i      (health_test_esbus),
+    .entropy_bit_vld_i  (health_test_esbus_vld),
+    .clear_i            (health_test_clr),
+    .thresh_i           (adaptps_threshold_oneway),
+    .window_wrap_pulse_i(health_test_done_pulse),
+    .test_cnt_o         (adaptps_event_cnt),
+    .test_fail_pulse_o  (adaptps_fail_pulse),
+    .count_err_o        (adaptps_cntr_err)
+  );
+
+  // SEC_CM: CTR.REDUN
+  entropy_src_cntr_reg #(
+    .RegWidth(FullRegWidth)
+  ) u_entropy_src_cntr_reg_adaptps (
+    .clk_i  (clk_i),
+    .rst_ni (rst_ni),
+    .clear_i(health_test_clr),
+    .event_i(adaptps_fail_pulse),
+    .step_i (FullRegWidth'(1)),
+    .value_o(adaptps_total_fails),
+    .err_o  (adaptps_fails_cntr_err)
+  );
+
+  assign hw2reg.adaptps_total_fails.d = adaptps_total_fails;
 
   //--------------------------------------------
   // bucket test
@@ -1790,6 +1865,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
       REPCNTS_HI,
       ADAPTP_HI,
       ADAPTP_LO,
+      ADAPTPS_HI,
       BUCKET_HI,
       MARKOV_HI,
       MARKOV_LO,
@@ -1832,6 +1908,11 @@ module entropy_src_core import entropy_src_pkg::*; #(
         ht_watermark_high      = 1'b0;
         ht_watermark_event_pre = health_test_done_pulse;
         ht_watermark_cnt       = adaptp_lo_event_cnt;
+      end
+      ADAPTPS_HI: begin
+        ht_watermark_high      = 1'b1;
+        ht_watermark_event_pre = health_test_done_pulse;
+        ht_watermark_cnt       = adaptps_event_cnt;
       end
       BUCKET_HI: begin
         ht_watermark_high      = 1'b1;
@@ -1914,6 +1995,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
          repcnt_fail_pulse ||
          repcnts_fail_pulse ||
          adaptp_hi_fail_pulse || adaptp_lo_fail_pulse ||
+         adaptps_fail_pulse ||
          (|bucket_fail_pulse) ||
          markov_hi_fail_pulse || markov_lo_fail_pulse ||
          extht_hi_fail_pulse || extht_lo_fail_pulse;
@@ -1930,7 +2012,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
          // Eventually clear when disabling. Note, it may be possible that the last symbol tested
          // before disabling triggers a failure. We want to record this failure. Thus, the clearing
          // has the lowest priority and the delayed enable signal is used as well.
-         !(es_enable_fo[6] || es_delayed_enable) ? 1'b0 :
+         !(es_enable_fo[5] || es_delayed_enable) ? 1'b0 :
          ht_failed_q;
 
 
@@ -1972,11 +2054,13 @@ module entropy_src_core import entropy_src_pkg::*; #(
          entropy_data_reg_en_pfa ||
          threshold_scope_pfa ||
          rng_bit_enable_pfa ||
+         threshold_oneway_pfa ||
          fw_ov_mode_pfa ||
          fw_ov_entropy_insert_pfa ||
          fw_ov_sha3_start_pfa ||
          es_route_pfa ||
          es_type_pfa ||
+         esfinal_fifo_clear_while_disabled_pfa ||
          es_main_sm_alert ||
          es_bus_cmp_alert ||
          es_thresh_cfg_alert ||
@@ -2061,6 +2145,22 @@ module entropy_src_core import entropy_src_pkg::*; #(
   );
 
   assign hw2reg.alert_fail_counts.adaptp_lo_fail_count.d = adaptp_lo_fail_count;
+
+  // adaptps fail counter
+  // SEC_CM: CTR.REDUN
+  entropy_src_cntr_reg #(
+    .RegWidth(EighthRegWidth)
+  ) u_entropy_src_cntr_reg_adaptps_alert_fails (
+    .clk_i               (clk_i),
+    .rst_ni              (rst_ni),
+    .clear_i             (alert_cntrs_clr),
+    .event_i             (adaptps_fail_pulse),
+    .step_i              (EighthRegWidth'(1)),
+    .value_o             (adaptps_fail_count),
+    .err_o               (adaptps_alert_cntr_err)
+  );
+
+  assign hw2reg.alert_fail_counts.adaptps_fail_count.d = adaptps_fail_count;
 
   // bucket fail counter
   // SEC_CM: CTR.REDUN
@@ -2278,7 +2378,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   // Also, there is no association between SHA data and health test windows in FW_OV mode, so there
   // is no benefit in this mode to clearing the SHA FIFOs at the same time we clear the HT
   // statistics.
-  assign pfifo_postht_clr = fw_ov_mode_entropy_insert ? !es_enable_fo[7] : !es_delayed_enable;
+  assign pfifo_postht_clr = fw_ov_mode_entropy_insert ? !es_enable_fo[6] : !es_delayed_enable;
 
   // Pop whenever the distribution FIFO is not full. The distribution FIFO can be sized such that
   // it's never going to be full even under pessimistic operating conditions.
@@ -2321,7 +2421,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign sfifo_distr_push = pfifo_postht_not_empty;
   assign sfifo_distr_wdata = pfifo_postht_rdata;
 
-  assign sfifo_distr_clr = fw_ov_mode_entropy_insert ? !es_enable_fo[19] : !es_delayed_enable;
+  assign sfifo_distr_clr = fw_ov_mode_entropy_insert ? !es_enable_fo[7] : !es_delayed_enable;
 
   // In firmware override mode with extract & insert enabled, post-health test entropy bits can
   // only move into the observe FIFO. Once the observe FIFO is full, post-health test entropy is
@@ -2607,6 +2707,11 @@ module entropy_src_core import entropy_src_pkg::*; #(
     .run_i      (1'b0             ), // For software application
     .done_i     (sha3_done        ),
 
+    .stop_i       (1'b0),
+    .continue_i   (1'b0),
+    .stopped_o    (),
+    .stop_error_o (),
+
     // LC escalation
     .lc_escalate_en_i (lc_ctrl_pkg::Off),
 
@@ -2619,6 +2724,12 @@ module entropy_src_core import entropy_src_pkg::*; #(
 
     .state_valid_o (sha3_state_vld),
     .state_o       (sha3_state),
+
+    // State write - not used, no context save and restore support
+    .state_we_i          ('0),
+    .state_waddr_i       ('0),
+    .state_wdata_i       ('0),
+    .state_clear_i       (prim_mubi_pkg::MuBi4False),
 
     // REQ/ACK interface to avoid power spikes
     .run_req_o(sha3_block_busy),
@@ -2725,7 +2836,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   // stale.
   //
   // If the SHA processing were instantaneous, stale seeds would be discarded
-  // when the esfinal fifo was cleard on diable.  Though since processing
+  // when the esfinal fifo was cleared on disable.  Though since processing
   // can push through a disable pulse, stale seeds need to be identified,
   // and held back from the esfinal FIFO.
   //
@@ -2739,6 +2850,11 @@ module entropy_src_core import entropy_src_pkg::*; #(
                         main_stage_push_raw ? 1'b0 :
                         sha3_flush_q;
 
+  // If the module is disabled while running in boot-time/bypass mode and while finishing the
+  // initial seed, the main SM may signal a push to the esfinal FIFO while the preceeding bypass
+  // FIFO is being cleared. In this case, the initial seed is not pushed into the esfinal FIFO.
+  assign bypass_flush = es_bypass_mode & pfifo_bypass_clr;
+
   // If the user incorrectly disables the fw_ov SHA3 processing while
   // data is in the pipeline, it can potentially scramble two outputs.
   // Thus in addition to triggering a recoverable alert, we mark the
@@ -2751,7 +2867,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign fw_ov_corrupted = (|fw_ov_corrupted_q) & !es_bypass_mode;
 
 
-  assign main_stage_push = main_stage_push_raw & !sha3_flush_q & !fw_ov_corrupted;
+  assign main_stage_push = main_stage_push_raw & ~sha3_flush_q & ~bypass_flush & ~fw_ov_corrupted;
 
   // Use the delayed enable signal to keep the Main SM enabled while Data is in flight, and
   // to make sure it receives a delayed disable pulse after finishing any final SHA processing
@@ -2806,7 +2922,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
          fw_ov_mode_entropy_insert && es_bypass_mode ? pfifo_bypass_not_empty :
          main_stage_push;
 
-  assign sfifo_esfinal_clr  = !es_enable_fo[14];
+  assign sfifo_esfinal_clr = esfinal_fifo_clear_while_disabled && !es_enable_fo[14];
   assign sfifo_esfinal_wdata = {fips_compliance,final_es_data};
   assign sfifo_esfinal_pop = es_route_to_sw ? swread_done : es_hw_if_fifo_pop;
   assign {esfinal_fips_flag,esfinal_data} = sfifo_esfinal_rdata;
@@ -2830,10 +2946,10 @@ module entropy_src_core import entropy_src_pkg::*; #(
   entropy_src_ack_sm u_entropy_src_ack_sm (
     .clk_i            (clk_i),
     .rst_ni           (rst_ni),
-    .enable_i         (es_enable_fo[15]),
     .req_i            (es_hw_if_req),
     .ack_o            (es_hw_if_ack),
-    .fifo_not_empty_i (sfifo_esfinal_not_empty && !es_route_to_sw),
+    .fifo_not_empty_i (sfifo_esfinal_not_empty && !es_route_to_sw &&
+                       !sfifo_esfinal_clr),
     .local_escalate_i (fatal_loc_events),
     .fifo_pop_o       (es_hw_if_fifo_pop),
     .ack_sm_err_o     (es_ack_sm_err)
@@ -2854,7 +2970,6 @@ module entropy_src_core import entropy_src_pkg::*; #(
   assign es_rdata_capt_d = es_rdata_capt_vld ? sfifo_esfinal_rdata[63:0] : es_rdata_capt_q;
 
   assign es_rdata_capt_vld_d =
-         !es_enable_fo[16] ? 1'b0 :
          es_rdata_capt_vld ? 1'b1 :
          es_rdata_capt_vld_q;
 
@@ -2867,35 +2982,22 @@ module entropy_src_core import entropy_src_pkg::*; #(
   // software es read path via ENTROPY_DATA register
   //----------------------------------------------------
 
-  // Sync and evaluate the OTP input.
-  prim_mubi8_sync #(
-    .NumCopies(1),
-    .AsyncOn(1)
-  ) u_prim_mubi8_sync_es_fw_read (
-    .clk_i,
-    .rst_ni,
-    .mubi_i(otp_en_entropy_src_fw_read_i),
-    .mubi_o({en_entropy_src_fw_read})
-  );
-  assign efuse_es_sw_reg_en = prim_mubi_pkg::mubi8_test_true_strict(en_entropy_src_fw_read);
-
   // Is the ENTROPY_DATA register readable?
-  assign es_data_reg_rd_en = es_enable_fo[17] && efuse_es_sw_reg_en && entropy_data_reg_en_pfe;
+  assign es_data_reg_rd_en = entropy_data_reg_en_pfe;
 
   // Interface the esfinal FIFO and cut its 384-bit output into 32-bit chunks for software.
   // We're done after the last read.
   assign swread_done = reg2hw.entropy_data.re && (swread_idx_q == LastSwRead[SwReadIdxWidth-1:0]);
 
   // Increment the index counter upon reads from software.
-  assign swread_idx_incr = reg2hw.entropy_data.re;
+  assign swread_idx_incr = reg2hw.entropy_data.re && sfifo_esfinal_not_empty;
 
   // Unless the ENTROPY_DATA CSR is readable, keep clearing the index counter. Clear the counter
-  // after a full seed has been read.
-  assign swread_idx_clr = !es_data_reg_rd_en || swread_done;
+  // after a full seed has been read, or when the FIFO is cleared.
+  assign swread_idx_clr = !es_data_reg_rd_en || swread_done || sfifo_esfinal_clr;
 
   // Index counter
-  assign swread_idx_d = !es_enable_fo[18] ? '0                  :
-                        swread_idx_clr    ? '0                  :
+  assign swread_idx_d = swread_idx_clr    ? '0                  :
                         swread_idx_incr   ? swread_idx_q + 1'b1 : swread_idx_q;
   always_ff @(posedge clk_i or negedge rst_ni) begin : swread_idx_reg
     if (!rst_ni) begin
@@ -2910,8 +3012,8 @@ module entropy_src_core import entropy_src_pkg::*; #(
       esfinal_data[swread_idx_q * FullRegWidth +: FullRegWidth] : '0;
 
   // This primitive is used to place a size-only constraint on the buffers to act as a synthesis
-  // optimization barrier. This ensures ES_ROUTE and ENTROPY_DATA_REG_ENABLE together with the OTP
-  // input are taken into account in separately.
+  // optimization barrier. This ensures ES_ROUTE and ENTROPY_DATA_REG_ENABLE are taken into account
+  // in separately.
   prim_buf #(
     .Width(FullRegWidth)
   ) u_prim_buf_swread_data (
@@ -2970,7 +3072,7 @@ module entropy_src_core import entropy_src_pkg::*; #(
 
   // Count number of valid bits from RNG input (RngBusWidth wide) while Entropy Source is enabled.
   logic [63:0] rng_valid_bit_cnt_d, rng_valid_bit_cnt_q;
-  assign rng_valid_bit_cnt_d = entropy_src_rng_valid_i && es_enable_fo[5] &&
+  assign rng_valid_bit_cnt_d = entropy_src_rng_valid_i && es_enable_fo[4] &&
                                es_delayed_enable_q ?
                                rng_valid_bit_cnt_q + RngBusWidth :
                                rng_valid_bit_cnt_q;

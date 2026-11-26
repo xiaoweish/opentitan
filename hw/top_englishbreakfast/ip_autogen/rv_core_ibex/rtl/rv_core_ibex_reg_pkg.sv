@@ -16,7 +16,7 @@ package rv_core_ibex_reg_pkg;
   parameter int CfgAw = 8;
 
   // Number of registers for every interface
-  parameter int NumRegsCfg = 25;
+  parameter int NumRegsCfg = 26;
 
   // Alert indices
   typedef enum int {
@@ -111,6 +111,10 @@ package rv_core_ibex_reg_pkg;
   } rv_core_ibex_reg2hw_rnd_data_reg_t;
 
   typedef struct packed {
+    logic [3:0]  q;
+  } rv_core_ibex_reg2hw_mcounteren_writable_reg_t;
+
+  typedef struct packed {
     logic [3:0]  d;
     logic        de;
   } rv_core_ibex_hw2reg_sw_recov_err_reg_t;
@@ -158,34 +162,30 @@ package rv_core_ibex_reg_pkg;
     } rnd_data_valid;
   } rv_core_ibex_hw2reg_rnd_status_reg_t;
 
-  typedef struct packed {
-    logic [31:0] d;
-  } rv_core_ibex_hw2reg_fpga_info_reg_t;
-
   // Register -> HW type for cfg interface
   typedef struct packed {
-    rv_core_ibex_reg2hw_alert_test_reg_t alert_test; // [324:317]
-    rv_core_ibex_reg2hw_sw_recov_err_reg_t sw_recov_err; // [316:313]
-    rv_core_ibex_reg2hw_sw_fatal_err_reg_t sw_fatal_err; // [312:309]
-    rv_core_ibex_reg2hw_ibus_addr_en_mreg_t [1:0] ibus_addr_en; // [308:305]
-    rv_core_ibex_reg2hw_ibus_addr_matching_mreg_t [1:0] ibus_addr_matching; // [304:239]
-    rv_core_ibex_reg2hw_ibus_remap_addr_mreg_t [1:0] ibus_remap_addr; // [238:173]
-    rv_core_ibex_reg2hw_dbus_addr_en_mreg_t [1:0] dbus_addr_en; // [172:169]
-    rv_core_ibex_reg2hw_dbus_addr_matching_mreg_t [1:0] dbus_addr_matching; // [168:103]
-    rv_core_ibex_reg2hw_dbus_remap_addr_mreg_t [1:0] dbus_remap_addr; // [102:37]
-    rv_core_ibex_reg2hw_nmi_enable_reg_t nmi_enable; // [36:35]
-    rv_core_ibex_reg2hw_nmi_state_reg_t nmi_state; // [34:33]
-    rv_core_ibex_reg2hw_rnd_data_reg_t rnd_data; // [32:0]
+    rv_core_ibex_reg2hw_alert_test_reg_t alert_test; // [328:321]
+    rv_core_ibex_reg2hw_sw_recov_err_reg_t sw_recov_err; // [320:317]
+    rv_core_ibex_reg2hw_sw_fatal_err_reg_t sw_fatal_err; // [316:313]
+    rv_core_ibex_reg2hw_ibus_addr_en_mreg_t [1:0] ibus_addr_en; // [312:309]
+    rv_core_ibex_reg2hw_ibus_addr_matching_mreg_t [1:0] ibus_addr_matching; // [308:243]
+    rv_core_ibex_reg2hw_ibus_remap_addr_mreg_t [1:0] ibus_remap_addr; // [242:177]
+    rv_core_ibex_reg2hw_dbus_addr_en_mreg_t [1:0] dbus_addr_en; // [176:173]
+    rv_core_ibex_reg2hw_dbus_addr_matching_mreg_t [1:0] dbus_addr_matching; // [172:107]
+    rv_core_ibex_reg2hw_dbus_remap_addr_mreg_t [1:0] dbus_remap_addr; // [106:41]
+    rv_core_ibex_reg2hw_nmi_enable_reg_t nmi_enable; // [40:39]
+    rv_core_ibex_reg2hw_nmi_state_reg_t nmi_state; // [38:37]
+    rv_core_ibex_reg2hw_rnd_data_reg_t rnd_data; // [36:4]
+    rv_core_ibex_reg2hw_mcounteren_writable_reg_t mcounteren_writable; // [3:0]
   } rv_core_ibex_cfg_reg2hw_t;
 
   // HW -> register type for cfg interface
   typedef struct packed {
-    rv_core_ibex_hw2reg_sw_recov_err_reg_t sw_recov_err; // [82:78]
-    rv_core_ibex_hw2reg_nmi_state_reg_t nmi_state; // [77:74]
-    rv_core_ibex_hw2reg_err_status_reg_t err_status; // [73:66]
-    rv_core_ibex_hw2reg_rnd_data_reg_t rnd_data; // [65:34]
-    rv_core_ibex_hw2reg_rnd_status_reg_t rnd_status; // [33:32]
-    rv_core_ibex_hw2reg_fpga_info_reg_t fpga_info; // [31:0]
+    rv_core_ibex_hw2reg_sw_recov_err_reg_t sw_recov_err; // [50:46]
+    rv_core_ibex_hw2reg_nmi_state_reg_t nmi_state; // [45:42]
+    rv_core_ibex_hw2reg_err_status_reg_t err_status; // [41:34]
+    rv_core_ibex_hw2reg_rnd_data_reg_t rnd_data; // [33:2]
+    rv_core_ibex_hw2reg_rnd_status_reg_t rnd_status; // [1:0]
   } rv_core_ibex_cfg_hw2reg_t;
 
   // Register offsets for cfg interface
@@ -213,21 +213,21 @@ package rv_core_ibex_reg_pkg;
   parameter logic [CfgAw-1:0] RV_CORE_IBEX_ERR_STATUS_OFFSET = 8'h 54;
   parameter logic [CfgAw-1:0] RV_CORE_IBEX_RND_DATA_OFFSET = 8'h 58;
   parameter logic [CfgAw-1:0] RV_CORE_IBEX_RND_STATUS_OFFSET = 8'h 5c;
-  parameter logic [CfgAw-1:0] RV_CORE_IBEX_FPGA_INFO_OFFSET = 8'h 60;
+  parameter logic [CfgAw-1:0] RV_CORE_IBEX_MCOUNTEREN_WRITABLE_REGWEN_OFFSET = 8'h 60;
+  parameter logic [CfgAw-1:0] RV_CORE_IBEX_MCOUNTEREN_WRITABLE_OFFSET = 8'h 64;
 
   // Reset values for hwext registers and their fields for cfg interface
-  parameter logic [3:0] RV_CORE_IBEX_ALERT_TEST_RESVAL = 4'h 0;
+  parameter logic [31:0] RV_CORE_IBEX_ALERT_TEST_RESVAL = 32'h 80000000;
   parameter logic [0:0] RV_CORE_IBEX_ALERT_TEST_FATAL_SW_ERR_RESVAL = 1'h 0;
   parameter logic [0:0] RV_CORE_IBEX_ALERT_TEST_RECOV_SW_ERR_RESVAL = 1'h 0;
   parameter logic [0:0] RV_CORE_IBEX_ALERT_TEST_FATAL_HW_ERR_RESVAL = 1'h 0;
   parameter logic [0:0] RV_CORE_IBEX_ALERT_TEST_RECOV_HW_ERR_RESVAL = 1'h 0;
+  parameter logic [0:0] RV_CORE_IBEX_ALERT_TEST_REGWEN_RESVAL = 1'h 1;
   parameter logic [31:0] RV_CORE_IBEX_RND_DATA_RESVAL = 32'h 0;
   parameter logic [31:0] RV_CORE_IBEX_RND_DATA_DATA_RESVAL = 32'h 0;
   parameter logic [1:0] RV_CORE_IBEX_RND_STATUS_RESVAL = 2'h 0;
   parameter logic [0:0] RV_CORE_IBEX_RND_STATUS_RND_DATA_VALID_RESVAL = 1'h 0;
   parameter logic [0:0] RV_CORE_IBEX_RND_STATUS_RND_DATA_FIPS_RESVAL = 1'h 0;
-  parameter logic [31:0] RV_CORE_IBEX_FPGA_INFO_RESVAL = 32'h 0;
-  parameter logic [31:0] RV_CORE_IBEX_FPGA_INFO_VAL_RESVAL = 32'h 0;
 
   // Window parameters for cfg interface
   parameter logic [CfgAw-1:0] RV_CORE_IBEX_DV_SIM_WINDOW_OFFSET = 8'h 80;
@@ -260,12 +260,13 @@ package rv_core_ibex_reg_pkg;
     RV_CORE_IBEX_ERR_STATUS,
     RV_CORE_IBEX_RND_DATA,
     RV_CORE_IBEX_RND_STATUS,
-    RV_CORE_IBEX_FPGA_INFO
+    RV_CORE_IBEX_MCOUNTEREN_WRITABLE_REGWEN,
+    RV_CORE_IBEX_MCOUNTEREN_WRITABLE
   } rv_core_ibex_cfg_id_e;
 
   // Register width information to check illegal writes for cfg interface
-  parameter logic [3:0] RV_CORE_IBEX_CFG_PERMIT [25] = '{
-    4'b 0001, // index[ 0] RV_CORE_IBEX_ALERT_TEST
+  parameter logic [3:0] RV_CORE_IBEX_CFG_PERMIT [26] = '{
+    4'b 1111, // index[ 0] RV_CORE_IBEX_ALERT_TEST
     4'b 0001, // index[ 1] RV_CORE_IBEX_SW_RECOV_ERR
     4'b 0001, // index[ 2] RV_CORE_IBEX_SW_FATAL_ERR
     4'b 0001, // index[ 3] RV_CORE_IBEX_IBUS_REGWEN_0
@@ -289,7 +290,8 @@ package rv_core_ibex_reg_pkg;
     4'b 0011, // index[21] RV_CORE_IBEX_ERR_STATUS
     4'b 1111, // index[22] RV_CORE_IBEX_RND_DATA
     4'b 0001, // index[23] RV_CORE_IBEX_RND_STATUS
-    4'b 1111  // index[24] RV_CORE_IBEX_FPGA_INFO
+    4'b 0001, // index[24] RV_CORE_IBEX_MCOUNTEREN_WRITABLE_REGWEN
+    4'b 0001  // index[25] RV_CORE_IBEX_MCOUNTEREN_WRITABLE
   };
 
 endpackage

@@ -26,8 +26,13 @@ typedef enum otcrypto_rsa_padding {
   kOtcryptoRsaPaddingPkcs = 0x94e,
   // Pads input data according to the PKCS#1-PSS scheme. The mask generation
   // function is MGF1 with the same hash function as the input message
-  // (supported SHA2 or SHA3 hash functions only).
+  // (supported SHA1 or SHA2 hash functions).
   kOtcryptoRsaPaddingPss = 0x6b1,
+  // No padding (raw modular exponentiation; requires `kOtcryptoKeyModeRsaRaw`
+  // and `kOtcryptoHashModeNull`). When `kOtcryptoHashModeNull` is used with
+  // RSA (`kOtcryptoRsaPaddingPkcs` or `kOtcryptoRsaPaddingNull`),
+  // `message_digest.len` is in bytes.
+  kOtcryptoRsaPaddingNull = 0x137,
 } otcrypto_rsa_padding_t;
 
 /**
@@ -72,9 +77,9 @@ enum {
    * to change. This is the length that the caller should set in
    * `keyblob_length` and allocate for the `keyblob` buffer in blinded keys.
    */
-  kOtcryptoRsa2048PrivateKeyblobBytes = 768,
-  kOtcryptoRsa3072PrivateKeyblobBytes = 1152,
-  kOtcryptoRsa4096PrivateKeyblobBytes = 1536,
+  kOtcryptoRsa2048PrivateKeyblobBytes = 772,
+  kOtcryptoRsa3072PrivateKeyblobBytes = 1156,
+  kOtcryptoRsa4096PrivateKeyblobBytes = 1540,
 };
 
 /**
@@ -95,11 +100,44 @@ enum {
  * @param size RSA size parameter.
  * @param[out] public_key Pointer to public key struct.
  * @param[out] private_key Pointer to blinded private key struct.
- * @return Result of the RSA key generation.
+ * @return Result of the RSA key generation. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if key configuration or keyblob
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_keygen(otcrypto_rsa_size_t size,
                                       otcrypto_unblinded_key_t *public_key,
                                       otcrypto_blinded_key_t *private_key);
+
+/**
+ * Checks whether a candidate prime is a probable RSA prime.
+ *
+ * Tests `prime_candidate` as-is on OTBN using the Fermat and Miller-Rabin
+ * primality tests (4 iterations). The candidate must have its lowest two bits
+ * set (`p = 3 mod 4`) and its most significant bit set.
+ *
+ * @param size RSA size parameter.
+ * @param prime_candidate Candidate prime buffer (half the modulus size).
+ * @param[out] prime_ok Whether the candidate passed the primality checks.
+ * @return Result of the prime check operation.
+ */
+otcrypto_status_t otcrypto_rsa_prime_check(
+    otcrypto_rsa_size_t size,
+    const otcrypto_const_word32_buf_t *prime_candidate,
+    hardened_bool_t *prime_ok);
+
+/**
+ * Computes the RSA public modulus `n = p * q` from two primes `p` and `q`.
+ *
+ * @param size RSA size parameter.
+ * @param prime_p First prime factor `p` (half the modulus size).
+ * @param prime_q Second prime factor `q` (half the modulus size).
+ * @param[out] modulus Output buffer for `n = p * q` (full modulus size).
+ * @return Result of the modulus computation.
+ */
+otcrypto_status_t otcrypto_rsa_create_n_from_primes(
+    otcrypto_rsa_size_t size, const otcrypto_const_word32_buf_t *prime_p,
+    const otcrypto_const_word32_buf_t *prime_q, otcrypto_word32_buf_t *modulus);
 
 /**
  * Constructs an RSA public key from the modulus and public exponent.
@@ -110,31 +148,41 @@ otcrypto_status_t otcrypto_rsa_keygen(otcrypto_rsa_size_t size,
  *
  * @param size RSA size parameter.
  * @param modulus RSA modulus (n).
- * @param exponent RSA public exponent (e).
  * @param[out] public_key Destination public key struct.
- * @return Result of the RSA key construction.
+ * @return Result of the RSA key construction. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments, key configuration, or
+ * buffer lengths are invalid, or `kOtcryptoStatusValueFatalError` if an
+ * internal hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_public_key_construct(
-    otcrypto_rsa_size_t size, otcrypto_const_word32_buf_t *modulus,
+    otcrypto_rsa_size_t size, const otcrypto_const_word32_buf_t *modulus,
     otcrypto_unblinded_key_t *public_key);
 
 /**
- * Constructs an RSA private key from the modulus and public/private exponents.
+ * Constructs an RSA private key from the modulus and private exponent.
  *
  * The caller should allocate space for the private key and set the `keyblob`,
- * `keyblob_length`, and `key_length` fields accordingly.
+ * `keyblob_length`, and `key_length` fields accordingly. The public exponent
+ * is implicitly fixed to e=2^16+1 (65537). The private exponent `d` MUST
+ * satisfy d = e^{-1} mod lambda(n) for this fixed e; passing a `d` computed
+ * against a different public exponent will produce incorrect signatures due
+ * to message blinding.
  *
  * @param size RSA size parameter.
  * @param modulus RSA modulus (n).
  * @param d_share0 First share of the RSA private exponent d.
  * @param d_share1 Second share of the RSA private exponent d.
- * @param[out] public_key Destination public key struct.
- * @return Result of the RSA key construction.
+ * @param[out] private_key Destination private key struct.
+ * @return Result of the RSA key construction. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments, key configuration, or
+ * buffer lengths are invalid, or `kOtcryptoStatusValueFatalError` if an
+ * internal hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_private_key_from_exponents(
-    otcrypto_rsa_size_t size, otcrypto_const_word32_buf_t *modulus,
-    otcrypto_const_word32_buf_t *d_share0,
-    otcrypto_const_word32_buf_t *d_share1, otcrypto_blinded_key_t *private_key);
+    otcrypto_rsa_size_t size, const otcrypto_const_word32_buf_t *modulus,
+    const otcrypto_const_word32_buf_t *d_share0,
+    const otcrypto_const_word32_buf_t *d_share1,
+    otcrypto_blinded_key_t *private_key);
 
 /**
  * Constructs an RSA keypair from the public key and one prime cofactor.
@@ -144,18 +192,28 @@ otcrypto_status_t otcrypto_rsa_private_key_from_exponents(
  * should allocate space for the public key and set the `key` and `key_length`
  * fields.
  *
+ * The public key returned from this function is recomputed assuming two
+ * distinct prime factors; we recommend that the caller compare it to the
+ * originally passed `modulus` value to ensure that everything went as
+ * expected. If the key is invalid in certain ways (such as `modulus` not being
+ * divisible by the cofactor), then the recomputed modulus will not match the
+ * original input.
+ *
  * @param size RSA size parameter.
  * @param modulus RSA modulus (n).
  * @param cofactor_share0 First share of the prime cofactor (p or q).
  * @param cofactor_share1 Second share of the prime cofactor (p or q).
  * @param[out] public_key Destination public key struct.
  * @param[out] private_key Destination private key struct.
- * @return Result of the RSA key construction.
+ * @return Result of the RSA key construction. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments, key configuration, or
+ * buffer lengths are invalid, or `kOtcryptoStatusValueFatalError` if an
+ * internal hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_keypair_from_cofactor(
-    otcrypto_rsa_size_t size, otcrypto_const_word32_buf_t *modulus,
-    otcrypto_const_word32_buf_t *cofactor_share0,
-    otcrypto_const_word32_buf_t *cofactor_share1,
+    otcrypto_rsa_size_t size, const otcrypto_const_word32_buf_t *modulus,
+    const otcrypto_const_word32_buf_t *cofactor_share0,
+    const otcrypto_const_word32_buf_t *cofactor_share1,
     otcrypto_unblinded_key_t *public_key, otcrypto_blinded_key_t *private_key);
 
 /**
@@ -164,13 +222,16 @@ otcrypto_status_t otcrypto_rsa_keypair_from_cofactor(
  * The caller should allocate space for the `signature` buffer
  * and set the length of expected output in the `len` field of
  * `signature`. If the user-set length and the output length does not
- * match, an error message will be returned.
+ * match, `kOtcryptoStatusValueBadArgs` will be returned.
  *
  * @param private_key Pointer to blinded private key struct.
  * @param message_digest Message digest to be signed (pre-hashed).
  * @param padding_mode Padding scheme to be used for the data.
  * @param[out] signature Pointer to the generated signature struct.
- * @return The result of the RSA signature generation.
+ * @return Result of the RSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_sign(const otcrypto_blinded_key_t *private_key,
                                     const otcrypto_hash_digest_t message_digest,
@@ -189,19 +250,74 @@ otcrypto_status_t otcrypto_rsa_sign(const otcrypto_blinded_key_t *private_key,
  * @param padding_mode Padding scheme to be used for the data.
  * @param signature Pointer to the input signature to be verified.
  * @param[out] verification_result Result of signature verification.
- * @return Result of the RSA verify operation.
+ * @return Result of the RSA verify operation. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments or buffer lengths are
+ * invalid, or `kOtcryptoStatusValueFatalError` if an internal hardware check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_verify(
     const otcrypto_unblinded_key_t *public_key,
     const otcrypto_hash_digest_t message_digest,
-    otcrypto_rsa_padding_t padding_mode, otcrypto_const_word32_buf_t *signature,
+    otcrypto_rsa_padding_t padding_mode,
+    const otcrypto_const_word32_buf_t *signature,
+    hardened_bool_t *verification_result);
+
+/**
+ * Computes and verifies the digital signature on the input message data by
+ * hashing first.
+ *
+ * The caller must ensure that `private_key` and `public_key` belong to the
+ * same RSA keypair. A signature verification failure (including from a
+ * mismatched keypair) is treated as a fault or pairwise consistency failure,
+ * which locks the cryptolib state and returns `kOtcryptoStatusValueFatalError`
+ * (or traps the CPU if checked via `HARDENED_TRY`). To verify that the keys
+ * share the same modulus `n` beforehand, compare the `num_words`
+ * (`public_key->key_length / sizeof(uint32_t)`) words at `public_key->key`
+ * against `&private_key->keyblob[2 * num_words]`.
+ *
+ * @param private_key Pointer to blinded private key struct.
+ * @param public_key Pointer to public key struct.
+ * @param ctx Streaming hash context (finalized and shredded by this function).
+ * @param padding_mode Padding scheme to be used for the data.
+ * @param[out] signature Pointer to the generated signature struct.
+ * @return The result of the RSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or signature
+ * verification check fails.
+ */
+OT_WARN_UNUSED_RESULT
+otcrypto_status_t otcrypto_rsa_hash_sign_verify_final(
+    const otcrypto_blinded_key_t *private_key,
+    const otcrypto_unblinded_key_t *public_key, otcrypto_hash_context_t *ctx,
+    otcrypto_rsa_padding_t padding_mode, otcrypto_word32_buf_t *signature);
+
+/**
+ * Finalizes a streaming hash context and verifies the authenticity of the input
+ * RSA signature.
+ *
+ * @param public_key Pointer to public key struct.
+ * @param ctx Streaming hash context (finalized and shredded by this function).
+ * @param padding_mode Padding scheme to be used for the data.
+ * @param signature Pointer to the input signature to be verified.
+ * @param[out] verification_result Result of signature verification.
+ * @return Result of the RSA verify operation. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments or buffer lengths are
+ * invalid, or `kOtcryptoStatusValueFatalError` if an internal hardware or
+ * integrity check fails.
+ */
+OT_WARN_UNUSED_RESULT
+otcrypto_status_t otcrypto_rsa_hash_verify_final(
+    const otcrypto_unblinded_key_t *public_key, otcrypto_hash_context_t *ctx,
+    otcrypto_rsa_padding_t padding_mode,
+    const otcrypto_const_word32_buf_t *signature,
     hardened_bool_t *verification_result);
 
 /**
  * Encrypts a message with RSA.
  *
  * The only padding scheme available is OAEP, where the hash function is a
- * member of the SHA-2 or SHA-3 family and the mask generation function is
+ * member of the SHA-1 or SHA-2 family and the mask generation function is
  * MGF1 with the same hash function.
  *
  * OAEP imposes strict limits on the length of the message (see IETF RFC 8017
@@ -221,23 +337,27 @@ otcrypto_status_t otcrypto_rsa_verify(
  * slower and more fragile than other encryption methods. Consult an expert
  * before using RSA encryption.
  *
- * @param private_key Pointer to public key struct.
+ * @param public_key Pointer to public key struct.
  * @param hash_mode Hash function to use for OAEP encoding.
  * @param message Message to encrypt.
  * @param label Label for OAEP encoding.
  * @param[out] ciphertext Buffer for the ciphertext.
- * @return The result of the RSA encryption operation.
+ * @return Result of the RSA encryption operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_encrypt(
     const otcrypto_unblinded_key_t *public_key,
-    const otcrypto_hash_mode_t hash_mode, otcrypto_const_byte_buf_t *message,
-    otcrypto_const_byte_buf_t *label, otcrypto_word32_buf_t *ciphertext);
+    const otcrypto_hash_mode_t hash_mode,
+    const otcrypto_const_byte_buf_t *message,
+    const otcrypto_const_byte_buf_t *label, otcrypto_word32_buf_t *ciphertext);
 
 /**
  * Decrypts a message with RSA.
  *
  * The only padding scheme available is OAEP, where the hash function is a
- * member of the SHA-2 or SHA-3 family and the mask generation function is
+ * member of the SHA-1 or SHA-2 family and the mask generation function is
  * MGF1 with the same hash function.
  *
  * The caller should allocate space for the `plaintext` buffer and set the
@@ -261,13 +381,149 @@ otcrypto_status_t otcrypto_rsa_encrypt(
  * @param label Label for OAEP encoding.
  * @param[out] plaintext Buffer for the decrypted message.
  * @param[out] plaintext_bytelen Recovered byte-length of plaintext.
- * @return Result of the RSA decryption operation.
+ * @return Result of the RSA decryption operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_decrypt(
     const otcrypto_blinded_key_t *private_key,
     const otcrypto_hash_mode_t hash_mode,
-    otcrypto_const_word32_buf_t *ciphertext, otcrypto_const_byte_buf_t *label,
-    otcrypto_byte_buf_t *plaintext, size_t *plaintext_bytelen);
+    const otcrypto_const_word32_buf_t *ciphertext,
+    const otcrypto_const_byte_buf_t *label, otcrypto_byte_buf_t *plaintext,
+    size_t *plaintext_bytelen);
+
+/**
+ * Computes the digital signature on the input message data using a custom
+ * public exponent `e`.
+ *
+ * Although RSA signature generation raises the padded message `M` to the
+ * secret exponent `d` stored in `private_key`, OTBN's constant-time `modexp`
+ * uses the Ebeid-Lambert inverse-free base-blinding technique:
+ *   M^d = ((M * R^e)^(d - 1)) * (M * R^(e - 1)) mod n
+ * which avoids inverting the random blinding factor `R` by relying on
+ * `R^(e*d - 1) = 1 mod n`. Consequently, `exponent` must be the odd public
+ * exponent `e >= 3` associated with `private_key` (i.e., `e * d = 1 mod
+ * lambda(n)`).
+ *
+ * Note that this primitive is to be used at the risk of the user of choosing
+ * safe public exponents:
+ * - For FIPS 186-5 compliance and general security, choose an odd public
+ *   exponent `e > 2^16` (typically `e = 65537 = 2^16 + 1`) that is coprime
+ *   to lambda(n). Small exponents (e.g., `e = 3` or `e = 17`) are not
+ *   FIPS-approved and can weaken security if padding or key generation is not
+ *   strictly enforced.
+ * - While this function retains the boolean-shared private exponent,
+ *   Ebeid-Lambert multiplicative message blinding, and OTBN instruction-count
+ *   check of `otcrypto_rsa_sign`, the blinding step computes `R^(e - 1) mod n`
+ *   using the 32-bit square-and-multiply-always loop (`modexp_32`) rather than
+ *   the dedicated 16-squaring chain used for F4 = 65537, and has not undergone
+ *   the same physical FI evaluation and penetration testing. Prefer
+ *   `otcrypto_rsa_sign` whenever `e = 65537`.
+ *
+ * @param private_key Pointer to blinded private key struct.
+ * @param exponent RSA public exponent (e) associated with `private_key`. Must
+ *                 be odd and >= 3.
+ * @param message_digest Message digest to be signed (pre-hashed).
+ * @param padding_mode Padding scheme to be used for the data.
+ * @param[out] signature Pointer to the generated signature struct.
+ * @return Result of the RSA signature generation.
+ */
+otcrypto_status_t otcrypto_rsa_sign_exp(
+    const otcrypto_blinded_key_t *private_key, uint32_t exponent,
+    const otcrypto_hash_digest_t message_digest,
+    otcrypto_rsa_padding_t padding_mode, otcrypto_word32_buf_t *signature);
+
+/**
+ * Verifies the authenticity of the input signature using a custom public
+ * exponent `e`.
+ *
+ * An "OK" status code does not mean that the signature passed verification;
+ * the caller must check both the returned status and `verification_result`
+ * before trusting the signature.
+ *
+ * Note that this primitive is to be used at the risk of the user of choosing
+ * safe public exponents (see `otcrypto_rsa_sign_exp` for exponent selection
+ * and FIPS 186-5 considerations). Prefer `otcrypto_rsa_verify` whenever
+ * `e = 65537`.
+ *
+ * @param public_key Pointer to public key struct.
+ * @param exponent RSA public exponent (e). Must be odd and >= 3.
+ * @param message_digest Message digest to be verified (pre-hashed).
+ * @param padding_mode Padding scheme to be used for the data.
+ * @param signature Pointer to the input signature to be verified.
+ * @param[out] verification_result Result of signature verification.
+ * @return Result of the RSA verify operation.
+ */
+otcrypto_status_t otcrypto_rsa_verify_exp(
+    const otcrypto_unblinded_key_t *public_key, uint32_t exponent,
+    const otcrypto_hash_digest_t message_digest,
+    otcrypto_rsa_padding_t padding_mode,
+    const otcrypto_const_word32_buf_t *signature,
+    hardened_bool_t *verification_result);
+
+/**
+ * Encrypts a message with RSA using a custom public exponent `e`.
+ *
+ * See `otcrypto_rsa_encrypt` for details on OAEP padding and buffer length
+ * requirements.
+ *
+ * Note that this primitive is to be used at the risk of the user of choosing
+ * safe public exponents (see `otcrypto_rsa_sign_exp` for exponent selection
+ * and FIPS 186-5 considerations). Prefer `otcrypto_rsa_encrypt` whenever
+ * `e = 65537`.
+ *
+ * @param public_key Pointer to public key struct.
+ * @param exponent RSA public exponent (e). Must be odd and >= 3.
+ * @param hash_mode Hash function to use for OAEP encoding.
+ * @param message Message to encrypt.
+ * @param label Label for OAEP encoding.
+ * @param[out] ciphertext Buffer for the ciphertext.
+ * @return Result of the RSA encryption operation.
+ */
+otcrypto_status_t otcrypto_rsa_encrypt_exp(
+    const otcrypto_unblinded_key_t *public_key, uint32_t exponent,
+    const otcrypto_hash_mode_t hash_mode,
+    const otcrypto_const_byte_buf_t *message,
+    const otcrypto_const_byte_buf_t *label, otcrypto_word32_buf_t *ciphertext);
+
+/**
+ * Decrypts a message with RSA using a custom public exponent `e`.
+ *
+ * Although RSA decryption raises the ciphertext `C` to the secret exponent `d`
+ * stored in `private_key`, OTBN's constant-time `modexp` uses the
+ * Ebeid-Lambert inverse-free base-blinding technique:
+ *   C^d = ((C * R^e)^(d - 1)) * (C * R^(e - 1)) mod n
+ * which avoids inverting the random blinding factor `R` by relying on
+ * `R^(e*d - 1) = 1 mod n`. Consequently, `exponent` must be the odd public
+ * exponent `e >= 3` associated with `private_key` (i.e., `e * d = 1 mod
+ * lambda(n)`).
+ *
+ * Note that this primitive is to be used at the risk of the user of choosing
+ * safe public exponents (see `otcrypto_rsa_sign_exp` for exponent selection
+ * and FI testing considerations). Prefer `otcrypto_rsa_decrypt` whenever
+ * `e = 65537`.
+ *
+ * See `otcrypto_rsa_decrypt` for details on OAEP padding and buffer length
+ * requirements.
+ *
+ * @param private_key Pointer to blinded private key struct.
+ * @param exponent RSA public exponent (e) associated with `private_key`. Must
+ *                 be odd and >= 3.
+ * @param hash_mode Hash function to use for OAEP encoding.
+ * @param ciphertext Ciphertext to decrypt.
+ * @param label Label for OAEP encoding.
+ * @param[out] plaintext Buffer for the decrypted message.
+ * @param[out] plaintext_bytelen Recovered byte-length of plaintext.
+ * @return Result of the RSA decryption operation.
+ */
+otcrypto_status_t otcrypto_rsa_decrypt_exp(
+    const otcrypto_blinded_key_t *private_key, uint32_t exponent,
+    const otcrypto_hash_mode_t hash_mode,
+    const otcrypto_const_word32_buf_t *ciphertext,
+    const otcrypto_const_byte_buf_t *label, otcrypto_byte_buf_t *plaintext,
+    size_t *plaintext_bytelen);
+
 /**
  * Starts the asynchronous RSA key generation function.
  *
@@ -275,7 +531,10 @@ otcrypto_status_t otcrypto_rsa_decrypt(
  * private key (d), RSA public key exponent (e) and modulus (n).
  *
  * @param size RSA size parameter.
- * @return Result of async RSA keygen start operation.
+ * @return Result of async RSA keygen start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if size is
+ * invalid, or `kOtcryptoStatusValueFatalError` if an internal hardware check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_keygen_async_start(otcrypto_rsa_size_t size);
 
@@ -287,7 +546,12 @@ otcrypto_status_t otcrypto_rsa_keygen_async_start(otcrypto_rsa_size_t size);
  *
  * @param[out] public_key Pointer to public key struct.
  * @param[out] private_key Pointer to blinded private key struct.
- * @return Result of asynchronous RSA keygen finalize operation.
+ * @return Result of asynchronous RSA keygen finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments, key
+ * configuration, or keyblob length are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_keygen_async_finalize(
     otcrypto_unblinded_key_t *public_key, otcrypto_blinded_key_t *private_key);
@@ -302,12 +566,15 @@ otcrypto_status_t otcrypto_rsa_keygen_async_finalize(
  * @param modulus RSA modulus (n).
  * @param cofactor_share0 First share of the prime cofactor (p or q).
  * @param cofactor_share1 Second share of the prime cofactor (p or q).
- * @return Result of the RSA key construction.
+ * @return Result of the RSA key construction. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if arguments or buffer lengths are
+ * invalid, or `kOtcryptoStatusValueFatalError` if an internal hardware or
+ * integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_keypair_from_cofactor_async_start(
-    otcrypto_rsa_size_t size, otcrypto_const_word32_buf_t *modulus,
-    otcrypto_const_word32_buf_t *cofactor_share0,
-    otcrypto_const_word32_buf_t *cofactor_share1);
+    otcrypto_rsa_size_t size, const otcrypto_const_word32_buf_t *modulus,
+    const otcrypto_const_word32_buf_t *cofactor_share0,
+    const otcrypto_const_word32_buf_t *cofactor_share1);
 
 /**
  * Finalizes constructing an RSA private key using a cofactor.
@@ -323,7 +590,11 @@ otcrypto_status_t otcrypto_rsa_keypair_from_cofactor_async_start(
  *
  * @param[out] public_key Destination public key struct.
  * @param[out] private_key Destination private key struct.
- * @return Result of the RSA key construction.
+ * @return Result of the RSA key construction. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueAsyncIncomplete` if OTBN is still
+ * processing, `kOtcryptoStatusValueBadArgs` if arguments, key configuration, or
+ * buffer lengths are invalid, or `kOtcryptoStatusValueFatalError` if an
+ * internal hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_keypair_from_cofactor_async_finalize(
     otcrypto_unblinded_key_t *public_key, otcrypto_blinded_key_t *private_key);
@@ -337,7 +608,11 @@ otcrypto_status_t otcrypto_rsa_keypair_from_cofactor_async_finalize(
  * @param private_key Pointer to blinded private key struct.
  * @param message_digest Message digest to be signed (pre-hashed).
  * @param padding_mode Padding scheme to be used for the data.
- * @return Result of async RSA sign start operation.
+ * @return Result of async RSA sign start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_sign_async_start(
     const otcrypto_blinded_key_t *private_key,
@@ -350,7 +625,11 @@ otcrypto_status_t otcrypto_rsa_sign_async_start(
  * See `otcrypto_rsa_sign` for details on the requirements for `signature`.
  *
  * @param[out] signature Pointer to generated signature struct.
- * @return Result of async RSA sign finalize operation.
+ * @return Result of async RSA sign finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if signature buffer
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_sign_async_finalize(
     otcrypto_word32_buf_t *signature);
@@ -363,11 +642,14 @@ otcrypto_status_t otcrypto_rsa_sign_async_finalize(
  *
  * @param public_key Pointer to public key struct.
  * @param signature Pointer to the input signature to be verified.
- * @return Result of async RSA verify start operation.
+ * @return Result of async RSA verify start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware or integrity check fails.
  */
 otcrypto_status_t otcrypto_rsa_verify_async_start(
     const otcrypto_unblinded_key_t *public_key,
-    otcrypto_const_word32_buf_t *signature);
+    const otcrypto_const_word32_buf_t *signature);
 
 /**
  * Finalizes the asynchronous signature verification function.
@@ -379,7 +661,11 @@ otcrypto_status_t otcrypto_rsa_verify_async_start(
  * @param message_digest Message digest to be verified (pre-hashed).
  * @param padding_mode Padding scheme to be used for the data.
  * @param[out] verification_result Result of signature verification.
- * @return Result of async RSA verify finalize operation.
+ * @return Result of async RSA verify finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments are
+ * invalid, or `kOtcryptoStatusValueFatalError` if an internal hardware check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_verify_async_finalize(
     const otcrypto_hash_digest_t message_digest,
@@ -391,16 +677,20 @@ otcrypto_status_t otcrypto_rsa_verify_async_finalize(
  * See `otcrypto_rsa_encrypt` for details on the length requirements for
  * `message`.
  *
- * @param private_key Pointer to public key struct.
+ * @param public_key Pointer to public key struct.
  * @param hash_mode Hash function to use for OAEP encoding.
  * @param message Message to encrypt.
  * @param label Label for OAEP encoding.
- * @return The result of the RSA encryption start operation.
+ * @return Result of the RSA encryption start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_encrypt_async_start(
     const otcrypto_unblinded_key_t *public_key,
-    const otcrypto_hash_mode_t hash_mode, otcrypto_const_byte_buf_t *message,
-    otcrypto_const_byte_buf_t *label);
+    const otcrypto_hash_mode_t hash_mode,
+    const otcrypto_const_byte_buf_t *message,
+    const otcrypto_const_byte_buf_t *label);
 
 /**
  * Finalizes the asynchronous encryption function.
@@ -411,7 +701,11 @@ otcrypto_status_t otcrypto_rsa_encrypt_async_start(
  * data.
  *
  * @param[out] ciphertext Buffer for the ciphertext.
- * @return The result of the RSA encryption operation.
+ * @return Result of the RSA encryption finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if ciphertext buffer
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_encrypt_async_finalize(
     otcrypto_word32_buf_t *ciphertext);
@@ -424,11 +718,15 @@ otcrypto_status_t otcrypto_rsa_encrypt_async_finalize(
  *
  * @param private_key Pointer to blinded private key struct.
  * @param ciphertext Ciphertext to decrypt.
- * @return Result of the RSA decryption start operation.
+ * @return Result of the RSA decryption start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 otcrypto_status_t otcrypto_rsa_decrypt_async_start(
     const otcrypto_blinded_key_t *private_key,
-    otcrypto_const_word32_buf_t *ciphertext);
+    const otcrypto_const_word32_buf_t *ciphertext);
 
 /**
  * Finalizes the asynchronous decryption function.
@@ -440,11 +738,16 @@ otcrypto_status_t otcrypto_rsa_decrypt_async_start(
  * @param label Label for OAEP encoding.
  * @param[out] plaintext Buffer for the decrypted message.
  * @param[out] plaintext_bytelen Recovered byte-length of plaintext.
- * @return Result of the RSA decryption finalize operation.
+ * @return Result of the RSA decryption finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if plaintext buffer
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware check fails.
  */
 otcrypto_status_t otcrypto_rsa_decrypt_async_finalize(
-    const otcrypto_hash_mode_t hash_mode, otcrypto_const_byte_buf_t *label,
-    otcrypto_byte_buf_t *plaintext, size_t *plaintext_bytelen);
+    const otcrypto_hash_mode_t hash_mode,
+    const otcrypto_const_byte_buf_t *label, otcrypto_byte_buf_t *plaintext,
+    size_t *plaintext_bytelen);
 
 #ifdef __cplusplus
 }  // extern "C"

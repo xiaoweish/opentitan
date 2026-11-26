@@ -1,7 +1,11 @@
 ## Copyright lowRISC contributors (OpenTitan project).
 ## Licensed under the Apache License, Version 2.0, see LICENSE for details.
 ## SPDX-License-Identifier: Apache-2.0
-<% from topgen.lib import Name %>\
+<%
+from ipgen.clkmgr_gen import get_sw_clk_keys
+from topgen.lib import Name
+sw_clk_keys = get_sw_clk_keys(typed_clocks)
+%>\
 # CLKMGR DV document
 
 ${"##"} Goals
@@ -56,9 +60,9 @@ All common types and methods defined at the package level can be found in
   typedef virtual clkmgr_if clkmgr_vif;
   typedef virtual clk_rst_if clk_rst_vif;
   typedef enum int {
-% for clk in [v for v in typed_clocks['sw_clks'].values()]:
+% for clk_name in typed_clocks['sw_clks']:
 <% sep = "" if loop.last else "," %>\
-    Peri${Name.to_camel_case(clk['src_name'])}${sep}
+    Peri${Name.to_camel_case(sw_clk_keys[clk_name])}${sep}
 % endfor
   } peri_e;
   typedef enum int {TransAes, TransHmac, TransKmac, TransOtbn} trans_e;
@@ -70,7 +74,7 @@ CLKMGR testbench instantiates (already handled in CIP base env) [tl_agent](../..
 ${"###"} UVM RAL Model
 The CLKMGR RAL model is created with the [`ralgen`](../../../../dv/tools/ralgen/README.md) FuseSoC generator script automatically when the simulation is at the build stage.
 
-It can be created manually by invoking [`regtool`](../../../../../util/reggen/doc/setup_and_use.md):
+It can be created manually by invoking [`regtool`](../../../../../util/reggen/doc/setup_and_use.md).
 
 ${"##"} Stimulus strategy
 This module is rather simple: the stimulus is just the external pins and the CSR updates.
@@ -91,7 +95,7 @@ All test sequences are extended from `clkmgr_base_vseq`, and are described below
 
 ${"####"} clkmgr_peri_vseq
 
-The sequence `clkmgr_peri_vseq` randomizes the stimuli that drive the four peripheral clocks.
+The sequence `clkmgr_peri_vseq` randomizes the stimuli that drive the peripheral clocks (${len(typed_clocks['sw_clks'])} in total).
 These clocks are mutually independent so they are tested in parallel.
 They depend on
 * The `clk_enables` CSR, which has a dedicated enable for each peripheral clock
@@ -114,7 +118,7 @@ ${"####"} clkmgr_extclk_vseq
 The sequence `clkmgr_extclk_vseq` randomizes the stimuli that drive the external clock selection.
 The selection is controlled by software if the `extclk_ctrl.sel` CSR is `prim_mubi_pkg::MuBi4True`, provided the `lc_hw_debug_en_i` input is also set to `lc_ctrl_pkg::On`.
 Alternatively, the external clock is selected by the life cycle controller if the `lc_ctrl_byp_req_i` input is `lc_ctrl_pkg::On`.
-When the external clock is selected and `scanmode_i` is not set to `prim_mubi_pkg::MuBi4True`, the clock dividers for the clk_io_div2 and clk_io_div4 output clocks are stepped down:
+When the external clock is selected and `scanmode_i` is not set to `prim_mubi_pkg::MuBi4True`, the clock divider${'s' if len(derived_clks) > 1 else ''} for the ${' and '.join('clk_' + n for n in derived_clks)} output clock${'s are' if len(derived_clks) > 1 else ' is'} stepped down:
 * If `lc_ctrl_byp_req_i` is on, or
 * If `extclk_ctrl.hi_speed_sel` CSR is `prim_mubi_pkg::MuBi4True`, when the selection is enabled by software.
 
@@ -176,24 +180,28 @@ ${"###"} Assertions
 * Pwrmgr enable-status assertions: Interface `clkmgr_pwrmgr_sva_if` contains concurrent SVA that checks that edges of the various ip_clk_en are followed by corresponding edges of their clk_status.
   The clocks checked are `main`, `io`, and `usb`.
 * Gated clock assertions: Interface `clkmgr_gated_clock_sva_if` contains concurrent SVA that checks each gated clock is either running or stopped based on their control logic.
-  There is one assertion for each of the four peripheral clock and four hintable clocks.
+  There is one assertion for each peripheral clock (${len(typed_clocks['sw_clks'])} in total) and each hintable clock (${len(hint_names)} in total).
 * Transactional clock assertions: Interface `clkmgr_trans_sva_if` contains concurrent SVA that checks each transactional clock is either running or stopped based on their control logic.
-  There is one assertion for each of the four hintable clocks.
-* Clock divider assertions: Interface `clkmgr_div_sva_if` contains concurrent SVA that checks the `io_div2` and `io_div4` clocks are running at nominal frequency, or are divided by two each in response to the `extclk` logic.
+  There is one assertion for each hintable clock (${len(hint_names)} in total).
+% if derived_clks:
+* Clock divider assertions: Interface `clkmgr_div_sva_if` contains concurrent SVA that checks the ${' and '.join('`' + n + '`' for n in derived_clks)} clock${'s are' if len(derived_clks) > 1 else ' is'} running at nominal frequency, or ${'are divided by two each' if len(derived_clks) > 1 else 'is divided by two'} in response to the `extclk` logic.
+% else:
+* Clock divider assertions: Interface `clkmgr_div_sva_if` contains concurrent SVA for clock dividers; it is unused, since there are no divided clocks.
+% endif
 * External clock assertions: Interface `clkmgr_extclk_sva_if` contains concurrent SVA that checks the external control outputs respond correctly to the various CSR or inputs that control them.
 * Clock gating assertions: Interface `clkmgr_cg_en_sva_if` contains concurrent assertions that check a clock's cg_en output is active when the clock is disabled, and viceversa.
-  As a special case, interface `clkmgr_aon_cg_en_sva_if` checks cg_en is never active for an aon clock.
+  As a special case, interface `clkmgr_cg_en_sva_if` checks cg_en is never active for an aon clock.
 * Lost calibration assertions: Interfaces `clkmgr_lost_calib_ctrl_en_sva_if` and `clkmgr_lost_calib_regwen_sva_if` check that losing calibration turns off clock measurements and re-enables measure control writes.
 * TLUL assertions: `clkmgr_bind.sv` binds the `tlul_assert` [assertions](../../../../ip/tlul/doc/TlulProtocolChecker.md) to the IP to ensure TileLink interface protocol compliance.
 * Unknown checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset.
 
 ${"##"} Building and running tests
-We are using our in-house developed [regression tool](../../../../../util/dvsim/README.md) for building and running our tests and regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 Please take a look at the link for detailed information on the usage, capabilities, features and known issues.
 Here's how to run a smoke test:
 
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/top_${topname}/ip_autogen/clkmgr/dv/clkmgr_sim_cfg.hjson -i clkmgr_smoke
+$ dvsim $REPO_TOP/hw/top_${topname}/ip_autogen/clkmgr/dv/clkmgr_sim_cfg.hjson -i clkmgr_smoke
 ```
 
 ${"##"} Testplan

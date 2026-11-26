@@ -17,6 +17,7 @@
  *    -Delete Base registers
  *    -Delete Accumulator
  *    -Delete Modulus
+ *    -Delete Accelerator ISPRs
  *    -Reset stack
  */
 
@@ -26,8 +27,6 @@ module otbn_start_stop_control
   import otbn_pkg::*;
   import prim_mubi_pkg::*;
 #(
-  // Disable URND advance when not in use. Useful for SCA only.
-  parameter bit SecMuteUrnd = 1'b0,
   // Skip URND re-seed at the start of the operation. Useful for SCA only.
   parameter bit SecSkipUrndReseedAtStart = 1'b0
 ) (
@@ -44,7 +43,12 @@ module otbn_start_stop_control
   output logic urnd_reseed_req_o,
   input  logic urnd_reseed_ack_i,
   output logic urnd_reseed_err_o,
+  // The urnd advance signal controls whether the URND PRNG should advance its state in this cycle.
+  // This can be over-steered by SW using the URND control feature / CSR. However, during secure
+  // wipes we must ensure that this control logic is disabled / the PRNG is always advanced. This
+  // is controlled via the must advance signal.
   output logic urnd_advance_o,
+  output logic urnd_must_advance_o,
 
   input   logic secure_wipe_req_i,
   output  logic secure_wipe_ack_o,
@@ -61,14 +65,28 @@ module otbn_start_stop_control
   output logic sec_wipe_mod_urnd_o,
   output logic sec_wipe_zero_o,
 
+  output logic sec_wipe_mai_in0_s0_urnd_o,
+  output logic sec_wipe_mai_in0_s1_urnd_o,
+  output logic sec_wipe_mai_in1_s0_urnd_o,
+  output logic sec_wipe_mai_in1_s1_urnd_o,
+  output logic sec_wipe_mai_res_s0_urnd_o,
+  output logic sec_wipe_mai_res_s1_urnd_o,
+
+  output logic sec_wipe_kmac_data_s0_urnd_o,
+  output logic sec_wipe_kmac_data_s1_urnd_o,
+
+  output logic sec_wipe_keymgr_msg_s0_l_urnd_o,
+  output logic sec_wipe_keymgr_msg_s0_h_urnd_o,
+  output logic sec_wipe_keymgr_msg_s1_l_urnd_o,
+  output logic sec_wipe_keymgr_msg_s1_h_urnd_o,
+
   output logic ispr_init_o,
   output logic state_reset_o,
   output logic insn_cnt_clear_int_o,
   output logic fatal_error_o
 );
 
-  // Create lint errors to reduce the risk of accidentally enabling these features.
-  `ASSERT_STATIC_LINT_ERROR(OtbnSecMuteUrndNonDefault, SecMuteUrnd == 0)
+  // Create a lint error to reduce the risk of accidentally enabling this feature.
   `ASSERT_STATIC_LINT_ERROR(OtbnSecSkipUrndReseedAtStartNonDefault, SecSkipUrndReseedAtStart == 0)
 
   otbn_start_stop_state_e state_q, state_d;
@@ -78,6 +96,7 @@ module otbn_start_stop_control
   logic state_error_q, state_error_d;
   logic mubi_err_q, mubi_err_d;
   logic urnd_reseed_err_q, urnd_reseed_err_d;
+  logic urnd_control_allowed;
   logic secure_wipe_error_q, secure_wipe_error_d;
   logic secure_wipe_running_q, secure_wipe_running_d;
   logic skip_reseed_q;
@@ -151,29 +170,42 @@ module otbn_start_stop_control
       otbn_start_stop_state_e, OtbnStartStopStateInitial)
 
   always_comb begin
-    urnd_reseed_req_o         = 1'b0;
-    urnd_advance_o            = 1'b0;
-    state_d                   = state_q;
-    ispr_init_o               = 1'b0;
-    state_reset_o             = 1'b0;
-    insn_cnt_clear_int_o      = 1'b0;
-    sec_wipe_wdr_o            = 1'b0;
-    sec_wipe_wdr_urnd_o       = 1'b0;
-    sec_wipe_base_o           = 1'b0;
-    sec_wipe_base_urnd_o      = 1'b0;
-    sec_wipe_mac_urnd_o       = 1'b0;
-    sec_wipe_mod_urnd_o       = 1'b0;
-    sec_wipe_zero_o           = 1'b0;
-    addr_cnt_inc              = 1'b0;
-    secure_wipe_ack_o         = 1'b0;
-    secure_wipe_running_d     = 1'b0;
-    state_error_d             = state_error_q;
-    allow_secure_wipe         = 1'b0;
-    expect_secure_wipe        = 1'b0;
-    spurious_urnd_ack_error   = 1'b0;
-    wipe_after_urnd_refresh_d = wipe_after_urnd_refresh_q;
-    rma_ack_d                 = rma_ack_q;
-    mubi_err_d                = mubi_err_q;
+    urnd_reseed_req_o               = 1'b0;
+    urnd_advance_o                  = 1'b0;
+    urnd_control_allowed            = 1'b0;
+    state_d                         = state_q;
+    ispr_init_o                     = 1'b0;
+    state_reset_o                   = 1'b0;
+    insn_cnt_clear_int_o            = 1'b0;
+    sec_wipe_wdr_o                  = 1'b0;
+    sec_wipe_wdr_urnd_o             = 1'b0;
+    sec_wipe_base_o                 = 1'b0;
+    sec_wipe_base_urnd_o            = 1'b0;
+    sec_wipe_mac_urnd_o             = 1'b0;
+    sec_wipe_mod_urnd_o             = 1'b0;
+    sec_wipe_zero_o                 = 1'b0;
+    sec_wipe_kmac_data_s0_urnd_o    = 1'b0;
+    sec_wipe_kmac_data_s1_urnd_o    = 1'b0;
+    sec_wipe_mai_in0_s0_urnd_o      = 1'b0;
+    sec_wipe_mai_in0_s1_urnd_o      = 1'b0;
+    sec_wipe_mai_in1_s0_urnd_o      = 1'b0;
+    sec_wipe_mai_in1_s1_urnd_o      = 1'b0;
+    sec_wipe_mai_res_s0_urnd_o      = 1'b0;
+    sec_wipe_mai_res_s1_urnd_o      = 1'b0;
+    sec_wipe_keymgr_msg_s0_l_urnd_o = 1'b0;
+    sec_wipe_keymgr_msg_s0_h_urnd_o = 1'b0;
+    sec_wipe_keymgr_msg_s1_l_urnd_o = 1'b0;
+    sec_wipe_keymgr_msg_s1_h_urnd_o = 1'b0;
+    addr_cnt_inc                    = 1'b0;
+    secure_wipe_ack_o               = 1'b0;
+    secure_wipe_running_d           = 1'b0;
+    state_error_d                   = state_error_q;
+    allow_secure_wipe               = 1'b0;
+    expect_secure_wipe              = 1'b0;
+    spurious_urnd_ack_error         = 1'b0;
+    wipe_after_urnd_refresh_d       = wipe_after_urnd_refresh_q;
+    rma_ack_d                       = rma_ack_q;
+    mubi_err_d                      = mubi_err_q;
 
     unique case (state_q)
       OtbnStartStopStateInitial: begin
@@ -252,8 +284,9 @@ module otbn_start_stop_control
         end
       end
       OtbnStartStopStateRunning: begin
-        urnd_advance_o    = ~SecMuteUrnd;
-        allow_secure_wipe = 1'b1;
+        urnd_advance_o       = 1'b1;
+        urnd_control_allowed = 1'b1;
+        allow_secure_wipe    = 1'b1;
 
         if (stop) begin
           secure_wipe_running_d = 1'b1;
@@ -303,6 +336,36 @@ module otbn_start_stop_control
         sec_wipe_base_o       = (addr_cnt_q > 6'b000001);
         sec_wipe_base_urnd_o  = (addr_cnt_q > 6'b000001);
         if (addr_cnt_q == 6'b011111) begin
+          // Reset `addr_cnt` on the transition out of this state.
+          addr_cnt_inc = 1'b0;
+          state_d = OtbnStartStopSecureWipeExtIsprsUrnd;
+        end
+      end
+      // Writing random numbers to external ISPRs
+      OtbnStartStopSecureWipeExtIsprsUrnd: begin
+        urnd_advance_o        = 1'b1;
+        addr_cnt_inc          = 1'b1;
+        allow_secure_wipe     = 1'b1;
+        expect_secure_wipe    = 1'b1;
+        secure_wipe_running_d = 1'b1;
+        // reset registers in sequence
+        sec_wipe_kmac_data_s0_urnd_o    = (addr_cnt_q == 6'b000000);
+        sec_wipe_kmac_data_s1_urnd_o    = (addr_cnt_q == 6'b000001);
+        sec_wipe_mai_res_s0_urnd_o      = (addr_cnt_q == 6'b000010);
+        sec_wipe_mai_res_s1_urnd_o      = (addr_cnt_q == 6'b000011);
+        sec_wipe_mai_in0_s0_urnd_o      = (addr_cnt_q == 6'b000100);
+        sec_wipe_mai_in0_s1_urnd_o      = (addr_cnt_q == 6'b000101);
+        sec_wipe_mai_in1_s0_urnd_o      = (addr_cnt_q == 6'b000110);
+        sec_wipe_mai_in1_s1_urnd_o      = (addr_cnt_q == 6'b000111);
+        sec_wipe_keymgr_msg_s0_l_urnd_o = (addr_cnt_q == 6'b001000);
+        sec_wipe_keymgr_msg_s0_h_urnd_o = (addr_cnt_q == 6'b001001);
+        sec_wipe_keymgr_msg_s1_l_urnd_o = (addr_cnt_q == 6'b001010);
+        sec_wipe_keymgr_msg_s1_h_urnd_o = (addr_cnt_q == 6'b001011);
+        // We let this phase run for 32 cycles to allow future accelerator registers
+        // to be cleared in this stage without the need to adapt the DV model of OTBN.
+        if (addr_cnt_q == 6'b011111) begin
+          // Reset `addr_cnt` on the transition out of this state.
+          addr_cnt_inc = 1'b0;
           state_d = OtbnStartStopSecureWipeAllZero;
         end
       end
@@ -393,6 +456,9 @@ module otbn_start_stop_control
   assign done_o = ((state_q == OtbnStartStopSecureWipeComplete && init_sec_wipe_done_q) ||
                    (stop && (state_q == OtbnStartStopStateUrndRefresh) &&
                     mubi4_test_false_strict(wipe_after_urnd_refresh_q)) ||
+                   // A start that arrives in Halt as the FSM locks is dropped, so end it here.
+                   (start_i && (state_q == OtbnStartStopStateHalt) &&
+                    (state_d == OtbnStartStopStateLocked)) ||
                    (spurious_urnd_ack_error && !(state_q inside {OtbnStartStopStateHalt,
                                                                  OtbnStartStopStateLocked}) &&
                     init_sec_wipe_done_q) || (mubi_err_d && !mubi_err_q));
@@ -457,6 +523,9 @@ module otbn_start_stop_control
                                                      : urnd_reseed_err_q; // hold
   assign urnd_reseed_err_o = urnd_reseed_err_d;
 
+  // Enforce that URND is advanced when URND control is not allowed, i.e., during a secure wipe.
+  assign urnd_must_advance_o = !urnd_control_allowed && urnd_advance_o;
+
   assign fatal_error_o = urnd_reseed_err_o | state_error_d | secure_wipe_error_q | mubi_err_q;
 
   assign rma_ack_o = rma_ack_q;
@@ -470,6 +539,7 @@ module otbn_start_stop_control
                       OtbnStartStopStateRunning,
                       OtbnStartStopSecureWipeWdrUrnd,
                       OtbnStartStopSecureWipeAccModBaseUrnd,
+                      OtbnStartStopSecureWipeExtIsprsUrnd,
                       OtbnStartStopSecureWipeAllZero,
                       OtbnStartStopSecureWipeComplete,
                       OtbnStartStopStateLocked})

@@ -2,6 +2,11 @@
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
 //
+<%
+item_names = [item["name"] for part in otp_mmap["partitions"] for item in part["items"]]
+has_field_entropy = "FIELD_ENTROPY" in item_names
+has_secondary_root_key = "SECONDARY_ROOT_KEY_SHARE0" in item_names
+%>\
 module tb;
   // dep packages
   import uvm_pkg::*;
@@ -141,7 +146,15 @@ module tb;
     .lc_check_byp_en_i          (otp_ctrl_if.lc_check_byp_en_i),
     .otp_lc_data_o              (otp_ctrl_if.lc_data_o),
     // keymgr
-    .otp_keymgr_key_o           (otp_ctrl_if.keymgr_key_o),
+    .keymgr_creator_root_key_o  (otp_ctrl_if.keymgr_creator_root_key_o),
+    .keymgr_creator_seed_o      (otp_ctrl_if.keymgr_creator_seed_o),
+    .keymgr_owner_seed_o        (otp_ctrl_if.keymgr_owner_seed_o),
+  % if has_field_entropy:
+    .keymgr_field_entropy_o     (otp_ctrl_if.keymgr_field_entropy_o),
+  % endif
+  % if has_secondary_root_key:
+    .keymgr_secondary_root_key_o(otp_ctrl_if.keymgr_secondary_root_key_o),
+  % endif
   % if enable_nvm_key:
     // nvm
     .nvm_otp_key_i              (nvm_req),

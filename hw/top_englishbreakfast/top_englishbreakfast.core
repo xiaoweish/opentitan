@@ -28,7 +28,7 @@ filesets:
       - lowrisc:ip:entropy_src
       - lowrisc:ip:hmac
       - lowrisc:ip:kmac
-      - lowrisc:ip:keymgr
+      - lowrisc:ip:keymgr_dpe_pkg
       - lowrisc:ip:lc_ctrl
       - lowrisc:ip:usbdev
       - lowrisc:top_englishbreakfast:xbar_main
@@ -48,6 +48,8 @@ filesets:
       - lowrisc:englishbreakfast_constants:top_pkg
     files:
       - rtl/autogen/top_englishbreakfast.sv
+      - rtl/autogen/englishbreakfast_pd_main.sv
+      - rtl/autogen/englishbreakfast_pd_aon.sv
     file_type: systemVerilogSource
 
   files_rtl_testing:
@@ -86,6 +88,12 @@ filesets:
     file_type: veribleLintWaiver
 
 
+  files_slang_waiver:
+    depend:
+      # common waivers
+      - lowrisc:lint:common
+      - lowrisc:lint:comportable
+
 parameters:
   SYNTHESIS:
     datatype: bool
@@ -98,6 +106,7 @@ targets:
       - tool_verilator    ? (files_verilator_waiver)
       - tool_ascentlint   ? (files_ascentlint_waiver)
       - tool_veriblelint  ? (files_veriblelint_waiver)
+      - tool_slang        ? (files_slang_waiver)
       - fileset_tapeout   ? (files_rtl_tapeout)
       - "!fileset_tapeout ? (files_rtl_testing)"
       - files_rtl_generic

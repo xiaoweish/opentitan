@@ -18,8 +18,7 @@ class csrng_base_vseq extends cip_base_vseq #(
 
   push_pull_device_seq#(.HostDataWidth(entropy_src_pkg::FIPS_CSRNG_BUS_WIDTH))
       m_entropy_src_pull_seq;
-  push_pull_host_seq#(.HostDataWidth(csrng_pkg::CmdBusWidth))
-      m_edn_push_seq[NUM_HW_APPS];
+  push_pull_host_seq#(.HostDataWidth(csrng_pkg::CmdBusWidth)) m_edn_push_seq[];
 
   virtual task body();
     if (!uvm_config_db#(virtual csrng_cov_if)::get(null, "*.env" , "csrng_cov_if", cov_vif)) begin
@@ -30,7 +29,6 @@ class csrng_base_vseq extends cip_base_vseq #(
   endtask
 
   virtual task dut_init(string reset_kind = "HARD");
-    cfg.otp_en_cs_sw_app_read_vif.drive(.val(cfg.otp_en_cs_sw_app_read));
     cfg.lc_hw_debug_en_vif.drive(.val(cfg.lc_hw_debug_en));
 
     super.dut_init(reset_kind);
@@ -75,7 +73,12 @@ class csrng_base_vseq extends cip_base_vseq #(
   endtask
 
   function automatic bit edn_under_reset();
-    return cfg.m_edn_agent_cfg[0].under_reset;
+    foreach(cfg.m_edn_agent_cfg[i]) begin
+      if (cfg.m_edn_agent_cfg[i].in_reset) return 1;
+    end
+
+    // This function return value is a type bit. Hence we don't need to explicitly return 0 here if
+    // EDN is not in reset.
   endfunction
 
   // Wait for a CSR to contain an expected value or EDN to be reset, whichever happens first.  This
@@ -105,7 +108,7 @@ class csrng_base_vseq extends cip_base_vseq #(
     else begin
       cmd = {cs_item.glen, cs_item.flags, cs_item.clen, 1'b0, cs_item.acmd};
     end
-    if (app != SW_APP) begin
+    if (app != cfg.m_sw_app_idx) begin
       if (edn_under_reset()) begin
         `uvm_info(`gfn, "HW app stopped due to EDN reset", UVM_HIGH)
         return;
@@ -355,12 +358,12 @@ class csrng_base_vseq extends cip_base_vseq #(
     end
   endtask // force_cnt_err
 
-  // Find the first or last index in the original string that the target character appears
-  function automatic int find_index (string target, string original_str, string which_index);
-    int        index;
+  // Find the first or last index in the original string where the target character appears
+  function automatic int find_index (byte target, string original_str, string which_index);
+    int        index = -1;
     case (which_index)
       "first": begin
-        for (int i = original_str.len(); i > 0; i--) begin
+        for (int i = original_str.len() - 1; i >= 0; i--) begin
           if (original_str[i] == target) index = i;
         end
       end
@@ -373,6 +376,7 @@ class csrng_base_vseq extends cip_base_vseq #(
         `uvm_fatal(`gfn, "Invalid index!")
       end
     endcase // case (which_index)
+    if (index < 0) `uvm_fatal(`gfn, $sformatf("'%c' not found in %0s", target, original_str))
     return index;
   endfunction // find_index
 endclass : csrng_base_vseq

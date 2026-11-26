@@ -106,12 +106,12 @@ status_t handle_otbn_sca_ecdsa_p256_sign_fvsr_batch(ujson_t *uj);
 status_t handle_otbn_pentest_init(ujson_t *uj);
 
 /**
- * Initializes the Keymanager used for the OTBN SCA tests.
+ * Initializes the Keymanager dpe used for the OTBN SCA tests.
  *
  * @param uj An initialized uJSON context.
  * @return OK or error.
  */
-status_t handle_otbn_pentest_init_keymgr(ujson_t *uj);
+status_t handle_otbn_pentest_init_keymgr_dpe(ujson_t *uj);
 
 /**
  * otbn.sca.insn.carry_flag command handler.
@@ -174,6 +174,30 @@ status_t handle_otbn_sca_rsa512_decrypt(ujson_t *uj);
  * @return OK or error.
  */
 status_t handle_otbn_sca_combi_operations_batch(ujson_t *uj);
+
+/**
+ * Runs a single OTBN MAI SCA operation (B2A/A2B/SecAdd).
+ *
+ * @param uj An initialized uJSON context.
+ * @return OK or error.
+ */
+status_t handle_otbn_sca_mai_single(ujson_t *uj);
+
+/**
+ * Runs a Fixed-vs-Random batch of OTBN MAI SCA operations for TVLA.
+ *
+ * @param uj An initialized uJSON context.
+ * @return OK or error.
+ */
+status_t handle_otbn_sca_mai_batch_fvsr(ujson_t *uj);
+
+/**
+ * Runs a Random batch of OTBN MAI SCA operations.
+ *
+ * @param uj An initialized uJSON context.
+ * @return OK or error.
+ */
+status_t handle_otbn_sca_mai_batch_random(ujson_t *uj);
 
 /**
  * OTBN SCA command handler.

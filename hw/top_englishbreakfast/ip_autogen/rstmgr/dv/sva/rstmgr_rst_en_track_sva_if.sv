@@ -11,12 +11,11 @@ interface rstmgr_rst_en_track_sva_if (
   input logic clk_io_div4_i,
   input logic clk_main_i,
   input logic clk_io_i,
-  input logic clk_io_div2_i,
   input logic clk_usb_i,
   input logic rst_por_ni
 );
   import rstmgr_pkg::DomainAonSel;
-  import rstmgr_pkg::Domain0Sel;
+  import rstmgr_pkg::DomainMainSel;
   localparam int DELAY = 1;
 
   `ASSERT(DAonRstPorAonEnTracksRstPorAonActive_A,
@@ -58,19 +57,6 @@ interface rstmgr_rst_en_track_sva_if (
           clk_io_i,
           !rst_por_ni)
 
-  `ASSERT(DAonRstPorIoDiv2EnTracksRstPorIoDiv2Active_A,
-          $fell(resets_i.rst_por_io_div2_n[DomainAonSel]) |-> ##[0:DELAY]
-          reset_en_i.por_io_div2[DomainAonSel] == prim_mubi_pkg::MuBi4True,
-          clk_io_div2_i,
-          !rst_por_ni)
-
-  `ASSERT(DAonRstPorIoDiv2EnTracksRstPorIoDiv2Inactive_A,
-          $rose(resets_i.rst_por_io_div2_n[DomainAonSel]) |-> ##DELAY
-          !resets_i.rst_por_io_div2_n[DomainAonSel] ||
-          reset_en_i.por_io_div2[DomainAonSel] == prim_mubi_pkg::MuBi4False,
-          clk_io_div2_i,
-          !rst_por_ni)
-
   `ASSERT(DAonRstPorIoDiv4ShadowedEnTracksRstPorIoDiv4ShadowedActive_A,
           $fell(resets_i.rst_por_io_div4_shadowed_n[DomainAonSel]) |-> ##[0:DELAY]
           reset_en_i.por_io_div4_shadowed[DomainAonSel] == prim_mubi_pkg::MuBi4True,
@@ -97,29 +83,29 @@ interface rstmgr_rst_en_track_sva_if (
           clk_usb_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstLcShadowedEnTracksRstLcShadowedActive_A,
-          $fell(resets_i.rst_lc_shadowed_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.lc_shadowed[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstLcShadowedEnTracksRstLcShadowedActive_A,
+          $fell(resets_i.rst_lc_shadowed_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.lc_shadowed[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_main_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstLcShadowedEnTracksRstLcShadowedInactive_A,
-          $rose(resets_i.rst_lc_shadowed_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_lc_shadowed_n[Domain0Sel] ||
-          reset_en_i.lc_shadowed[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstLcShadowedEnTracksRstLcShadowedInactive_A,
+          $rose(resets_i.rst_lc_shadowed_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_lc_shadowed_n[DomainMainSel] ||
+          reset_en_i.lc_shadowed[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_main_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstLcIoDiv4EnTracksRstLcIoDiv4Active_A,
-          $fell(resets_i.rst_lc_io_div4_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.lc_io_div4[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstLcIoDiv4EnTracksRstLcIoDiv4Active_A,
+          $fell(resets_i.rst_lc_io_div4_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.lc_io_div4[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstLcIoDiv4EnTracksRstLcIoDiv4Inactive_A,
-          $rose(resets_i.rst_lc_io_div4_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_lc_io_div4_n[Domain0Sel] ||
-          reset_en_i.lc_io_div4[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstLcIoDiv4EnTracksRstLcIoDiv4Inactive_A,
+          $rose(resets_i.rst_lc_io_div4_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_lc_io_div4_n[DomainMainSel] ||
+          reset_en_i.lc_io_div4[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_io_div4_i,
           !rst_por_ni)
 
@@ -136,29 +122,29 @@ interface rstmgr_rst_en_track_sva_if (
           clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysShadowedEnTracksRstSysShadowedActive_A,
-          $fell(resets_i.rst_sys_shadowed_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.sys_shadowed[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstSysShadowedEnTracksRstSysShadowedActive_A,
+          $fell(resets_i.rst_sys_shadowed_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.sys_shadowed[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_main_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysShadowedEnTracksRstSysShadowedInactive_A,
-          $rose(resets_i.rst_sys_shadowed_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_sys_shadowed_n[Domain0Sel] ||
-          reset_en_i.sys_shadowed[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstSysShadowedEnTracksRstSysShadowedInactive_A,
+          $rose(resets_i.rst_sys_shadowed_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_sys_shadowed_n[DomainMainSel] ||
+          reset_en_i.sys_shadowed[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_main_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysIoDiv4EnTracksRstSysIoDiv4Active_A,
-          $fell(resets_i.rst_sys_io_div4_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.sys_io_div4[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstSysIoDiv4EnTracksRstSysIoDiv4Active_A,
+          $fell(resets_i.rst_sys_io_div4_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.sys_io_div4[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysIoDiv4EnTracksRstSysIoDiv4Inactive_A,
-          $rose(resets_i.rst_sys_io_div4_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_sys_io_div4_n[Domain0Sel] ||
-          reset_en_i.sys_io_div4[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstSysIoDiv4EnTracksRstSysIoDiv4Inactive_A,
+          $rose(resets_i.rst_sys_io_div4_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_sys_io_div4_n[DomainMainSel] ||
+          reset_en_i.sys_io_div4[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_io_div4_i,
           !rst_por_ni)
 
@@ -175,16 +161,16 @@ interface rstmgr_rst_en_track_sva_if (
           clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysAonEnTracksRstSysAonActive_A,
-          $fell(resets_i.rst_sys_aon_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.sys_aon[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstSysAonEnTracksRstSysAonActive_A,
+          $fell(resets_i.rst_sys_aon_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.sys_aon[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_aon_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSysAonEnTracksRstSysAonInactive_A,
-          $rose(resets_i.rst_sys_aon_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_sys_aon_n[Domain0Sel] ||
-          reset_en_i.sys_aon[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstSysAonEnTracksRstSysAonInactive_A,
+          $rose(resets_i.rst_sys_aon_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_sys_aon_n[DomainMainSel] ||
+          reset_en_i.sys_aon[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_aon_i,
           !rst_por_ni)
 
@@ -201,42 +187,42 @@ interface rstmgr_rst_en_track_sva_if (
           clk_aon_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSpiDeviceEnTracksRstSpiDeviceActive_A,
-          $fell(resets_i.rst_spi_device_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.spi_device[Domain0Sel] == prim_mubi_pkg::MuBi4True,
-          clk_io_div2_i,
+  `ASSERT(DMainRstSpiDeviceEnTracksRstSpiDeviceActive_A,
+          $fell(resets_i.rst_spi_device_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.spi_device[DomainMainSel] == prim_mubi_pkg::MuBi4True,
+          clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSpiDeviceEnTracksRstSpiDeviceInactive_A,
-          $rose(resets_i.rst_spi_device_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_spi_device_n[Domain0Sel] ||
-          reset_en_i.spi_device[Domain0Sel] == prim_mubi_pkg::MuBi4False,
-          clk_io_div2_i,
+  `ASSERT(DMainRstSpiDeviceEnTracksRstSpiDeviceInactive_A,
+          $rose(resets_i.rst_spi_device_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_spi_device_n[DomainMainSel] ||
+          reset_en_i.spi_device[DomainMainSel] == prim_mubi_pkg::MuBi4False,
+          clk_io_div4_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSpiHost0EnTracksRstSpiHost0Active_A,
-          $fell(resets_i.rst_spi_host0_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.spi_host0[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstSpiHost0EnTracksRstSpiHost0Active_A,
+          $fell(resets_i.rst_spi_host0_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.spi_host0[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_io_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstSpiHost0EnTracksRstSpiHost0Inactive_A,
-          $rose(resets_i.rst_spi_host0_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_spi_host0_n[Domain0Sel] ||
-          reset_en_i.spi_host0[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstSpiHost0EnTracksRstSpiHost0Inactive_A,
+          $rose(resets_i.rst_spi_host0_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_spi_host0_n[DomainMainSel] ||
+          reset_en_i.spi_host0[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_io_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstUsbEnTracksRstUsbActive_A,
-          $fell(resets_i.rst_usb_n[Domain0Sel]) |-> ##[0:DELAY]
-          reset_en_i.usb[Domain0Sel] == prim_mubi_pkg::MuBi4True,
+  `ASSERT(DMainRstUsbEnTracksRstUsbActive_A,
+          $fell(resets_i.rst_usb_n[DomainMainSel]) |-> ##[0:DELAY]
+          reset_en_i.usb[DomainMainSel] == prim_mubi_pkg::MuBi4True,
           clk_usb_i,
           !rst_por_ni)
 
-  `ASSERT(D0RstUsbEnTracksRstUsbInactive_A,
-          $rose(resets_i.rst_usb_n[Domain0Sel]) |-> ##DELAY
-          !resets_i.rst_usb_n[Domain0Sel] ||
-          reset_en_i.usb[Domain0Sel] == prim_mubi_pkg::MuBi4False,
+  `ASSERT(DMainRstUsbEnTracksRstUsbInactive_A,
+          $rose(resets_i.rst_usb_n[DomainMainSel]) |-> ##DELAY
+          !resets_i.rst_usb_n[DomainMainSel] ||
+          reset_en_i.usb[DomainMainSel] == prim_mubi_pkg::MuBi4False,
           clk_usb_i,
           !rst_por_ni)
 

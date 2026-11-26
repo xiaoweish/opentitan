@@ -74,45 +74,43 @@ package kmac_pkg;
   // multiple commands at once. Additionally they are sparse encoded to harden
   // against FI attacks
   //
-  // Encoding generated with:
-  // $ ./util/design/sparse-fsm-encode.py -d 3 -m 5 -n 6 \
-  //      -s 1891656028 --language=sv
+  // Encoding generated at commit 88ec88cefa using Python 3.12.13 with:
+  // $ ./util/design/sparse-fsm-encode.py --language=sv --avoid-zero \
+  //     --seed 1891656028 --distance 3 --states 7 --bits 6
   //
   // Hamming distance histogram:
   //
   //  0: --
   //  1: --
   //  2: --
-  //  3: |||||||||||||||||||| (50.00%)
-  //  4: |||||||||||||||| (40.00%)
-  //  5: |||| (10.00%)
+  //  3: |||||||||||||||||||| (57.14%)
+  //  4: ||||||||||||||| (42.86%)
+  //  5: --
   //  6: --
   //
   // Minimum Hamming distance: 3
-  // Maximum Hamming distance: 5
+  // Maximum Hamming distance: 4
   // Minimum Hamming weight: 3
   // Maximum Hamming weight: 4
   //
-  typedef enum logic [5:0] {
-    //CmdNone      = 6'b001011, // dec 10
+  localparam int CmdStateWidth = 6;
+  typedef enum logic [CmdStateWidth-1:0] {
+    CmdNone       = 6'b000000, // dec  0
     // CmdNone is manually set to all zero by design!
     // The minimum Hamming distance is still 3
-    CmdNone      = 6'b000000, // dec  0
-    CmdStart     = 6'b011101, // dec 29
-    CmdProcess   = 6'b101110, // dec 46
-    CmdManualRun = 6'b110001, // dec 49
-    CmdDone      = 6'b010110  // dec 22
+    CmdStart      = 6'b000111, // dec  7
+    CmdProcess    = 6'b110010, // dec 50
+    CmdManualRun  = 6'b101110, // dec 46
+    CmdDone       = 6'b110101, // dec 53
+    CmdStop       = 6'b011100, // dec 28
+    CmdContinue   = 6'b101001, // dec 41
+    CmdStateWrite = 6'b011011  // dec 27
   } kmac_cmd_e;
 
-  // Timer
-  parameter int unsigned TimerPrescalerW = 10;
-  parameter int unsigned EdnWaitTimerW   = 16;
-
   // Entropy Mode Selection : Should be matched to register package Enum value
-  typedef enum logic [1:0] {
-    EntropyModeNone = 2'h 0,
-    EntropyModeEdn  = 2'h 1,
-    EntropyModeSw   = 2'h 2
+  typedef enum logic {
+    EntropyModeEdn  = 1'h 0,
+    EntropyModeSw   = 1'h 1
   } entropy_mode_e;
 
   // PRNG (kmac_entropy)
@@ -190,21 +188,19 @@ package kmac_pkg;
   // Application interface //
   ///////////////////////////
 
-  // Application Algorithm
-  // Each interface can choose algorithms among SHA3, cSHAKE, KMAC
-  typedef enum bit [1:0] {
-    // SHA3 mode doer not nees any additional information.
-    // Prefix will be tied to all zero and not used.
-    AppSHA3   = 0,
+  // Application interface type. Either use a compile-time defined configuration or the app
+  // provides a hashing configuration at runtime.
+  typedef enum logic {
+    AppStatic  = 1'b0,
+    AppDynamic = 1'b1
+  } app_type_e;
 
-    // In CShake/ KMAC mode, the Prefix can be determined by the compile-time
-    // parameter or through CSRs.
-    AppCShake = 1,
-
-    // In KMAC mode, the secret key always comes from sideload.
-    // KMAC mode needs uniformly distributed entropy. The request will be
-    // silently discarded in Reset state.
-    AppKMAC   = 2
+  // The possible hashing operation for an interface.
+  typedef enum logic [1:0] {
+    AppSHA3   = 2'b00,
+    AppShake  = 2'b01,
+    AppCShake = 2'b10,
+    AppKMAC   = 2'b11
   } app_mode_e;
 
   // Predefined encoded_string
@@ -217,43 +213,131 @@ package kmac_pkg;
   parameter int unsigned NSPrefixW = sha3_pkg::NSRegisterSize*8;
 
   typedef struct packed {
-    app_mode_e Mode;
+    // PrefixMode determines whether to take the prefix from the CSR or use the hardcoded prefix.
+    // For static interfaces, if PrefixMode is 1, the Prefix will be used for both cSHAKE and
+    // KMAC operations. If 0, the CSR value is used.
+    // For dynamic interfaces, PrefixMode has no direct effect. The prefix is selected depending
+    // on the selected mode.
+    // If the mode is cSHAKE, it is always the CSR prefix used.
+    // If the mode is KMAC, it is always the compile-time value used.
+    logic prefix_mode;
 
-    sha3_pkg::keccak_strength_e KeccakStrength;
+    // The hashing mode which is performed.
+    app_mode_e mode;
 
-    // PrefixMode determines the origin value of Prefix that is used in KMAC
-    // and cSHAKE operations.
-    // Choose **0** for CSRs (!!PREFIX), or **1** to use `Prefix` parameter
-    // below.
-    bit PrefixMode;
+    // The strength of the selected mode.
+    sha3_pkg::keccak_strength_e kstrength;
 
-    // If `PrefixMode` is 1'b 1, then this `Prefix` value will be used in
-    // cSHAKE or KMAC operation.
-    logic [NSPrefixW-1:0] Prefix;
+    // If 1, the app interface will automatically trigger a RUN command once it has pushed the
+    // full rate on the response channel. If 0, no squeeze can be performed at all and only the
+    // first rate is pushed. Only applicable to SHAKE and cSHAKE. Must be 0 for a dynamic interface
+    // if mode is SHA3 or KMAC. Must always be 0 if the interface is static. Results in a service
+    // rejected error if set wrongly.
+    logic en_xof;
+  } app_ses_config_t;
+
+  // Per default use an invalid configuration.
+  parameter app_ses_config_t AppSesCfgDefault = '0;
+
+  typedef struct packed {
+    /////////////////////////////////
+    // Compile-time configurations //
+    /////////////////////////////////
+
+    // Whether the interface is static or dynamic. For static interfaces all configs below are fix.
+    // For dynamic interfaces, certain config values are sent as first message part.
+    app_type_e if_type;
+
+    // Specify whether the input comes in shares. If set, message FIFO is bypassed. This parameter
+    // is only relevant if the EnMasking parameter is set.
+    logic masked;
+
+    // A compile-time defined prefix used for cSHAKE or KMAC operations. See PrefixMode when this
+    // value is used.
+    logic [NSPrefixW-1:0] prefix;
+
+    // If set, non-standard combinations of mode and strength are supported for this dynamic
+    // interface. Otherwise a non-standard combination will result in a service rejected error.
+    logic en_unsup_comb;
+
+    ///////////////////////////
+    // Session configuration //
+    ///////////////////////////
+    // These configurations can be overwritten by a dynamic interface instance at runtime but are
+    // fix for static interfaces.
+    app_ses_config_t session_cfg;
   } app_config_t;
 
   parameter app_config_t AppCfgKeyMgr = '{
-    Mode: AppKMAC, // KeyMgr uses KMAC operation
-    KeccakStrength: sha3_pkg::L256,
-    PrefixMode: 1'b1,   // Use prefix parameter
+    if_type:       AppStatic,
+    masked:        1'b0,
     // {fname: encoded_string("KMAC"), custom_str: encoded_string("")}
-    Prefix: NSPrefixW'({EncodedStringEmpty, EncodedStringKMAC})
+    prefix:        NSPrefixW'({EncodedStringEmpty, EncodedStringKMAC}),
+    en_unsup_comb: 1'b0,
+    session_cfg: '{
+      prefix_mode: 1'b1,
+      mode:        AppKMAC,
+      kstrength:   sha3_pkg::L256,
+      en_xof:      1'b0
+    }
+  };
+
+  // Used instead of AppCfgKeyMgr if the KMAC functionality is stripped (EnFullKmac == 0). The keyed
+  // MAC is not available in that case, so KeyMgr uses the underlying cSHAKE operation.
+  parameter app_config_t AppCfgKeyMgrStripped = '{
+    if_type:       AppStatic,
+    masked:        1'b0,
+    // {fname: encoded_string("KMAC"), custom_str: encoded_string("")}
+    prefix:        NSPrefixW'({EncodedStringEmpty, EncodedStringKMAC}),
+    en_unsup_comb: 1'b0,
+    session_cfg: '{
+      prefix_mode: 1'b1,
+      mode:        AppCShake,
+      kstrength:   sha3_pkg::L256,
+      en_xof:      1'b0
+    }
   };
 
   parameter app_config_t AppCfgLcCtrl= '{
-    Mode: AppCShake,
-    KeccakStrength: sha3_pkg::L128,
-    PrefixMode: 1'b1,     // Use prefix parameter
+    if_type:       AppStatic,
+    masked:        1'b0,
     // {fname: encode_string(""), custom_str: encode_string("LC_CTRL")}
-    Prefix: NSPrefixW'({EncodedStringLcCtrl, EncodedStringEmpty})
+    prefix:        NSPrefixW'({EncodedStringLcCtrl, EncodedStringEmpty}),
+    en_unsup_comb: 1'b0,
+    session_cfg: '{
+      prefix_mode: 1'b1,
+      mode:        AppCShake,
+      kstrength:   sha3_pkg::L128,
+      en_xof:      1'b0
+    }
   };
 
   parameter app_config_t AppCfgRomCtrl = '{
-    Mode: AppCShake,
-    KeccakStrength: sha3_pkg::L256,
-    PrefixMode: 1'b1,     // Use prefix parameter
+    if_type:       AppStatic,
+    masked:        1'b0,
     // {fname: encode_string(""), custom_str: encode_string("ROM_CTRL")}
-    Prefix: NSPrefixW'({EncodedStringRomCtrl, EncodedStringEmpty})
+    prefix:        NSPrefixW'({EncodedStringRomCtrl, EncodedStringEmpty}),
+    en_unsup_comb: 1'b0,
+    session_cfg: '{
+      prefix_mode: 1'b1,
+      mode:        AppCShake,
+      kstrength:   sha3_pkg::L256,
+      en_xof:      1'b0
+    }
+  };
+
+  parameter app_config_t AppCfgOtbn = '{
+    if_type:       AppDynamic,
+    masked:        1'b1,
+    // Fixed "KMAC" prefix for KMAC operation.
+    prefix:        NSPrefixW'({EncodedStringEmpty, EncodedStringKMAC}),
+    en_unsup_comb: 1'b0,
+    session_cfg: '{
+      prefix_mode: 1'b0,
+      mode:        AppShake,
+      kstrength:   sha3_pkg::L256,
+      en_xof:      1'b1
+    }
   };
 
   // Exporting the app internal mux selection enum into the package. So that DV
@@ -284,114 +368,114 @@ package kmac_pkg;
     SelSw     = 5'b01111
   } app_mux_sel_e ;
 
-// Encoding generated with:
-  // $ ./util/design/sparse-fsm-encode.py -d 3 -m 14 -n 10 \
-  //     -s 2454278799 --language=sv
+  // Encoding generated at commit 7d1ca7e858 using Python 3.12.13 with:
+  // $ ./util/design/sparse-fsm-encode.py --language=sv \
+  //     --seed 1224720565 --distance 3 --states 18 --bits 10
   //
   // Hamming distance histogram:
   //
   //  0: --
   //  1: --
   //  2: --
-  //  3: |||||||||| (14.29%)
-  //  4: |||||||||||||||||||| (27.47%)
-  //  5: ||||||||||||| (18.68%)
-  //  6: |||||||||||||||| (21.98%)
-  //  7: |||||||| (10.99%)
-  //  8: |||| (6.59%)
-  //  9: --
+  //  3: ||||||| (10.46%)
+  //  4: |||||||||||||| (21.57%)
+  //  5: |||||||||||||||||||| (29.41%)
+  //  6: |||||||||||||| (21.57%)
+  //  7: |||||| (9.15%)
+  //  8: ||| (4.58%)
+  //  9: || (3.27%)
   // 10: --
   //
   // Minimum Hamming distance: 3
-  // Maximum Hamming distance: 8
-  // Minimum Hamming weight: 3
-  // Maximum Hamming weight: 8
+  // Maximum Hamming distance: 9
+  // Minimum Hamming weight: 2
+  // Maximum Hamming weight: 7
   //
   localparam int AppStateWidth = 10;
   typedef enum logic [AppStateWidth-1:0] {
-    StIdle = 10'b1010111110,
+    StIdle = 10'b1001011000,
 
-    // Application operation.
-    //
-    // if start request comes from an App first, until the operation ends by the
-    // requested App, all operations are granted to the specific App. SW
-    // requests and other Apps requests will be ignored.
-    //
-    // App interface does not have control signals. When first data valid occurs
-    // from an App, this logic asserts the start command to the downstream. When
-    // last beat pulse comes, this logic asserts the process to downstream
-    // (after the transaction is accepted regardless of partial writes or not)
-    // When absorbed by SHA3 core, the logic sends digest to the requested App
-    // and right next cycle, it triggers done command to downstream.
-
-    // In StAppCfg state, it latches the cfg from AppCfg parameter to determine
-    // the kmac_mode, sha3_mode, keccak strength.
-    StAppCfg = 10'b1010101101,
-
-    StAppMsg = 10'b1110001011,
-
-    // In StKeyOutLen, this module pushes encoded outlen to the MSG_FIFO.
-    // Assume the length is 256 bit, the data will be 48'h 02_0100
-    StAppOutLen  = 10'b1010011000,
-    StAppProcess = 10'b1110110010,
-    StAppWait    = 10'b1001010000,
+    // In StAppCfg state, it latches the cfg from AppCfg parameter to determine the kmac_mode,
+    // sha3_mode, and keccak strength.
+    // In StAppOutLen, the app interface pushes encoded output length into the core.
+    StAppCfg        = 10'b0100000100,
+    StAppMsg        = 10'b0010101111,
+    StAppOutLen     = 10'b1100011110,
+    StAppProcess    = 10'b0010011101,
+    StAppWait       = 10'b1001010011,
+    StAppPushDigest = 10'b1011111010,
+    StAppFinish     = 10'b1010111001,
 
     // SW Controlled
     // If start request comes from SW first, until the operation ends, all
-    // requests from KeyMgr will be discarded.
-    StSw = 10'b0010111011,
+    // requests from apps will be stalled.
+    StSw = 10'b0100010011,
 
-    // Error KeyNotValid
-    // When KeyMgr operates, the secret key is not ready yet.
-    StKeyMgrErrKeyNotValid = 10'b0111011111,
+    // SW claimed the block to restore a previously saved Keccak state. Writes
+    // to the state window are only accepted here. SW leaves this state with
+    // the Continue command, or with the Done command to release the block
+    // again.
+    StStateWrite = 10'b1101110101,
 
-    StError = 10'b1110010111,
-    StErrorAwaitSw = 10'b0110001100,
-    StErrorAwaitApp = 10'b1011100000,
-    StErrorWaitAbsorbed = 10'b0010100100,
-    StErrorServiceRejected = 10'b1101000111,
+    // Error KeyNotValid triggers if key is used but it is not valid at the time.
+    StErrorKeyNotValid = 10'b0111110011,
+
+    StErrorAwaitMsg         = 10'b0111001001,
+    StErrorNotify           = 10'b0011000101,
+    StErrorAwaitTermination = 10'b1011100000,
+    StErrorFinish           = 10'b1111101100,
+    StErrorAwaitSw          = 10'b0110101000,
+    StErrorAwaitAbsorbed    = 10'b1100100010,
 
     // This state is used for terminal errors
-    StTerminalError = 10'b0101110110
+    StTerminalError = 10'b0100111111
   } st_e;
 
   // MsgWidth : 64
   // MsgStrbW : 8
-  parameter int unsigned AppDigestW = 384;
+  parameter int unsigned AppDigestW = 512;
   parameter int unsigned AppKeyW = 256;
+  // Width of one digest chunk returned per rsp_valid pulse in AppDynamic mode.
+  parameter int unsigned DynAppDigestW = MsgWidth;
 
   typedef struct packed {
-    logic valid;
-    logic [MsgWidth-1:0] data;
+    logic req_valid;
+    logic [MsgWidth-1:0] data_s0;
+    logic [MsgWidth-1:0] data_s1;
     logic [MsgStrbW-1:0] strb;
-    logic last;
+    logic req_last;
+    logic rsp_ready;
   } app_req_t;
 
   typedef struct packed {
-    logic ready;
-    logic done;
-    logic [AppDigestW-1:0] digest_share0;
-    logic [AppDigestW-1:0] digest_share1;
-    // Error is valid when done is high. If any error occurs during KDF, KMAC
+    logic req_ready;
+    logic rsp_valid;
+    logic [AppDigestW-1:0] digest_s0;
+    logic [AppDigestW-1:0] digest_s1;
+    // Error is valid when rsp_valid is high. If any error occurs during KDF, KMAC
     // returns the garbage digest data with error. The KeyMgr discards the
     // digest and may re-initiate the process.
     logic error;
+    logic rsp_finish;
   } app_rsp_t;
 
   parameter app_req_t APP_REQ_DEFAULT = '{
-    valid: 1'b 0,
-    data: '0,
-    strb: '0,
-    last: 1'b 0
-  };
-  parameter app_rsp_t APP_RSP_DEFAULT = '{
-    ready: 1'b1,
-    done:  1'b1,
-    digest_share0: AppDigestW'(32'hDEADBEEF),
-    digest_share1: AppDigestW'(32'hFACEBEEF),
-    error: 1'b1
+    req_valid: 1'b0,
+    data_s0:   '0,
+    data_s1:   '0,
+    strb:      '0,
+    req_last:  1'b0,
+    rsp_ready: 1'b0
   };
 
+  parameter app_rsp_t APP_RSP_DEFAULT = '{
+    req_ready:  1'b0,
+    rsp_valid:  1'b0,
+    digest_s0:  '0,
+    digest_s1:  '0,
+    error:      1'b0,
+    rsp_finish: 1'b0
+  };
 
   ////////////////////
   // Error Handling //
@@ -421,14 +505,6 @@ package kmac_pkg;
     //  - Sw writes any command while AppIntf is in active.
     ErrSwIssuedCmdInAppActive = 8'h 03,
 
-    // ErrWaitTimerExpired
-    // Entropy Wait timer expired. Something wrong on EDN i/f
-    ErrWaitTimerExpired = 8'h 04,
-
-    // ErrIncorrectEntropyMode
-    // Incorrect Entropy mode when entropy is ready
-    ErrIncorrectEntropyMode = 8'h 05,
-
     // ErrUnexpectedModeStrength
     ErrUnexpectedModeStrength = 8'h 06,
 
@@ -441,6 +517,12 @@ package kmac_pkg;
     // ErrSwHashingWithoutEntropyReady
     //  - Sw issues KMAC op without Entropy setting.
     ErrSwHashingWithoutEntropyReady = 8'h 09,
+
+    // ErrSwStopNotBlockAligned
+    ErrSwStopNotBlockAligned = 8'h 0A,
+
+    // ErrSwSaveRestoreSideload
+    ErrSwSaveRestoreSideload = 8'h 0B,
 
     // Error due to lc_escalation_en_i or fatal fault
     ErrFatalError = 8'h C1,

@@ -8,7 +8,7 @@ package rstmgr_pkg;
   // Power domain parameters
   parameter int PowerDomains = 2;
   parameter int DomainAonSel = 0;
-  parameter int Domain0Sel = 1;
+  parameter int DomainMainSel = 1;
 
   // Number of non-always-on domains
   parameter int OffDomains = PowerDomains-1;
@@ -24,7 +24,6 @@ package rstmgr_pkg;
     logic [PowerDomains-1:0] rst_por_aon_n;
     logic [PowerDomains-1:0] rst_por_n;
     logic [PowerDomains-1:0] rst_por_io_n;
-    logic [PowerDomains-1:0] rst_por_io_div2_n;
     logic [PowerDomains-1:0] rst_por_io_div4_shadowed_n;
     logic [PowerDomains-1:0] rst_por_io_div4_n;
     logic [PowerDomains-1:0] rst_por_usb_n;
@@ -45,7 +44,6 @@ package rstmgr_pkg;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_aon;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io;
-    prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io_div2;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io_div4_shadowed;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io_div4;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_usb;
@@ -61,7 +59,7 @@ package rstmgr_pkg;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] usb;
   } rstmgr_rst_en_t;
 
-  parameter int NumOutputRst = 17 * PowerDomains;
+  parameter int NumOutputRst = 16 * PowerDomains;
 
   // cpu reset requests and status
   typedef struct packed {
@@ -76,7 +74,8 @@ package rstmgr_pkg;
   };
 
   // Enumeration for pwrmgr hw reset inputs
-  localparam int ResetWidths = $clog2(rstmgr_reg_pkg::NumTotalResets);
+  import rstmgr_reg_pkg::NumTotalResets;
+  localparam int ResetWidths = $clog2(NumTotalResets);
   typedef enum logic [ResetWidths-1:0] {
     ReqPeriResetIdx[0:0],
     ReqMainPwrResetIdx,

@@ -9,16 +9,17 @@
 #include "sw/device/lib/base/math.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/crypto/drivers/aes.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
-#include "sw/device/lib/crypto/drivers/keymgr.h"
+#include "sw/device/lib/crypto/drivers/keymgr_dpe.h"
 #include "sw/device/lib/crypto/drivers/rv_core_ibex.h"
 #include "sw/device/lib/crypto/impl/aes_gcm/aes_gcm.h"
 #include "sw/device/lib/crypto/impl/aes_gcm/ghash.h"
+#include "sw/device/lib/crypto/impl/cmvp.h"
 #include "sw/device/lib/crypto/impl/keyblob.h"
+#include "sw/device/lib/crypto/impl/state.h"
 #include "sw/device/lib/crypto/impl/status.h"
+#include "sw/device/lib/crypto/include/config.h"
 #include "sw/device/lib/crypto/include/datatypes.h"
 #include "sw/device/lib/crypto/include/integrity.h"
-#include "sw/device/lib/crypto/include/security_config.h"
 
 // Module ID for status codes.
 #define MODULE_ID MAKE_MODULE_ID('a', 'g', 'c')
@@ -42,6 +43,23 @@ static_assert(sizeof(aes_gcm_context_t) % sizeof(uint32_t) == 0,
 enum {
   kAesGcmContextNumWords = sizeof(aes_gcm_context_t) / sizeof(uint32_t),
 };
+
+/**
+ * AES cleanup guard.
+ */
+OT_USED static void aes_wipe_guard(uint32_t *dummy) {
+  (void)dummy;
+  (void)aes_clear();
+}
+
+/**
+ * Sideload cleanup guard.
+ */
+OT_USED static void sideload_wipe_guard(hardened_bool_t *is_sideloaded) {
+  if (*is_sideloaded == kHardenedBoolTrue) {
+    (void)keymgr_dpe_sideload_clear_aes();
+  }
+}
 
 /**
  * Save an AES-GCM context.
@@ -70,30 +88,37 @@ static inline status_t gcm_context_restore(otcrypto_aes_gcm_context_t *api_ctx,
 }
 
 /**
- * Remask the key if it is not sideloaded.
+ * Remask the key in the context if it is not sideloaded.
  *
- * Generate a fresh mask and apply it to the current key.
+ * Verifies the existing key checksum and length, generates a fresh mask, and
+ * applies it in-place to the context's key shares.
  *
  * @param[in,out] internal_ctx Internal context object.
  * @return Result of the operation.
  */
 status_t gcm_remask_key(aes_gcm_context_t *internal_ctx) {
-  if (launder32(internal_ctx->key.sideload) == kHardenedBoolFalse) {
-    HARDENED_CHECK_EQ(internal_ctx->key.sideload, kHardenedBoolFalse);
+  HARDENED_CHECK_LE(internal_ctx->key_len,
+                    ARRAYSIZE(internal_ctx->key_shares[0]));
+  aes_key_t key = aes_gcm_context_key(internal_ctx);
+  HARDENED_CHECK_EQ(aes_key_integrity_checksum_check(&key), kHardenedBoolTrue);
+
+  if (launder32(internal_ctx->sideload) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(internal_ctx->sideload, kHardenedBoolFalse);
 
     // Generate a fresh mask the size of one share.
-    uint32_t mask[internal_ctx->key.key_len];
-    HARDENED_TRY(hardened_memshred(mask, internal_ctx->key.key_len));
+    uint32_t mask[ARRAYSIZE(internal_ctx->key_shares[0])];
+    hardened_memshred(mask, internal_ctx->key_len);
 
     // XOR each share with the mask.
-    hardened_xor_in_place((uint32_t *)internal_ctx->key.key_shares[0], mask,
-                          internal_ctx->key.key_len);
-    hardened_xor_in_place((uint32_t *)internal_ctx->key.key_shares[1], mask,
-                          internal_ctx->key.key_len);
+    hardened_xor_in_place(internal_ctx->key_shares[0], mask,
+                          internal_ctx->key_len);
+    hardened_xor_in_place(internal_ctx->key_shares[1], mask,
+                          internal_ctx->key_len);
     // Update the checksum.
-    internal_ctx->key.checksum = aes_key_integrity_checksum(&internal_ctx->key);
+    key = aes_gcm_context_key(internal_ctx);
+    internal_ctx->key_checksum = aes_key_integrity_checksum(&key);
   } else {
-    HARDENED_CHECK_EQ(internal_ctx->key.sideload, kHardenedBoolTrue);
+    HARDENED_CHECK_EQ(internal_ctx->sideload, kHardenedBoolTrue);
   }
 
   return OTCRYPTO_OK;
@@ -114,7 +139,7 @@ status_t gcm_remask_key(aes_gcm_context_t *internal_ctx) {
 static status_t aes_gcm_key_construct(otcrypto_blinded_key_t *blinded_key,
                                       aes_key_t *aes_key) {
   // Key integrity check.
-  if (launder32(integrity_blinded_key_check(blinded_key)) !=
+  if (launder32(otcrypto_integrity_blinded_key_check(blinded_key)) !=
       kHardenedBoolTrue) {
     return OTCRYPTO_BAD_ARGS;
   }
@@ -133,12 +158,8 @@ static status_t aes_gcm_key_construct(otcrypto_blinded_key_t *blinded_key,
   // Set the AES key length (in words).
   aes_key->key_len = keyblob_share_num_words(blinded_key->config);
 
-  // Check for null pointer.
-  if (blinded_key->keyblob == NULL) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-
   if (launder32(blinded_key->config.hw_backed) == kHardenedBoolTrue) {
+    OTCRYPTO_CMVP_OVERRIDE_NOT_APPROVED();
     // In this case, we use an implementation-specific representation; the
     // first "share" is the keyblob and the second share is ignored.
     if (launder32(blinded_key->keyblob_length) != kKeyblobHwBackedBytes) {
@@ -166,13 +187,17 @@ static status_t aes_gcm_key_construct(otcrypto_blinded_key_t *blinded_key,
   }
   HARDENED_CHECK_EQ(aes_key->sideload, blinded_key->config.hw_backed);
 
-  // Create the checksum of the key and store it in the key structure.
+  // Copy the keymgr dpe slot number
+  aes_key->keymgr_dpe_slot_idx = blinded_key->config.keymgr_dpe_slot_idx;
+
+  // Create the checksum of the key and
+  // store it in the key structure.
   aes_key->checksum = aes_key_integrity_checksum(aes_key);
 
   // Second integrity check of the key we got passed into the cryptolib.
   // This check is placed here to catch any corruptions that might have
   // happen after the first check when assembling the `aes_key`.
-  HARDENED_CHECK_EQ(integrity_blinded_key_check(blinded_key),
+  HARDENED_CHECK_EQ(otcrypto_integrity_blinded_key_check(blinded_key),
                     kHardenedBoolTrue);
 
   return OTCRYPTO_OK;
@@ -187,6 +212,12 @@ static status_t aes_gcm_key_construct(otcrypto_blinded_key_t *blinded_key,
  */
 status_t aes_gcm_check_tag_length(size_t word_len,
                                   otcrypto_aes_gcm_tag_len_t tag_len) {
+#ifdef FIPS_MODE
+  if (launder32(tag_len) != kOtcryptoAesGcmTagLen128 &&
+      launder32(tag_len) != kOtcryptoAesGcmTagLen96) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
   size_t bit_len = 0;
   otcrypto_aes_gcm_tag_len_t tag_len_set = launder32(0);
   switch (launder32(tag_len)) {
@@ -213,10 +244,11 @@ status_t aes_gcm_check_tag_length(size_t word_len,
   // Check if we landed in the correct case statement. Use ORs for this to
   // avoid that multiple cases were executed.
   HARDENED_CHECK_EQ(launder32(tag_len_set), tag_len);
+  bit_len = launderw(bit_len);
   HARDENED_CHECK_GT(bit_len, 0);
   HARDENED_CHECK_EQ(bit_len % 32, 0);
 
-  if (launder32(word_len) != bit_len / 32) {
+  if (launderw(word_len) != launderw(bit_len / 32)) {
     return OTCRYPTO_BAD_ARGS;
   }
   HARDENED_CHECK_EQ(word_len, bit_len / 32);
@@ -229,86 +261,41 @@ status_t aes_gcm_check_tag_length(size_t word_len,
   return OTCRYPTO_OK;
 }
 
-/**
- * Actuate the key manager to generate a sideloaded AES-GCM key.
- *
- * The AES driver will not load or clear sideloaded keys by itself, so we need
- * to do it separately at each stage of the AES-GCM operation.
- *
- * Sideloaded keys are stored in the `aes_key_t` struct in a format specific to
- * this AES-GCM implementation: the first "key share" is the diversification
- * data as it would be stored in a blinded keyblob, and the second "share" is
- * completely ignored.
- *
- * If the key is not a sideloaded key, this function does nothing.
- *
- * @param key Key to load.
- * @return OK or errror.
- */
-static status_t load_key_if_sideloaded(const aes_key_t key) {
-  if (launder32(key.sideload) == kHardenedBoolFalse) {
-    return OTCRYPTO_OK;
-  } else if (key.sideload != kHardenedBoolTrue) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-  HARDENED_CHECK_EQ(key.sideload, kHardenedBoolTrue);
-  keymgr_diversification_t diversification;
-  HARDENED_TRY(keyblob_buffer_to_keymgr_diversification(
-      key.key_shares[0], kOtcryptoKeyModeAesGcm, &diversification));
-  return keymgr_generate_key_aes(diversification);
-}
-
-/**
- * Clear the sideload slot if the AES key was sideloaded.
- *
- * It is important to clear the sideload slot before returning to the caller so
- * that other applications can't access the key in between operations.
- *
- * If the key is not a sideloaded key, this function does nothing.
- *
- * @param key Key that was possibly loaded.
- * @return OK or errror.
- */
-static status_t clear_key_if_sideloaded(const aes_key_t key) {
-  if (launder32(key.sideload) == kHardenedBoolFalse) {
-    HARDENED_CHECK_EQ(key.sideload, kHardenedBoolFalse);
-    return OTCRYPTO_OK;
-  } else if (launder32(key.sideload) != kHardenedBoolTrue) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-  HARDENED_CHECK_EQ(key.sideload, kHardenedBoolTrue);
-  return keymgr_sideload_clear_aes();
-}
-
-otcrypto_status_t otcrypto_aes_gcm_encrypt(otcrypto_blinded_key_t *key,
-                                           otcrypto_const_byte_buf_t *plaintext,
-                                           otcrypto_const_word32_buf_t *iv,
-                                           otcrypto_const_byte_buf_t *aad,
-                                           otcrypto_aes_gcm_tag_len_t tag_len,
-                                           otcrypto_byte_buf_t *ciphertext,
-                                           otcrypto_word32_buf_t *auth_tag) {
+otcrypto_status_t otcrypto_aes_gcm_encrypt(
+    otcrypto_blinded_key_t *key, const otcrypto_const_byte_buf_t *plaintext,
+    const otcrypto_const_word32_buf_t *iv, const otcrypto_const_byte_buf_t *aad,
+    otcrypto_aes_gcm_tag_len_t tag_len, otcrypto_byte_buf_t *ciphertext,
+    otcrypto_word32_buf_t *auth_tag) {
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_ENCRYPT);
+  OTCRYPTO_HEALTH_CHECK(kTestAesEcb256DecryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256EncryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256DecryptBit);
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
   // Check for NULL pointers in input pointers and required-nonzero-length data
   // buffers.
-  if (key == NULL || iv->data == NULL || auth_tag->data == NULL) {
+  if (key == NULL || key->keyblob == NULL || iv == NULL || iv->data == NULL ||
+      auth_tag == NULL || auth_tag->data == NULL) {
+    // COVERAGE (MISSING) We do not cover NULL inputs.
     return OTCRYPTO_BAD_ARGS;
   }
-
-  // Randomize the tag before the operation.
-  HARDENED_TRY(hardened_memshred(auth_tag->data, auth_tag->len));
-
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
 
   // Conditionally check for null pointers in data buffers that may be
   // 0-length.
-  if ((aad->len != 0 && aad->data == NULL) ||
+  if (aad == NULL || ciphertext == NULL || plaintext == NULL ||
+      (aad->len != 0 && aad->data == NULL) ||
       (ciphertext->len != 0 && ciphertext->data == NULL) ||
       (plaintext->len != 0 && plaintext->data == NULL)) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
+
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Ensure the plaintext and ciphertext lengths match.
-  if (launder32(ciphertext->len) != plaintext->len) {
+  if (launderw(ciphertext->len) != launderw(plaintext->len)) {
     return OTCRYPTO_BAD_ARGS;
   }
   HARDENED_CHECK_EQ(ciphertext->len, plaintext->len);
@@ -316,68 +303,68 @@ otcrypto_status_t otcrypto_aes_gcm_encrypt(otcrypto_blinded_key_t *key,
   // Check the tag length.
   HARDENED_TRY(aes_gcm_check_tag_length(auth_tag->len, tag_len));
 
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  // Randomize the tag before the operation.
+  hardened_memshred(auth_tag->data, auth_tag->len);
 
   // Construct the AES key.
   aes_key_t aes_key;
   HARDENED_TRY(aes_gcm_key_construct(key, &aes_key));
-  HARDENED_TRY(load_key_if_sideloaded(aes_key));
+  if (launder32(aes_key.sideload) == kHardenedBoolTrue) {
+    is_sideloaded = kHardenedBoolTrue;
+  }
 
   // Call the core encryption operation.
-  HARDENED_TRY(aes_gcm_encrypt(
-      aes_key, iv->len, iv->data, plaintext->len, plaintext->data, aad->len,
-      aad->data, auth_tag->len, auth_tag->data, ciphertext->data));
+  HARDENED_TRY(aes_gcm_encrypt(aes_key, iv, plaintext, aad, auth_tag,
+                               key->config.security_level, ciphertext));
 
-  HARDENED_TRY(clear_key_if_sideloaded(aes_key));
-
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffers
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(plaintext));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(iv));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(aad));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(ciphertext));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(auth_tag));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_decrypt(
-    otcrypto_blinded_key_t *key, otcrypto_const_byte_buf_t *ciphertext,
-    otcrypto_const_word32_buf_t *iv, otcrypto_const_byte_buf_t *aad,
-    otcrypto_aes_gcm_tag_len_t tag_len, otcrypto_const_word32_buf_t *auth_tag,
-    otcrypto_byte_buf_t *plaintext, hardened_bool_t *success) {
+    otcrypto_blinded_key_t *key, const otcrypto_const_byte_buf_t *ciphertext,
+    const otcrypto_const_word32_buf_t *iv, const otcrypto_const_byte_buf_t *aad,
+    otcrypto_aes_gcm_tag_len_t tag_len,
+    const otcrypto_const_word32_buf_t *auth_tag, otcrypto_byte_buf_t *plaintext,
+    hardened_bool_t *success) {
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_DECRYPT);
+  OTCRYPTO_HEALTH_CHECK(kTestAesEcb256DecryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256EncryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256DecryptBit);
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
   // Check for NULL pointers in input pointers and required-nonzero-length data
   // buffers.
-  if (key == NULL || iv->data == NULL || auth_tag->data == NULL) {
+  if (key == NULL || key->keyblob == NULL || iv == NULL || iv->data == NULL ||
+      auth_tag == NULL || auth_tag->data == NULL || success == NULL) {
+    // COVERAGE (MISSING) Null required input pointers in decrypt are not
+    // covered.
     return OTCRYPTO_BAD_ARGS;
   }
 
   // Conditionally check for null pointers in data buffers that may be
   // 0-length.
-  if ((aad->len != 0 && aad->data == NULL) ||
+  if (aad == NULL || ciphertext == NULL || plaintext == NULL ||
+      (aad->len != 0 && aad->data == NULL) ||
       (ciphertext->len != 0 && ciphertext->data == NULL) ||
       (plaintext->len != 0 && plaintext->data == NULL)) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
+  *success = kHardenedBoolFalse;
 
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Construct the AES key.
   aes_key_t aes_key;
   HARDENED_TRY(aes_gcm_key_construct(key, &aes_key));
-  HARDENED_TRY(load_key_if_sideloaded(aes_key));
+  if (launder32(aes_key.sideload) == kHardenedBoolTrue) {
+    is_sideloaded = kHardenedBoolTrue;
+  }
 
   // Ensure the plaintext and ciphertext lengths match.
-  if (launder32(ciphertext->len) != plaintext->len) {
+  if (launderw(ciphertext->len) != launderw(plaintext->len)) {
     return OTCRYPTO_BAD_ARGS;
   }
   HARDENED_CHECK_EQ(ciphertext->len, plaintext->len);
@@ -386,163 +373,166 @@ otcrypto_status_t otcrypto_aes_gcm_decrypt(
   HARDENED_TRY(aes_gcm_check_tag_length(auth_tag->len, tag_len));
 
   // Call the core decryption operation.
-  HARDENED_TRY(aes_gcm_decrypt(
-      aes_key, iv->len, iv->data, ciphertext->len, ciphertext->data, aad->len,
-      aad->data, auth_tag->len, auth_tag->data, plaintext->data, success));
+  HARDENED_TRY(aes_gcm_decrypt(aes_key, iv, ciphertext, aad, auth_tag,
+                               plaintext, key->config.security_level, success));
 
-  HARDENED_TRY(clear_key_if_sideloaded(aes_key));
-
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffers
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(plaintext));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(iv));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(aad));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(ciphertext));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(auth_tag));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_encrypt_init(
-    otcrypto_blinded_key_t *key, otcrypto_const_word32_buf_t *iv,
+    otcrypto_blinded_key_t *key, const otcrypto_const_word32_buf_t *iv,
     otcrypto_aes_gcm_context_t *ctx) {
-  if (key == NULL || key->keyblob == NULL || iv->data == NULL || ctx == NULL) {
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_ENCRYPT_INIT);
+  OTCRYPTO_HEALTH_CHECK(kTestAesEcb256DecryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256EncryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256DecryptBit);
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (key == NULL || key->keyblob == NULL || iv == NULL || iv->data == NULL ||
+      ctx == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
 
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Construct the AES key.
   aes_key_t aes_key;
   HARDENED_TRY(aes_gcm_key_construct(key, &aes_key));
-  HARDENED_TRY(load_key_if_sideloaded(aes_key));
+  if (launder32(aes_key.sideload) == kHardenedBoolTrue) {
+    is_sideloaded = kHardenedBoolTrue;
+  }
 
   // Call the internal init operation.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   internal_ctx.security_level = key->config.security_level;
-  HARDENED_TRY(aes_gcm_encrypt_init(aes_key, iv->len, iv->data, &internal_ctx));
+  HARDENED_TRY(aes_gcm_encrypt_init(aes_key, iv, &internal_ctx));
 
-  // Save the context and clear the key if needed.
+  // Save the context.
   HARDENED_TRY(gcm_context_save(&internal_ctx, ctx));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffer
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(iv));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_decrypt_init(
-    otcrypto_blinded_key_t *key, otcrypto_const_word32_buf_t *iv,
+    otcrypto_blinded_key_t *key, const otcrypto_const_word32_buf_t *iv,
     otcrypto_aes_gcm_context_t *ctx) {
-  if (key == NULL || key->keyblob == NULL || iv->data == NULL || ctx == NULL) {
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_DECRYPT_INIT);
+  OTCRYPTO_HEALTH_CHECK(kTestAesEcb256DecryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256EncryptBit);
+  OTCRYPTO_HEALTH_CHECK(kTestAesGcm256DecryptBit);
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (key == NULL || key->keyblob == NULL || iv == NULL || iv->data == NULL ||
+      ctx == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
 
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Construct the AES key.
   aes_key_t aes_key;
   HARDENED_TRY(aes_gcm_key_construct(key, &aes_key));
-  HARDENED_TRY(load_key_if_sideloaded(aes_key));
+  if (launder32(aes_key.sideload) == kHardenedBoolTrue) {
+    // COVERAGE (MISSING) Sideloaded keys with streaming decrypt_init are not
+    // covered.
+    is_sideloaded = kHardenedBoolTrue;
+  }
 
   // Call the internal init operation.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   internal_ctx.security_level = key->config.security_level;
-  HARDENED_TRY(aes_gcm_decrypt_init(aes_key, iv->len, iv->data, &internal_ctx));
+  HARDENED_TRY(aes_gcm_decrypt_init(aes_key, iv, &internal_ctx));
 
-  // Save the context and clear the key if needed.
+  // Save the context.
   HARDENED_TRY(gcm_context_save(&internal_ctx, ctx));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffer
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(iv));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
-otcrypto_status_t otcrypto_aes_gcm_update_aad(otcrypto_aes_gcm_context_t *ctx,
-                                              otcrypto_const_byte_buf_t *aad) {
-  if (ctx == NULL || aad->data == NULL) {
+otcrypto_status_t otcrypto_aes_gcm_update_aad(
+    otcrypto_aes_gcm_context_t *ctx, const otcrypto_const_byte_buf_t *aad) {
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_UPDATE_AAD);
+  OTCRYPTO_LOCKED_STATE_CHECK();
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (ctx == NULL || aad == NULL || (aad->len != 0 && aad->data == NULL)) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
 
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  if (aad->len == 0) {
-    // Nothing to do.
-    return OTCRYPTO_OK;
-  }
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Restore the AES-GCM context object and load the key if needed.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   HARDENED_TRY(gcm_context_restore(ctx, &internal_ctx));
-  HARDENED_TRY(load_key_if_sideloaded(internal_ctx.key));
+  if (internal_ctx.input_len > 0) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  if (launder32(internal_ctx.sideload) == kHardenedBoolTrue) {
+    OTCRYPTO_CMVP_OVERRIDE_NOT_APPROVED();
+    is_sideloaded = kHardenedBoolTrue;
+  }
+  if (aad->len == 0) {
+    // Nothing to do.
+    // COVERAGE (MISSING) We do not cover the length 0 aad on update.
+    return otcrypto_eval_exit(OTCRYPTO_OK);
+  }
 
   // Call the internal update operation.
-  HARDENED_TRY(aes_gcm_update_aad(&internal_ctx, aad->len, aad->data));
+  HARDENED_TRY(aes_gcm_update_aad(&internal_ctx, aad));
 
-  // Save the context and clear the key if needed.
+  // Save the context.
   HARDENED_TRY(gcm_context_save(&internal_ctx, ctx));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffer
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(aad));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_update_encrypted_data(
-    otcrypto_aes_gcm_context_t *ctx, otcrypto_const_byte_buf_t *input,
+    otcrypto_aes_gcm_context_t *ctx, const otcrypto_const_byte_buf_t *input,
     otcrypto_byte_buf_t *output, size_t *output_bytes_written) {
-  if (ctx == NULL || input->data == NULL || output->data == NULL ||
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_UPDATE_ENCRYPTED_DATA);
+  OTCRYPTO_LOCKED_STATE_CHECK();
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (ctx == NULL || input == NULL || output == NULL ||
       output_bytes_written == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
+  if ((input->len != 0 && input->data == NULL) ||
+      (output->len != 0 && output->data == NULL)) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
   *output_bytes_written = 0;
 
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  if (input->len == 0) {
-    // Nothing to do.
-    return OTCRYPTO_OK;
-  }
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
 
   // Restore the AES-GCM context object and load the key if needed.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   HARDENED_TRY(gcm_context_restore(ctx, &internal_ctx));
-  HARDENED_TRY(load_key_if_sideloaded(internal_ctx.key));
+  if (launder32(internal_ctx.sideload) == kHardenedBoolTrue) {
+    OTCRYPTO_CMVP_OVERRIDE_NOT_APPROVED();
+    is_sideloaded = kHardenedBoolTrue;
+  }
+  if (input->len == 0) {
+    // Nothing to do.
+    // COVERAGE (MISSING) We do not cover the length 0 input on update.
+    return otcrypto_eval_exit(OTCRYPTO_OK);
+  }
   // Remask the key if it is not sideloaded.
   HARDENED_TRY(gcm_remask_key(&internal_ctx));
 
@@ -560,54 +550,55 @@ otcrypto_status_t otcrypto_aes_gcm_update_encrypted_data(
   }
 
   // Call the internal update operation.
-  HARDENED_TRY(aes_gcm_update_encrypted_data(&internal_ctx, input->len,
-                                             input->data, output_bytes_written,
-                                             output->data));
+  HARDENED_TRY(aes_gcm_update_encrypted_data(&internal_ctx, input, output,
+                                             output_bytes_written));
 
-  // Save the context and clear the key if needed.
+  // Save the context.
   HARDENED_TRY(gcm_context_save(&internal_ctx, ctx));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffers
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(input));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(output));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_encrypt_final(
     otcrypto_aes_gcm_context_t *ctx, otcrypto_aes_gcm_tag_len_t tag_len,
     otcrypto_byte_buf_t *ciphertext, size_t *ciphertext_bytes_written,
     otcrypto_word32_buf_t *auth_tag) {
-  if (ctx == NULL || ciphertext_bytes_written == NULL ||
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_ENCRYPT_FINAL);
+  OTCRYPTO_LOCKED_STATE_CHECK();
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (ctx == NULL || ciphertext_bytes_written == NULL || auth_tag == NULL ||
       auth_tag->data == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
-  if (ciphertext->len != 0 && ciphertext->data == NULL) {
+  if (ciphertext == NULL ||
+      (ciphertext->len != 0 && ciphertext->data == NULL)) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
   *ciphertext_bytes_written = 0;
-
-  // Randomize the tag before the operation.
-  HARDENED_TRY(hardened_memshred(auth_tag->data, auth_tag->len));
-
-  // Ensure entropy complex is initialized.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
 
   // Check the tag length.
   HARDENED_TRY(aes_gcm_check_tag_length(auth_tag->len, tag_len));
 
+  // Randomize the tag before the operation.
+  hardened_memshred(auth_tag->data, auth_tag->len);
+
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
+
   // Restore the AES-GCM context object and load the key if needed.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   HARDENED_TRY(gcm_context_restore(ctx, &internal_ctx));
-  HARDENED_TRY(load_key_if_sideloaded(internal_ctx.key));
+  if (internal_ctx.is_encrypt != kHardenedBoolTrue) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  if (launder32(internal_ctx.sideload) == kHardenedBoolTrue) {
+    OTCRYPTO_CMVP_OVERRIDE_NOT_APPROVED();
+    is_sideloaded = kHardenedBoolTrue;
+  }
   // Remask the key if it is not sideloaded.
   HARDENED_TRY(gcm_remask_key(&internal_ctx));
 
@@ -619,52 +610,55 @@ otcrypto_status_t otcrypto_aes_gcm_encrypt_final(
   }
 
   // Call the internal final operation.
-  HARDENED_TRY(aes_gcm_encrypt_final(&internal_ctx, auth_tag->len,
-                                     auth_tag->data, ciphertext_bytes_written,
-                                     ciphertext->data));
+  HARDENED_TRY(aes_gcm_encrypt_final(&internal_ctx, auth_tag, ciphertext,
+                                     ciphertext_bytes_written));
 
-  // Clear the context and the key if needed.
-  HARDENED_TRY(hardened_memshred(ctx->data, ARRAYSIZE(ctx->data)));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
+  // Clear the context.
+  hardened_memshred(ctx->data, ARRAYSIZE(ctx->data));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffers
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(ciphertext));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(auth_tag));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }
 
 otcrypto_status_t otcrypto_aes_gcm_decrypt_final(
-    otcrypto_aes_gcm_context_t *ctx, otcrypto_const_word32_buf_t *auth_tag,
+    otcrypto_aes_gcm_context_t *ctx,
+    const otcrypto_const_word32_buf_t *auth_tag,
     otcrypto_aes_gcm_tag_len_t tag_len, otcrypto_byte_buf_t *plaintext,
     size_t *plaintext_bytes_written, hardened_bool_t *success) {
-  if (ctx == NULL || plaintext_bytes_written == NULL ||
+  OTCRYPTO_SET_CMVP_INDICATOR(OTCRYPTO_FUNCTION_AES_GCM_DECRYPT_FINAL);
+  OTCRYPTO_LOCKED_STATE_CHECK();
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (ctx == NULL || plaintext_bytes_written == NULL || auth_tag == NULL ||
       auth_tag->data == NULL || success == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
-  if (plaintext->len != 0 && plaintext->data == NULL) {
+  if (plaintext == NULL || (plaintext->len != 0 && plaintext->data == NULL)) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
   *plaintext_bytes_written = 0;
   *success = kHardenedBoolFalse;
-
-  // Entropy complex needs to be initialized for `memshred`.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Store the iCache state (on or off) and disable it when it is on.
-  hardened_bool_t icache_saved_state;
-  HARDENED_TRY(ibex_disable_icache(&icache_saved_state));
 
   // Check the tag length.
   HARDENED_TRY(aes_gcm_check_tag_length(auth_tag->len, tag_len));
 
+  hardened_bool_t is_sideloaded __attribute__((cleanup(sideload_wipe_guard))) =
+      kHardenedBoolFalse;
+  uint32_t hw_cleanup_guard __attribute__((cleanup(aes_wipe_guard))) = 1;
+  barrier32(hw_cleanup_guard);
+
   // Restore the AES-GCM context object and load the key if needed.
-  aes_gcm_context_t internal_ctx;
+  aes_gcm_context_t internal_ctx
+      __attribute__((cleanup(aes_gcm_context_shred)));
   HARDENED_TRY(gcm_context_restore(ctx, &internal_ctx));
-  HARDENED_TRY(load_key_if_sideloaded(internal_ctx.key));
+  if (internal_ctx.is_encrypt != kHardenedBoolFalse) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  if (launder32(internal_ctx.sideload) == kHardenedBoolTrue) {
+    // COVERAGE (MISSING) Sideloaded keys with streaming decrypt_final are not
+    // covered.
+    OTCRYPTO_CMVP_OVERRIDE_NOT_APPROVED();
+    is_sideloaded = kHardenedBoolTrue;
+  }
   // Remask the key if it is not sideloaded.
   HARDENED_TRY(gcm_remask_key(&internal_ctx));
 
@@ -676,20 +670,11 @@ otcrypto_status_t otcrypto_aes_gcm_decrypt_final(
   }
 
   // Call the internal final operation.
-  HARDENED_TRY(aes_gcm_decrypt_final(&internal_ctx, auth_tag->len,
-                                     auth_tag->data, plaintext_bytes_written,
-                                     plaintext->data, success));
+  HARDENED_TRY(aes_gcm_decrypt_final(&internal_ctx, auth_tag, plaintext,
+                                     plaintext_bytes_written, success));
 
-  // Clear the context and the key if needed.
-  HARDENED_TRY(hardened_memshred(ctx->data, ARRAYSIZE(ctx->data)));
-  HARDENED_TRY(clear_key_if_sideloaded(internal_ctx.key));
+  // Clear the context.
+  hardened_memshred(ctx->data, ARRAYSIZE(ctx->data));
 
-  // Enable the iCache if it was previously enabled.
-  ibex_restore_icache(icache_saved_state);
-
-  // Verify the input buffers
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(auth_tag));
-  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(plaintext));
-
-  return OTCRYPTO_OK;
+  return otcrypto_eval_exit(OTCRYPTO_OK);
 }

@@ -76,10 +76,10 @@ The following is a list of common features and settings:
   objection handle of the corresponding CSR field and valued with the expected
   value. This is the list of CSR fields that are modified when an alert triggers
   due to TL integrity violation event. The DV user is required to build this list
-  in the `initialize()` method after `super.initialize(csr_base_addr);`
+  in the `initialize` method after calling `super.initialize`
 ```systemverilog
-virtual function void initialize(bit [31:0] csr_base_addr = '1);
-  super.initialize(csr_base_addr); // ral model is created in `super.initialize`
+virtual function void initialize(bit inherit_ral_models = 1'b0);
+  super.initialize(inherit_ral_models); // ral model is created in `super.initialize`
   tl_intg_alert_fields[ral.a_status_reg.a_field] = value;
 ```
 
@@ -176,7 +176,7 @@ the above components are created based on env cfg settings, along with the TileL
 host agent and alert device agents if the module has alerts. In the connect phase,
 the scoreboard connects with the monitor within the TileLink agent to be able to
 grab packets from the TL interface during address and the data phases. The scoreboard
-also connects the alert monitor within the alert_esc_agent to grab packets
+also connects the alert monitor within the alert_agent to grab packets
 regarding alert handshake status. In the end of elaboration phase, the ral
 model within the env cfg handle is locked and the ral sequencer and adapters are
 set to be used with the TileLink interface.
@@ -384,9 +384,9 @@ from this CIP library class, please follow the steps below:
   so that creating alert host agents will take the updated `list_of_alerts` variable.
   For example in `otp_ctrl_env_cfg.sv`:
   ```systemverilog
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
     list_of_alerts = otp_ctrl_env_pkg::LIST_OF_ALERTS;
-    super.initialize(csr_base_addr);
+    super.initialize(inherit_ral_models);
   ```
 * **tb.sv**: Add `DV_ALERT_IF_CONNECT` macro that declares alert interfaces,
   connect alert interface wirings with DUT, and set alert_if to uvm_config_db.
@@ -424,8 +424,8 @@ Refer to section [cip_base_env_cfg](#cip_base_env_cfg) for more information on t
 The user may update these 2 variables as follows.
 ```systemverilog
 class ip_env_cfg extends cip_base_env_cfg #(.RAL_T(ip_reg_block));
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
-    super.initialize(csr_base_addr);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
+    super.initialize(inherit_ral_models);
     tl_intg_alert_name = "fatal_fault_err";
     // csr / field name may vary in different IPs
     tl_intg_alert_fields[ral.fault_status.intg_err] = 1;
@@ -464,8 +464,8 @@ The countermeasure of shadow CSRs can be fully verified via importing [shadow_re
 The details of the test sequences are described in the testplan. Users need to assign the status CSR fields to `cfg.shadow_update_err_status_fields` and `cfg.shadow_storage_err_status_fields` for update error and storage error respectively.
 ```systemverilog
 class ip_env_cfg extends cip_base_env_cfg #(.RAL_T(ip_reg_block));
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
-    super.initialize(csr_base_addr);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
+    super.initialize(inherit_ral_models);
     // csr / field name may vary in different IPs
     shadow_update_err_status_fields[ral.err_code.invalid_shadow_update] = 1;
     shadow_storage_err_status_fields[ral.fault_status.shadow] = 1;
@@ -550,15 +550,15 @@ package ip_env_pkg;
 4. Set alert name for countermeasure if the alert name is different from the default name - “fatal_fault”.
 ```systemverilog
 class ip_env_cfg extends cip_base_env_cfg #(.RAL_T(ip_reg_block));
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
-    super.initialize(csr_base_addr);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
+    super.initialize(inherit_ral_models);
     sec_cm_alert_name = "fatal_check_error";
 ```
 
 5. Override the `check_sec_cm_fi_resp` task in ip_common_vseq to add additional sequences and checks after fault injection.
-This is an example from keymgr, in which CSR `fault_status` will be updated according to the location of the fault and the operation after fault inject will lead design to enter `StInvalid` state.
+This is an example from keymgr_dpe, in which CSR `fault_status` will be updated according to the location of the fault and the operation after fault inject will lead design to enter `StWorkDpeInvalid` state.
 ```systemverilog
-class keymgr_common_vseq extends keymgr_base_vseq;
+class keymgr_dpe_common_vseq extends keymgr_dpe_base_vseq;
   virtual task check_sec_cm_fi_resp(sec_cm_base_if_proxy if_proxy);
     bit[TL_DW-1:0] exp;
 
@@ -566,35 +566,45 @@ class keymgr_common_vseq extends keymgr_base_vseq;
 
     case (if_proxy.sec_cm_type)
       SecCmPrimCount: begin
-        // more than one prim_count are used, distinguishing them through the path of the primitive.
         if (!uvm_re_match("*.u_reseed_ctrl*", if_proxy.path)) begin
-          exp[keymgr_pkg::FaultReseedCnt] = 1;
+          exp[keymgr_dpe_pkg::FaultReseedCnt] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultReseedCnt);
+        end else if (!uvm_re_match("*.u_kmac_if*", if_proxy.path)) begin
+          exp[keymgr_dpe_pkg::FaultKmacFsm] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultKmacFsm);
         end else begin
-          exp[keymgr_pkg::FaultCtrlCnt] = 1;
+          exp[keymgr_dpe_pkg::FaultCtrlCnt] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultCtrlCnt);
         end
       end
       SecCmPrimSparseFsmFlop: begin
-        exp[keymgr_pkg::FaultCtrlFsm] = 1;
+        if (!uvm_re_match("*.u_kmac_if*", if_proxy.path)) begin
+          exp[keymgr_dpe_pkg::FaultKmacFsm] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultKmacFsm);
+        end else if (!uvm_re_match("*.u_sideload_ctrl*", if_proxy.path)) begin
+          exp[keymgr_dpe_pkg::FaultSideFsm] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultSideFsm);
+        end else begin
+          exp[keymgr_dpe_pkg::FaultCtrlFsm] = 1;
+          if (cfg.en_cov) cov.fault_status_cg.sample(keymgr_dpe_pkg::FaultCtrlFsm);
+        end
       end
       default: `uvm_fatal(`gfn, $sformatf("unexpected sec_cm_type %s", if_proxy.sec_cm_type.name))
     endcase
     csr_rd_check(.ptr(ral.fault_status), .compare_value(exp));
 
-    // after an advance, keymgr should enter StInvalid
-    keymgr_advance();
-    csr_rd_check(.ptr(ral.op_status), .compare_value(keymgr_pkg::OpDoneFail));
-    csr_rd_check(.ptr(ral.working_state), .compare_value(keymgr_pkg::StInvalid));
+    check_after_fi();
   endtask : check_sec_cm_fi_resp
 ```
 
 6. Fault injection may trigger unexpected SVA errors. Override the `sec_cm_fi_ctrl_svas` function to disable them. `sec_cm_fi_ctrl_svas(.enable(1))` will be invoked before injecting fault. After reset, `sec_cm_fi_ctrl_svas(.enable(0))` will be called to re-enable the SVA checks.
 ```systemverilog
-class keymgr_common_vseq extends keymgr_base_vseq;
+class keymgr_dpe_common_vseq extends keymgr_dpe_base_vseq;
    virtual function void sec_cm_fi_ctrl_svas(sec_cm_base_if_proxy if_proxy, bit enable);
     case (if_proxy.sec_cm_type)
       SecCmPrimCount: begin
         if (enable) begin
-          $asserton(0, "tb.keymgr_kmac_intf");
+          $asserton(0, "tb.kmac_if");
           $asserton(0, "tb.dut.tlul_assert_device.gen_device.dDataKnown_A");
           $asserton(0, "tb.dut.u_ctrl.DataEn_A");
           $asserton(0, "tb.dut.u_ctrl.DataEnDis_A");
@@ -602,7 +612,7 @@ class keymgr_common_vseq extends keymgr_base_vseq;
           $asserton(0, "tb.dut.u_kmac_if.LastStrb_A");
           $asserton(0, "tb.dut.KmacDataKnownO_A");
         end else begin
-          $assertoff(0, "tb.keymgr_kmac_intf");
+          $assertoff(0, "tb.kmac_if");
           $assertoff(0, "tb.dut.tlul_assert_device.gen_device.dDataKnown_A");
           $assertoff(0, "tb.dut.u_ctrl.DataEn_A");
           $assertoff(0, "tb.dut.u_ctrl.DataEnDis_A");

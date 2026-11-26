@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "sw/device/lib/base/hardened_memory.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
 #include "sw/device/lib/crypto/impl/aes_kwp/aes_kwp.h"
 #include "sw/device/lib/crypto/impl/status.h"
+#include "sw/device/lib/crypto/include/config.h"
+#include "sw/device/lib/crypto/include/entropy_src.h"
 #include "sw/device/lib/runtime/log.h"
 #include "sw/device/lib/testing/test_framework/check.h"
 #include "sw/device/lib/testing/test_framework/ottf_main.h"
@@ -96,16 +97,19 @@ static status_t aes_kwp_unwrap_kat(const uint32_t *kek, size_t kek_words,
   size_t ptext_words = (ptext_bytes + sizeof(uint32_t) - 1) / sizeof(uint32_t);
   uint32_t act_ptext[ptext_words];
   hardened_bool_t success;
+  size_t act_ptext_len;
   TRY(aes_kwp_unwrap(aes_kek, ctext, ctext_words * sizeof(uint32_t), &success,
-                     act_ptext));
+                     act_ptext, &act_ptext_len));
 
   // Check results.
   if (valid) {
     TRY_CHECK(success == kHardenedBoolTrue);
+    TRY_CHECK(act_ptext_len == ptext_bytes);
     TRY_CHECK_ARRAYS_EQ((unsigned char *)act_ptext, (unsigned char *)ptext,
                         ptext_bytes);
   } else {
     TRY_CHECK(success == kHardenedBoolFalse);
+    TRY_CHECK(act_ptext_len == 0);
   }
 
   return OK_STATUS();
@@ -155,7 +159,7 @@ OTTF_DEFINE_TEST_CONFIG();
 bool test_main(void) {
   status_t result = OK_STATUS();
 
-  CHECK_STATUS_OK(entropy_complex_init());
+  CHECK_STATUS_OK(otcrypto_init(kOtcryptoKeySecurityLevelLow));
   EXECUTE_TEST(result, no_padding_test);
   EXECUTE_TEST(result, needs_padding_test);
 

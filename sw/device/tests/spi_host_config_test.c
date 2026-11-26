@@ -48,7 +48,7 @@ static status_t configure_pinmux(const dif_pinmux_t *pinmux);
 bool test_main(void) {
   dif_spi_host_t spi_host;
   mmio_region_t base_addr =
-      mmio_region_from_addr(TOP_EARLGREY_PINMUX_AON_BASE_ADDR);
+      mmio_region_from_addr(TOP_EARLGREY_PINMUX_BASE_ADDR);
 
   dif_pinmux_t pinmux;
   CHECK_DIF_OK(dif_pinmux_init(base_addr, &pinmux));
@@ -65,7 +65,7 @@ bool test_main(void) {
 static status_t spi_config_test(dif_spi_host_t *spi) {
   dif_spi_host_config_t config = {
       .spi_clock = kSpiClock,
-      .peripheral_clock_freq_hz = (uint32_t)kClockFreqHiSpeedPeripheralHz / 2,
+      .peripheral_clock_freq_hz = (uint32_t)kClockFreqHiSpeedPeripheralHz,
   };
   backdoor_cpha = UINT8_MAX;
   backdoor_cpol = UINT8_MAX;
@@ -93,7 +93,7 @@ static status_t spi_config_test(dif_spi_host_t *spi) {
 static status_t configure_pinmux(const dif_pinmux_t *pinmux) {
   // CSB.
   TRY(dif_pinmux_output_select(pinmux, kTopEarlgreyPinmuxMioOutIor10,
-                               kTopEarlgreyPinmuxOutselSpiHost1Csb));
+                               kTopEarlgreyPinmuxOutselSpiHost1Csb0));
   // SCLK.
   TRY(dif_pinmux_output_select(pinmux, kTopEarlgreyPinmuxMioOutIor11,
                                kTopEarlgreyPinmuxOutselSpiHost1Sck));

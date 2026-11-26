@@ -14,6 +14,10 @@ module kmac
   // If it is enabled, the result digest will be two set of 1600bit.
   parameter bit EnMasking = 1,
 
+  // EnFullKmac: Enable full KMAC. If disabled, this module is stripped
+  // down to only support SHA3, SHAKE and cSHAKE.
+  parameter bit EnFullKmac = 1,
+
   // In case EnMasking == 0, this defines whether SW can provide a masked key or whether Share 1 of
   // the SW key is simply ignored. In case EnMasking == 1, this parameter has no meaning, always
   // both shares of the key provided by SW are used.
@@ -29,8 +33,9 @@ module kmac
 
   // Accept SW message when idle and before receiving a START command. Useful for SCA only.
   parameter bit SecIdleAcceptSwMsg          = 1'b0,
-  parameter int unsigned NumAppIntf         = 3,
-  parameter app_config_t AppCfg[NumAppIntf] = '{AppCfgKeyMgr, AppCfgLcCtrl, AppCfgRomCtrl},
+  parameter int unsigned NumAppIntf         = 4,
+  parameter app_config_t AppCfg[NumAppIntf] = '{EnFullKmac ? AppCfgKeyMgr : AppCfgKeyMgrStripped,
+                                                AppCfgLcCtrl, AppCfgRomCtrl, AppCfgOtbn},
 
   parameter lfsr_perm_t RndCnstLfsrPerm = RndCnstLfsrPermDefault,
   parameter lfsr_seed_t RndCnstLfsrSeed = RndCnstLfsrSeedDefault,
@@ -57,7 +62,7 @@ module kmac
   output prim_alert_pkg::alert_tx_t [NumAlerts-1:0] alert_tx_o,
 
   // KeyMgr sideload (secret key) interface
-  input keymgr_pkg::hw_key_req_t keymgr_key_i,
+  input keymgr_dpe_pkg::hw_key_req_t keymgr_key_i,
 
   // KeyMgr KDF data path
   input  app_req_t [NumAppIntf-1:0] app_i,
@@ -93,35 +98,35 @@ module kmac
   /////////////////
   // This state machine is to track the current process based on SW input and
   // KMAC operation.
-  // Encoding generated with:
-  // $ ./util/design/sparse-fsm-encode.py -d 3 -m 6 -n 6 \
-  //      -s 1966361510 --language=sv
+  // Encoding generated at commit 88ec88cefa using Python 3.12.13 with:
+  // $ ./util/design/sparse-fsm-encode.py --language=sv \
+  //     --seed 1966361510 --distance 3 --states 7 --bits 6
   //
   // Hamming distance histogram:
   //
   //  0: --
   //  1: --
   //  2: --
-  //  3: |||||||||||||||||||| (53.33%)
-  //  4: ||||||||||||||| (40.00%)
-  //  5: || (6.67%)
+  //  3: |||||||||||||||||||| (57.14%)
+  //  4: ||||||||||||||| (42.86%)
+  //  5: --
   //  6: --
   //
   // Minimum Hamming distance: 3
-  // Maximum Hamming distance: 5
-  // Minimum Hamming weight: 2
-  // Maximum Hamming weight: 5
+  // Maximum Hamming distance: 4
+  // Minimum Hamming weight: 3
+  // Maximum Hamming weight: 4
   //
   localparam int StateWidth = 6;
   typedef enum logic [StateWidth-1:0] {
     // Idle state
-    KmacIdle = 6'b001011,
+    KmacIdle = 6'b001110,
 
     // When software writes CmdStart @ KmacIdle and kmac_en, FSM moves to this
-    KmacPrefix = 6'b000110,
+    KmacPrefix = 6'b011011,
 
     // When SHA3 engine processes Key block, FSM moves to here.
-    KmacKeyBlock = 6'b111110,
+    KmacKeyBlock = 6'b100011,
 
     // Message Feed
     KmacMsgFeed = 6'b010101,
@@ -129,8 +134,11 @@ module kmac
     // Complete and squeeze
     KmacDigest = 6'b101101,
 
+    // Absorb stopped, the keccak state holds a context for SW to save
+    KmacStop = 6'b111000,
+
     // Error
-    KmacTerminalError = 6'b110000
+    KmacTerminalError = 6'b110110
 
   } kmac_st_e;
 
@@ -153,10 +161,12 @@ module kmac
 
   // SHA3 core control signals and its response.
   // Sequence: start --> process(multiple) --> get absorbed event --> {run -->} done
-  logic sha3_start, sha3_run, unused_sha3_squeeze;
+  logic sha3_start, sha3_run, sha3_squeezing;
+  logic sha3_stop, sha3_continue, sha3_stop_error;
   prim_mubi_pkg::mubi4_t sha3_done;
   prim_mubi_pkg::mubi4_t sha3_done_d;
   prim_mubi_pkg::mubi4_t sha3_absorbed;
+  prim_mubi_pkg::mubi4_t sha3_stopped;
 
   // Indicate one block processed
   logic sha3_block_processed;
@@ -203,6 +213,19 @@ module kmac
   logic reg_state_valid;
   logic [sha3_pkg::StateW-1:0] reg_state [Share];
 
+  // SW state restore, driven by u_staterdwr
+  // The state is written one bus word at a time.
+  localparam int unsigned StateWrWidth   = top_pkg::TL_DW;
+  localparam int unsigned StateWrEntries = sha3_pkg::StateW / StateWrWidth;
+  localparam int unsigned StateWrAddrW   = $clog2(StateWrEntries);
+
+  logic                    reg_state_write_en;
+  logic                    state_write_en;
+  prim_mubi_pkg::mubi4_t   state_clear;
+  logic [Share-1:0]        state_we;
+  logic [StateWrAddrW-1:0] state_waddr;
+  logic [StateWrWidth-1:0] state_wdata;
+
   // SHA3 Entropy interface
   logic sha3_rand_valid, sha3_rand_early, sha3_rand_update, sha3_rand_consumed;
   logic [sha3_pkg::StateW/2-1:0] sha3_rand_data;
@@ -216,13 +239,6 @@ module kmac
   logic [kmac_pkg::MsgWidth-1:0] msgfifo_data [Share];
   logic [kmac_pkg::MsgStrbW-1:0] msgfifo_strb        ;
   logic                          msgfifo_ready       ;
-
-  if (EnMasking) begin : gen_msgfifo_data_masked
-    // In Masked mode, the input message data is split into two shares.
-    // Only concern, however, here is the secret key. So message can be
-    // put into only one share and other is 0.
-    assign msgfifo_data[1] = '0;
-  end
 
   // TL-UL Adapter(MSG_FIFO) signals
   logic        tlram_req;
@@ -238,15 +254,16 @@ module kmac
   logic [31:0] tlram_wmask_endian;
 
   logic                          sw_msg_valid;
-  logic [kmac_pkg::MsgWidth-1:0] sw_msg_data ;
-  logic [kmac_pkg::MsgWidth-1:0] sw_msg_mask ;
+  logic [kmac_pkg::MsgWidth-1:0] sw_msg_data;
+  logic [kmac_pkg::MsgWidth-1:0] sw_msg_strb;
   logic                          sw_msg_ready;
 
   // KeyMgr interface to MSG_FIFO
   logic                          mux2fifo_valid;
-  logic [kmac_pkg::MsgWidth-1:0] mux2fifo_data ;
-  logic [kmac_pkg::MsgWidth-1:0] mux2fifo_mask ;
+  logic [kmac_pkg::MsgWidth-1:0] mux2fifo_data[Share];
+  logic [kmac_pkg::MsgWidth-1:0] mux2fifo_strb;
   logic                          mux2fifo_ready;
+  logic                          mux2fifo_bypass;
 
   // KMAC to SHA3 core
   logic                          msg_valid       ;
@@ -256,14 +273,14 @@ module kmac
   logic                          msg_ready       ;
 
   // Process control signals
-  // Process pulse propagates from register to SHA3 engine one by one.
-  // Each module (MSG_FIFO, KMAC core, SHA3 core) generates the process pulse
-  // after flushing internal data to the next module.
-  logic reg2msgfifo_process, msgfifo2kmac_process, kmac2sha3_process;
+  // The process command first flushes the message pipeline. The pulse then
+  // propagates from the message FIFO to the SHA3 engine one by one, where each
+  // module (KMAC core, SHA3 core) forwards it only after having flushed its
+  // own data to the next module.
+  logic reg2msgfifo_flush, msgfifo2kmac_flush_done, kmac2sha3_process;
 
 
   // Secret Key signals
-  logic [MaxKeyLen-1:0] sw_key_data_reg [SwKeyShare];
   logic [MaxKeyLen-1:0] sw_key_data [Share];
   key_len_e             sw_key_len;
   logic [MaxKeyLen-1:0] key_data [Share];
@@ -294,8 +311,6 @@ module kmac
   logic      cmd_update;
 
   // Entropy configurations
-  logic [9:0]  wait_timer_prescaler;
-  logic [15:0] wait_timer_limit;
   logic        entropy_refresh_req;
   logic        entropy_seed_update;
   logic [31:0] entropy_seed_data;
@@ -304,11 +319,13 @@ module kmac
   logic [HashCntW-1:0] entropy_hash_cnt;
   logic                entropy_hash_clr;
 
-  logic entropy_ready;
+  logic entropy_boot_mode;
   entropy_mode_e entropy_mode;
+  logic reg_entropy_fast_process;
   logic entropy_fast_process;
 
-  prim_mubi_pkg::mubi4_t entropy_configured;
+  logic entropy_ready;
+  logic entropy_reseeding;
 
   // Message Masking
   logic msg_mask_en, cfg_msg_mask;
@@ -319,9 +336,6 @@ module kmac
 
   // KeyMgr Error response
   kmac_pkg::err_t app_err;
-
-  // Entropy Generator Error
-  kmac_pkg::err_t entropy_err;
 
   // Error checker
   kmac_pkg::err_t errchecker_err;
@@ -432,8 +446,10 @@ module kmac
   always_comb begin
     sha3_start = 1'b 0;
     sha3_run = 1'b 0;
+    sha3_stop = 1'b 0;
+    sha3_continue = 1'b 0;
     sha3_done_d = prim_mubi_pkg::MuBi4False;
-    reg2msgfifo_process = 1'b 0;
+    reg2msgfifo_flush = 1'b 0;
 
     unique case (kmac_cmd)
       CmdStart: begin
@@ -441,7 +457,16 @@ module kmac
       end
 
       CmdProcess: begin
-        reg2msgfifo_process = 1'b 1;
+        reg2msgfifo_flush = 1'b 1;
+      end
+
+      CmdStop: begin
+        sha3_stop = 1'b 1;
+        reg2msgfifo_flush = 1'b 1;
+      end
+
+      CmdContinue: begin
+        sha3_continue = 1'b 1;
       end
 
       CmdManualRun: begin
@@ -468,6 +493,11 @@ module kmac
   assign hw2reg.status.sha3_idle.d     = sha3_fsm == sha3_pkg::StIdle;
   assign hw2reg.status.sha3_absorb.d   = sha3_fsm == sha3_pkg::StAbsorb;
   assign hw2reg.status.sha3_squeeze.d  = sha3_fsm == sha3_pkg::StSqueeze;
+  assign hw2reg.status.sha3_stopped.d  = sha3_fsm == sha3_pkg::StStop;
+  assign hw2reg.status.state_write.d   = state_write_en;
+
+  assign hw2reg.status.entropy_ready.d     = entropy_ready;
+  assign hw2reg.status.entropy_reseeding.d = entropy_reseeding;
 
   // FIFO related status
   assign hw2reg.status.fifo_depth.d[MsgFifoDepthW-1:0] = msgfifo_depth;
@@ -484,87 +514,146 @@ module kmac
   // SEC_CM: CFG_SHADOWED.CONFIG.REGWEN
   assign hw2reg.cfg_regwen.d = engine_stable;
 
-  // Secret Key
-  // Secret key is defined as external register. So the logic latches when SW
-  // writes to KEY_SHARE0 , KEY_SHARE1 registers.
-  // SEC_CM: SW_KEY.KEY.MASKING
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      sw_key_data_reg[0] <= '0;
-    end else if (engine_stable) begin
-      for (int j = 0 ; j < MaxKeyLen/32 ; j++) begin
-        if (reg2hw.key_share0[j].qe) begin
-          sw_key_data_reg[0][32*j+:32] <= reg2hw.key_share0[j].q;
-        end
-      end // for j
-    end // else if engine_stable
-  end // always_ff
+  // SW can write the state when the engine is idle and no HW app interface is
+  // active.
+  assign state_write_en = engine_stable & reg_state_write_en;
 
-  if (EnMasking || SwKeyMasked) begin : gen_key_share1_reg
+  if (EnFullKmac) begin : gen_key_data
+    logic [MaxKeyLen-1:0] sw_key_data_reg [SwKeyShare];
+
+    // Secret Key
+    // Secret key is defined as external register. So the logic latches when SW
+    // writes to KEY_SHARE0 , KEY_SHARE1 registers.
+    // SEC_CM: SW_KEY.KEY.MASKING
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
-        sw_key_data_reg[1] <= '0;
+        sw_key_data_reg[0] <= '0;
       end else if (engine_stable) begin
         for (int j = 0 ; j < MaxKeyLen/32 ; j++) begin
-          if (reg2hw.key_share1[j].qe) begin
-            sw_key_data_reg[1][32*j+:32] <= reg2hw.key_share1[j].q;
+          if (reg2hw.key_share0[j].qe) begin
+            sw_key_data_reg[0][32*j+:32] <= reg2hw.key_share0[j].q;
           end
         end // for j
       end // else if engine_stable
     end // always_ff
-  end else begin : gen_no_key_share1_reg
-    logic unused_key_share1;
-    assign unused_key_share1 = ^reg2hw.key_share1;
+
+    if (EnMasking || SwKeyMasked) begin : gen_key_share1_reg
+      always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+          sw_key_data_reg[1] <= '0;
+        end else if (engine_stable) begin
+          for (int j = 0 ; j < MaxKeyLen/32 ; j++) begin
+            if (reg2hw.key_share1[j].qe) begin
+              sw_key_data_reg[1][32*j+:32] <= reg2hw.key_share1[j].q;
+            end
+          end // for j
+        end // else if engine_stable
+      end // always_ff
+    end else begin : gen_no_key_share1_reg
+      logic unused_key_share1;
+      assign unused_key_share1 = ^reg2hw.key_share1;
+    end
+
+    if (EnMasking || !SwKeyMasked) begin : gen_key_forward
+      // Forward all available key shares as is.
+      assign sw_key_data = sw_key_data_reg;
+    end else begin : gen_key_unmask
+      // Masking is disabled but the SW still provides the key in two shares.
+      // Unmask the key for processing.
+      assign sw_key_data[0] = sw_key_data_reg[0] ^ sw_key_data_reg[1];
+    end
+
+    assign sw_key_len = key_len_e'(reg2hw.key_len.q);
+  end else begin : gen_no_key_data
+    logic unused_key_regs;
+    assign unused_key_regs = ^{reg2hw.key_share0, reg2hw.key_share1, reg2hw.key_len.q};
+
+    assign sw_key_data = '{default: '0};
+    assign sw_key_len  = key_len_e'(0);
   end
-
-  if (EnMasking || !SwKeyMasked) begin : gen_key_forward
-    // Forward all available key shares as is.
-    assign sw_key_data = sw_key_data_reg;
-  end else begin : gen_key_unmask
-    // Masking is disabled but the SW still provides the key in two shares.
-    // Unmask the key for processing.
-    assign sw_key_data[0] = sw_key_data_reg[0] ^ sw_key_data_reg[1];
-  end
-
-  assign sw_key_len = key_len_e'(reg2hw.key_len.q);
-
-  // Entropy configurations
-  assign wait_timer_prescaler = reg2hw.entropy_period.prescaler.q;
-  assign wait_timer_limit     = reg2hw.entropy_period.wait_timer.q;
-  assign entropy_refresh_req = reg2hw.cmd.entropy_req.q
-                            && reg2hw.cmd.entropy_req.qe;
-  assign entropy_seed_update = reg2hw.entropy_seed.qe;
-  assign entropy_seed_data = reg2hw.entropy_seed.q;
-
-  assign entropy_hash_threshold = reg2hw.entropy_refresh_threshold_shadowed.q;
-  assign hw2reg.entropy_refresh_hash_cnt.de = 1'b 1;
-  assign hw2reg.entropy_refresh_hash_cnt.d  = entropy_hash_cnt;
-
-  assign entropy_hash_clr = reg2hw.cmd.hash_cnt_clr.qe
-                         && reg2hw.cmd.hash_cnt_clr.q;
-
-  // Entropy config
-  assign entropy_ready = reg2hw.cfg_shadowed.entropy_ready.q
-                       & reg2hw.cfg_shadowed.entropy_ready.qe;
-  assign entropy_mode  = entropy_mode_e'(reg2hw.cfg_shadowed.entropy_mode.q);
-  assign entropy_fast_process = reg2hw.cfg_shadowed.entropy_fast_process.q;
-
-  // msg_mask_en turns on the message LFSR when KMAC is enabled.
-  assign cfg_msg_mask = reg2hw.cfg_shadowed.msg_mask.q;
-  assign msg_mask_en = cfg_msg_mask & msg_valid & msg_ready;
 
   // Enable unsupported mode & strength combination
   assign cfg_en_unsupported_modestrength =
     reg2hw.cfg_shadowed.en_unsupported_modestrength.q;
 
-  `ASSERT(EntropyReadyLatched_A, $rose(entropy_ready) |=> !entropy_ready)
+  // Entropy configurations
+  assign hw2reg.entropy_refresh_hash_cnt.de = 1'b 1;
+  if (EnFullKmac) begin : gen_entropy_mask
+    assign entropy_refresh_req = reg2hw.cmd.entropy_req.q
+                              && reg2hw.cmd.entropy_req.qe
+                              && !reg2hw.entropy_cfg_shadowed.ignore_cmd_entropy_req.q;
+    assign entropy_seed_update = reg2hw.entropy_seed.qe;
+    assign entropy_seed_data = reg2hw.entropy_seed.q;
+
+    assign hw2reg.entropy_refresh_hash_cnt.d  = entropy_hash_cnt;
+
+    assign entropy_hash_clr = reg2hw.cmd.hash_cnt_clr.qe
+                           && reg2hw.cmd.hash_cnt_clr.q;
+
+    // Entropy config
+    assign entropy_boot_mode = reg2hw.entropy_cfg_shadowed.entropy_boot_mode.q;
+    assign entropy_mode = entropy_mode_e'(reg2hw.entropy_cfg_shadowed.entropy_mode.q);
+    assign entropy_hash_threshold = reg2hw.entropy_cfg_shadowed.edn_mode_refresh_threshold.q;
+
+    assign reg_entropy_fast_process = reg2hw.cfg_shadowed.entropy_fast_process.q;
+
+    // msg_mask_en turns on the message LFSR when KMAC is enabled.
+    assign cfg_msg_mask = reg2hw.cfg_shadowed.msg_mask.q;
+    assign msg_mask_en = cfg_msg_mask & msg_valid & msg_ready;
+
+  end else begin : gen_no_entropy_mask
+    assign entropy_refresh_req  = 1'b0;
+    assign entropy_seed_update  = 1'b0;
+    assign entropy_seed_data    = '0;
+
+    assign entropy_hash_threshold = '0;
+    assign hw2reg.entropy_refresh_hash_cnt.d  = '0;
+
+    assign entropy_hash_clr = 1'b0;
+
+    assign entropy_boot_mode = 1'b1;
+    assign entropy_mode      = EntropyModeEdn;
+
+    assign reg_entropy_fast_process = 1'b0;
+
+    assign cfg_msg_mask = 1'b0;
+    assign msg_mask_en  = 1'b0;
+
+    logic unused_entropy_regs;
+    assign unused_entropy_regs = ^{
+      reg2hw.cmd.entropy_req,
+      reg2hw.cmd.hash_cnt_clr,
+      reg2hw.entropy_seed,
+      reg2hw.entropy_cfg_shadowed.edn_mode_refresh_threshold.q,
+      reg2hw.entropy_cfg_shadowed.ignore_cmd_entropy_req.q,
+      reg2hw.entropy_cfg_shadowed.entropy_mode.q,
+      reg2hw.entropy_cfg_shadowed.entropy_boot_mode.q,
+      reg2hw.cfg_shadowed.entropy_fast_process.q,
+      reg2hw.cfg_shadowed.msg_mask.q,
+      entropy_hash_cnt
+      };
+  end
+
+  // SEC_CM: ENTROPY_CFG_SHADOWED.CONFIG.REGWEN
+  assign hw2reg.entropy_cfg_regwen.de = 1'b1;
+  assign hw2reg.entropy_cfg_regwen.d =
+      // The ENTROPY_CFG_LOCK register permanently locks updates to the ENTROPY_CFG_SHADOWED
+      // register.
+      reg2hw.entropy_cfg_lock.q ? 1'b0 :
+      // Otherwise, we only allow updates to the entropy configuration while the Keccak core is
+      // idle and if we're not yet busy doing a reseed operation.
+      entropy_reseeding || sha3_fsm != sha3_pkg::StIdle ? 1'b0 : 1'b1;
 
   // Idle control (registered output)
   // The logic checks idle of SHA3 engine, MSG_FIFO, KMAC_CORE, KEYMGR interface
+  // While SW holds the KMAC HWIP with the StateWrite command, the SHA3 engine is idle and the
+  // message FIFO is empty. The block must not report idle in that case, as it would allow to clock
+  // gate the KMAC HWIP while SW is about to write the Keccak state.
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       idle_o <= prim_mubi_pkg::MuBi4True;
-    end else if ((sha3_fsm == sha3_pkg::StIdle) && (msgfifo_empty || SecIdleAcceptSwMsg)) begin
+    end else if ((sha3_fsm == sha3_pkg::StIdle) && (msgfifo_empty || SecIdleAcceptSwMsg) &&
+                 !reg_state_write_en) begin
       idle_o <= prim_mubi_pkg::MuBi4True;
     end else begin
       idle_o <= prim_mubi_pkg::MuBi4False;
@@ -578,7 +667,14 @@ module kmac
   `ASSERT(ErrProcessedLatched_A, $rose(err_processed) |=> !err_processed)
 
   // App mode, strength, kmac_en
-  assign reg_kmac_en         = reg2hw.cfg_shadowed.kmac_en.q;
+  if (EnFullKmac) begin : gen_reg_kmac_en
+    assign reg_kmac_en = reg2hw.cfg_shadowed.kmac_en.q;
+  end else begin : gen_no_reg_kmac_en
+    assign reg_kmac_en = 1'b0;
+
+    logic unused_reg_kmac_en;
+    assign unused_reg_kmac_en = reg2hw.cfg_shadowed.kmac_en.q;
+  end
   assign reg_sha3_mode       = sha3_pkg::sha3_mode_e'(reg2hw.cfg_shadowed.mode.q);
   assign reg_keccak_strength = sha3_pkg::keccak_strength_e'(reg2hw.cfg_shadowed.kstrength.q);
 
@@ -588,7 +684,11 @@ module kmac
 
   // Hash process absorbed interrupt
   // Convert mubi4_t to logic to generate interrupts
-  assign event_absorbed = prim_mubi_pkg::mubi4_test_true_strict(app_absorbed);
+  // `app_absorbed` is gated in kmac_app and only forwarded while SW owns the block.
+  // `sha3_stopped` comes straight from the SHA3 core which is fine as only SW can issue the stop.
+  // If an app interface would support context save, we would need to gate `sha3_stopped`.
+  assign event_absorbed = prim_mubi_pkg::mubi4_test_true_strict(app_absorbed)
+                        | prim_mubi_pkg::mubi4_test_true_strict(sha3_stopped);
 
   prim_intr_hw #(.Width(1)) intr_kmac_done (
     .clk_i,
@@ -637,17 +737,17 @@ module kmac
   // - When seeing a negative edge on the empty signal. This signals that software has reacted to
   //   the interrupt and is filling up the FIFO again.
   assign msgfifo_full_seen_d =
-      msgfifo_full          ? 1'b 1 :
-      msgfifo_empty_negedge ? 1'b 0 :
-      msgfifo2kmac_process  ? 1'b 0 : msgfifo_full_seen_q;
+      msgfifo_full            ? 1'b 1 :
+      msgfifo_empty_negedge   ? 1'b 0 :
+      msgfifo2kmac_flush_done ? 1'b 0 : msgfifo_full_seen_q;
 
   // The interrupt is gated unless software is performing an absorption operation (but not the
-  // final block) and the FIFO was full before. The msgfifo2kmac_process pulse is arriving from the
-  // FIFO together with the empty signal.
+  // final block) and the FIFO was full before. The msgfifo2kmac_flush_done pulse is arriving
+  // from the FIFO together with the empty signal.
   assign msgfifo_empty_gate =
       app_active                     ? 1'b 1 :
       sha3_fsm != sha3_pkg::StAbsorb ? 1'b 1 :
-      msgfifo2kmac_process           ? 1'b 1 : ~msgfifo_full_seen_q;
+      msgfifo2kmac_flush_done        ? 1'b 1 : ~msgfifo_full_seen_q;
 
   assign status_msgfifo_empty = msgfifo_empty_gate ? 1'b 0 : msgfifo_empty;
 
@@ -680,9 +780,7 @@ module kmac
   // Error
 
   logic event_error;
-  assign event_error = sha3_err.valid    | app_err.valid
-                     | entropy_err.valid | errchecker_err.valid
-                     ;
+  assign event_error = sha3_err.valid | app_err.valid | errchecker_err.valid;
 
   // Assing error code to the register
   assign hw2reg.err_code.de = event_error;
@@ -706,10 +804,6 @@ module kmac
         hw2reg.err_code.d = {sha3_err.code , sha3_err.info};
       end
 
-      entropy_err.valid: begin
-        hw2reg.err_code.d = {entropy_err.code, entropy_err.info};
-      end
-
       msgfifo_err.valid: begin
         hw2reg.err_code.d = {msgfifo_err.code, msgfifo_err.info};
       end
@@ -724,10 +818,12 @@ module kmac
   logic counter_error, sha3_count_error, key_index_error;
   logic msgfifo_counter_error;
   logic kmac_entropy_hash_counter_error;
+  logic kmac_app_counter_error;
   assign counter_error = sha3_count_error
                        | kmac_entropy_hash_counter_error
                        | key_index_error
-                       | msgfifo_counter_error;
+                       | msgfifo_counter_error
+                       | kmac_app_counter_error;
 
   assign msgfifo_counter_error = msgfifo_err.valid;
 
@@ -785,6 +881,10 @@ module kmac
             // Jump to Msg feed directly
             kmac_st_d = KmacMsgFeed;
           end
+        end else if (kmac_cmd == CmdContinue) begin
+          // Resuming a saved context. Key already has been
+          // processed, so skip it.
+          kmac_st_d = KmacMsgFeed;
         end else begin
           kmac_st_d = KmacIdle;
         end
@@ -793,18 +893,28 @@ module kmac
       KmacPrefix: begin
         // Wait until SHA3 processes one block
         if (sha3_block_processed) begin
-          kmac_st_d = (app_kmac_en) ? KmacKeyBlock : KmacMsgFeed ;
+          if (EnFullKmac) begin
+            kmac_st_d = (app_kmac_en) ? KmacKeyBlock : KmacMsgFeed ;
+          end else begin
+            kmac_st_d = KmacMsgFeed;
+          end
         end else begin
           kmac_st_d = KmacPrefix;
         end
       end
 
       KmacKeyBlock: begin
-        entropy_in_keyblock = 1'b 1;
-        if (sha3_block_processed) begin
-          kmac_st_d = KmacMsgFeed;
+        if (EnFullKmac) begin
+          entropy_in_keyblock = 1'b 1;
+          if (sha3_block_processed) begin
+            kmac_st_d = KmacMsgFeed;
+          end else begin
+            kmac_st_d = KmacKeyBlock;
+          end
         end else begin
-          kmac_st_d = KmacKeyBlock;
+          // If KMAC is stripped down, this state should never be entered.
+          kmac_st_d        = KmacTerminalError;
+          kmac_state_error = 1'b 1;
         end
       end
 
@@ -819,6 +929,9 @@ module kmac
         end else if (prim_mubi_pkg::mubi4_test_true_strict(sha3_absorbed) &&
           prim_mubi_pkg::mubi4_test_false_loose(sha3_done)) begin
           kmac_st_d = KmacDigest;
+        end else if (prim_mubi_pkg::mubi4_test_true_strict(sha3_stopped)) begin
+          // The absorb has been stopped, SW can now save the keccak state.
+          kmac_st_d = KmacStop;
         end else begin
           kmac_st_d = KmacMsgFeed;
         end
@@ -830,6 +943,15 @@ module kmac
           kmac_st_d = KmacIdle;
         end else begin
           kmac_st_d = KmacDigest;
+        end
+      end
+
+      KmacStop: begin
+        // SW reads the keccak state to save the context, wait till done
+        if (prim_mubi_pkg::mubi4_test_true_strict(sha3_done)) begin
+          kmac_st_d = KmacIdle;
+        end else begin
+          kmac_st_d = KmacStop;
         end
       end
 
@@ -858,48 +980,73 @@ module kmac
   // Instances //
   ///////////////
 
-  // KMAC core
-  kmac_core #(
-    .EnMasking (EnMasking)
-  ) u_kmac_core (
-    .clk_i,
-    .rst_ni,
+  if (EnFullKmac) begin : gen_kmac_core
+    // KMAC core
+    kmac_core #(
+      .EnMasking (EnMasking)
+    ) u_kmac_core (
+      .clk_i,
+      .rst_ni,
 
-    // from Msg FIFO
-    .fifo_valid_i (msgfifo_valid),
-    .fifo_data_i  (msgfifo_data ),
-    .fifo_strb_i  (msgfifo_strb ),
-    .fifo_ready_o (msgfifo_ready),
+      // from Msg FIFO
+      .fifo_valid_i (msgfifo_valid),
+      .fifo_data_i  (msgfifo_data ),
+      .fifo_strb_i  (msgfifo_strb ),
+      .fifo_ready_o (msgfifo_ready),
 
-    // to SHA3 core
-    .msg_valid_o  (msg_valid),
-    .msg_data_o   (msg_data ),
-    .msg_strb_o   (msg_strb ),
-    .msg_ready_i  (msg_ready),
+      // to SHA3 core
+      .msg_valid_o  (msg_valid),
+      .msg_data_o   (msg_data ),
+      .msg_strb_o   (msg_strb ),
+      .msg_ready_i  (msg_ready),
 
-    // Configurations
-    .kmac_en_i  (app_kmac_en),
-    .mode_i     (app_sha3_mode),
-    .strength_i (app_keccak_strength),
+      // Configurations
+      .kmac_en_i  (app_kmac_en),
+      .mode_i     (app_sha3_mode),
+      .strength_i (app_keccak_strength),
 
-    // Secret key interface
-    .key_data_i  (key_data),
-    .key_len_i   (key_len),
-    .key_valid_i (key_valid),
+      // Secret key interface
+      .key_data_i  (key_data),
+      .key_len_i   (key_len),
+      .key_valid_i (key_valid),
 
-    // Controls
-    .start_i   (sha3_start          ),
-    .process_i (msgfifo2kmac_process),
-    .done_i    (sha3_done           ),
-    .process_o (kmac2sha3_process   ),
+      // Controls
+      .start_i    (sha3_start),
+      .continue_i (sha3_continue),
+      .process_i  (msgfifo2kmac_flush_done),
+      .done_i     (sha3_done),
+      .process_o  (kmac2sha3_process),
 
-    // LC escalation
-    .lc_escalate_en_i (lc_escalate_en[1]),
+      // LC escalation
+      .lc_escalate_en_i (lc_escalate_en[1]),
 
-    // Error detection
-    .sparse_fsm_error_o (kmac_core_state_error),
-    .key_index_error_o  (key_index_error)
-  );
+      // Error detection
+      .sparse_fsm_error_o (kmac_core_state_error),
+      .key_index_error_o  (key_index_error)
+    );
+  end else begin : gen_no_kmac_core
+    // When KMAC is disabled, the msgfifo and control signals are simply fed through.
+    assign msgfifo_ready         = msg_ready;
+    assign msg_valid             = msgfifo_valid;
+    assign msg_data              = msgfifo_data;
+    assign msg_strb              = msgfifo_strb;
+    assign kmac2sha3_process     = msgfifo2kmac_flush_done;
+    // Since kmac_core is not used, it can't produce any errors.
+    assign kmac_core_state_error = 1'b0;
+    assign key_index_error       = 1'b0;
+
+    // Unused signals.
+    logic unused_key_data, unused_lc_escalate_en1, unused_app_kmac_en;
+
+    if (EnMasking) begin : gen_unused_key_data_masked
+      assign unused_key_data = ^{key_data[0], key_data[1], key_len, key_valid};
+    end else begin : gen_unused_key_data_unmasked
+      assign unused_key_data = ^{key_data[0], key_len, key_valid};
+    end
+
+    assign unused_lc_escalate_en1 = ^lc_escalate_en[1];
+    assign unused_app_kmac_en     = app_kmac_en;
+  end
 
   // SHA3 hashing engine
 
@@ -928,7 +1075,8 @@ module kmac
     assign unused_msgmask = ^{msg_mask, cfg_msg_mask, msg_mask_en};
   end
   sha3 #(
-    .EnMasking (EnMasking)
+    .EnMasking    (EnMasking),
+    .StateWrWidth (StateWrWidth)
   ) u_sha3 (
     .clk_i,
     .rst_ni,
@@ -957,14 +1105,18 @@ module kmac
     // Controls (CMD register)
     .start_i    (sha3_start       ),
     .process_i  (kmac2sha3_process),
+    .stop_i     (sha3_stop        ),
+    .continue_i (sha3_continue    ),
     .run_i      (sha3_run         ),
     .done_i     (sha3_done        ),
 
     // LC escalation
     .lc_escalate_en_i (lc_escalate_en[2]),
 
-    .absorbed_o  (sha3_absorbed),
-    .squeezing_o (unused_sha3_squeeze),
+    .absorbed_o       (sha3_absorbed),
+    .squeezing_o      (sha3_squeezing),
+    .stopped_o        (sha3_stopped),
+    .stop_error_o     (sha3_stop_error),
 
     .block_processed_o (sha3_block_processed),
 
@@ -972,6 +1124,12 @@ module kmac
 
     .state_valid_o (state_valid),
     .state_o       (state), // [Share]
+
+    // State write, used to restore the state
+    .state_we_i    (state_we),
+    .state_waddr_i (state_waddr),
+    .state_wdata_i (state_wdata),
+    .state_clear_i (state_clear),
 
     // REQ/ACK interface to avoid power spikes
     .run_req_o (     ), // Not used
@@ -1035,19 +1193,30 @@ module kmac
   assign sw_msg_valid = tlram_req & tlram_we ;
   if (MsgWidth == MsgWindowWidth) begin : gen_sw_msg_samewidth
     assign sw_msg_data  = tlram_wdata_endian ;
-    assign sw_msg_mask  = tlram_wmask_endian ;
+    assign sw_msg_strb  = tlram_wmask_endian ;
   end else begin : gen_sw_msg_diff
     assign sw_msg_data = {{MsgWidth-MsgWindowWidth{1'b0}}, tlram_wdata_endian};
-    assign sw_msg_mask = {{MsgWidth-MsgWindowWidth{1'b0}}, tlram_wmask_endian};
+    assign sw_msg_strb = {{MsgWidth-MsgWindowWidth{1'b0}}, tlram_wmask_endian};
   end
   assign tlram_gnt    = sw_msg_ready ;
 
   logic unused_tlram_addr;
   assign unused_tlram_addr = &{1'b0, tlram_addr};
 
+  logic keymgr_key_en;
+  if (EnFullKmac) begin : gen_keymgr_key_en
+    assign keymgr_key_en = reg2hw.cfg_shadowed.sideload.q;
+  end else begin : gen_no_keymgr_key_en
+    assign keymgr_key_en = 1'b0;
+
+    logic unused_sideload;
+    assign unused_sideload = reg2hw.cfg_shadowed.sideload.q;
+  end
+
   // Application interface Mux/Demux
   kmac_app #(
     .EnMasking(EnMasking),
+    .EnFullKmac(EnFullKmac),
     .SecIdleAcceptSwMsg(SecIdleAcceptSwMsg),
     .NumAppIntf(NumAppIntf),
     .AppCfg(AppCfg)
@@ -1067,7 +1236,7 @@ module kmac
     // data from tl_adapter
     .sw_valid_i (sw_msg_valid),
     .sw_data_i  (sw_msg_data),
-    .sw_mask_i  (sw_msg_mask),
+    .sw_strb_i  (sw_msg_strb),
     .sw_ready_o (sw_msg_ready),
 
     // KeyMgr sideloaded key interface
@@ -1083,10 +1252,11 @@ module kmac
     .key_valid_o (key_valid),
 
     // to MSG_FIFO
-    .kmac_valid_o (mux2fifo_valid),
-    .kmac_data_o  (mux2fifo_data),
-    .kmac_mask_o  (mux2fifo_mask),
-    .kmac_ready_i (mux2fifo_ready),
+    .kmac_valid_o      (mux2fifo_valid),
+    .kmac_data_o       (mux2fifo_data),
+    .kmac_strb_o       (mux2fifo_strb),
+    .kmac_ready_i      (mux2fifo_ready),
+    .kmac_bypass_fifo_o(mux2fifo_bypass),
 
     // to KMAC Core
     .kmac_en_o (app_kmac_en),
@@ -1100,17 +1270,23 @@ module kmac
     .keccak_state_valid_i (state_valid),
     .keccak_state_i       (state),
 
-    // to STATE TL Window
+    // State SW write
     .reg_state_valid_o    (reg_state_valid),
     .reg_state_o          (reg_state),
+    .reg_state_write_en_o (reg_state_write_en),
+    .state_clear_o        (state_clear),
 
     // Configuration: Sideloaded Key
-    .keymgr_key_en_i      (reg2hw.cfg_shadowed.sideload.q),
+    .keymgr_key_en_i      (keymgr_key_en),
 
-    .absorbed_i (sha3_absorbed), // from SHA3
-    .absorbed_o (app_absorbed),  // to SW
+    .absorbed_i (sha3_absorbed),  // from SHA3
+    .squeezing_i(sha3_squeezing), // from SHA3
+    .absorbed_o (app_absorbed),   // to SW
 
     .app_active_o(app_active),
+
+    .entropy_fast_process_i(reg_entropy_fast_process),
+    .entropy_fast_process_o(entropy_fast_process),
 
     .error_i         (sha3_err.valid),
     .err_processed_i (err_processed),
@@ -1122,15 +1298,15 @@ module kmac
     .cmd_o    (kmac_cmd),
 
     // Status
-    .entropy_ready_i (entropy_configured),
+    .entropy_ready_i(entropy_ready),
 
     // LC escalation
     .lc_escalate_en_i (lc_escalate_en[3]),
 
     // Error report
     .error_o            (app_err),
-    .sparse_fsm_error_o (kmac_app_state_error)
-
+    .sparse_fsm_error_o (kmac_app_state_error),
+    .counter_error_o    (kmac_app_counter_error)
   );
 
   // Message FIFO
@@ -1144,11 +1320,12 @@ module kmac
 
     .fifo_valid_i (mux2fifo_valid),
     .fifo_data_i  (mux2fifo_data),
-    .fifo_mask_i  (mux2fifo_mask),
+    .fifo_strb_i  (mux2fifo_strb),
     .fifo_ready_o (mux2fifo_ready),
+    .fifo_bypass_i(mux2fifo_bypass),
 
     .msg_valid_o (msgfifo_valid),
-    .msg_data_o  (msgfifo_data[0]),
+    .msg_data_o  (msgfifo_data),
     .msg_strb_o  (msgfifo_strb),
     .msg_ready_i (msgfifo_ready),
 
@@ -1158,8 +1335,8 @@ module kmac
 
     .clear_i (sha3_done),
 
-    .process_i (reg2msgfifo_process ),
-    .process_o (msgfifo2kmac_process),
+    .flush_i      (reg2msgfifo_flush),
+    .flush_done_o (msgfifo2kmac_flush_done),
 
     .err_o (msgfifo_err)
   );
@@ -1167,15 +1344,16 @@ module kmac
   logic [sha3_pkg::StateW-1:0] reg_state_tl [Share];
   always_comb begin
     for (int i = 0 ; i < Share; i++) begin
-      reg_state_tl[i] = reg_state_valid ? reg_state[i] : 'b0;
+      reg_state_tl[i] = reg_state_valid ? reg_state[i] : '0;
     end
   end
 
-  // State (Digest) reader
-  kmac_staterd #(
-    .AddrW     (9), // 512B
-    .EnMasking (EnMasking)
-  ) u_staterd (
+  // State (Digest) reader and writer
+  kmac_staterdwr #(
+    .AddrW        (9), // 512B
+    .StateWrWidth (StateWrWidth),
+    .EnMasking    (EnMasking)
+  ) u_staterdwr (
     .clk_i,
     .rst_ni,
 
@@ -1184,13 +1362,16 @@ module kmac
 
     .state_i (reg_state_tl),
 
+    .state_write_en_i (state_write_en),
+    .state_we_o       (state_we),
+    .state_waddr_o    (state_waddr),
+    .state_wdata_o    (state_wdata),
+
     .endian_swap_i (reg2hw.cfg_shadowed.state_endianness.q)
   );
 
   // Error checker
-  kmac_errchk #(
-    .EnMasking (EnMasking)
-  ) u_errchk (
+  kmac_errchk u_errchk (
     .clk_i,
     .rst_ni,
 
@@ -1199,11 +1380,12 @@ module kmac
     .cfg_strength_i(reg_keccak_strength),
 
     .kmac_en_i      (reg_kmac_en        ),
+    .cfg_sideload_i (reg2hw.cfg_shadowed.sideload.q),
     .cfg_prefix_6B_i(reg_ns_prefix[47:0]), // first 6B of PREFIX
 
     .cfg_en_unsupported_modestrength_i (cfg_en_unsupported_modestrength),
 
-    .entropy_ready_pulse_i (entropy_ready),
+    .entropy_ready_i(entropy_ready),
 
     // SW commands
     .sw_cmd_i(sw_cmd),
@@ -1213,13 +1395,14 @@ module kmac
     .app_active_i(app_active),
 
     // Status from SHA3 core
-    .sha3_absorbed_i(sha3_absorbed       ),
-    .keccak_done_i  (sha3_block_processed),
+    .sha3_absorbed_i  (sha3_absorbed       ),
+    .sha3_stopped_i   (sha3_stopped        ),
+    .sha3_stop_error_i(sha3_stop_error     ),
+    .keccak_done_i    (sha3_block_processed),
 
     // LC escalation
     .lc_escalate_en_i (lc_escalate_en[4]),
 
-    .err_processed_i (err_processed),
     .clear_after_error_i (clear_after_error),
 
     .error_o            (errchecker_err),
@@ -1281,13 +1464,10 @@ module kmac
       .in_keyblock_i (entropy_in_keyblock),
 
       // Configuration
-      .mode_i          (entropy_mode),
-      .entropy_ready_i (entropy_ready),
-      .fast_process_i  (entropy_fast_process),
+      .entropy_boot_mode_i(entropy_boot_mode),
+      .entropy_mode_i     (entropy_mode),
 
-      //// Entropy refresh period in clk cycles
-      .wait_timer_prescaler_i (wait_timer_prescaler),
-      .wait_timer_limit_i     (wait_timer_limit),
+      .fast_process_i  (entropy_fast_process),
 
       //// Message Masking
       .msg_mask_en_i (msg_mask_en),
@@ -1303,24 +1483,25 @@ module kmac
       .hash_cnt_clr_i   (entropy_hash_clr),
       .hash_threshold_i (entropy_hash_threshold),
 
-      .entropy_configured_o (entropy_configured),
+      .entropy_ready_o    (entropy_ready),
+      .entropy_reseeding_o(entropy_reseeding),
 
       // LC escalation
       .lc_escalate_en_i (lc_escalate_en[5]),
 
-      // Error
-      .err_o              (entropy_err),
-      .sparse_fsm_error_o (kmac_entropy_state_error),
-      .count_error_o      (kmac_entropy_hash_counter_error),
-      .err_processed_i    (err_processed)
+      // Errors
+      .sparse_fsm_error_o(kmac_entropy_state_error),
+      .count_error_o     (kmac_entropy_hash_counter_error)
     );
   end else begin : gen_empty_entropy
     // If Masking is not used, no need of entropy. Ignore inputs and config; tie output to 0.
     edn_pkg::edn_rsp_t unused_entropy_input;
+    logic              unused_entropy_boot_mode;
     entropy_mode_e     unused_entropy_mode;
     logic              unused_entropy_fast_process;
 
     assign unused_entropy_input        = entropy_i;
+    assign unused_entropy_boot_mode    = entropy_boot_mode;
     assign unused_entropy_mode         = entropy_mode;
     assign unused_entropy_fast_process = entropy_fast_process;
 
@@ -1337,18 +1518,14 @@ module kmac
 
     logic unused_seed_update;
     logic unused_seed_data;
-    logic unused_refresh_period;
     logic unused_entropy_refresh_req;
     assign unused_seed_data = ^entropy_seed_data;
     assign unused_seed_update = entropy_seed_update;
-    assign unused_refresh_period = ^{wait_timer_limit, wait_timer_prescaler};
     assign unused_entropy_refresh_req = entropy_refresh_req;
 
     logic unused_entropy_hash;
     assign unused_entropy_hash = ^{entropy_hash_clr, entropy_hash_threshold};
     assign entropy_hash_cnt = '0;
-
-    assign entropy_err = '{valid: 1'b 0, code: ErrNone, info: '0};
 
     assign kmac_entropy_state_error = 1'b 0;
     assign kmac_entropy_hash_counter_error  = 1'b 0;
@@ -1356,8 +1533,12 @@ module kmac
     logic unused_entropy_status;
     assign unused_entropy_status = entropy_in_keyblock;
 
-    // If Masking is off, always entropy configured
-    assign entropy_configured = prim_mubi_pkg::MuBi4True;
+    // Construct the entropy_ready bit based on the entropy boot mode setting to simplify DV and
+    // software.
+    assign entropy_ready = !reg2hw.entropy_cfg_shadowed.entropy_boot_mode.q;
+
+    // No reseed operation is ever happening.
+    assign entropy_reseeding = 1'b 0;
 
     logic unused_edn_clk_rst;
     assign unused_edn_clk_rst = ^{clk_edn_i, rst_edn_ni};
@@ -1400,20 +1581,6 @@ module kmac
     // SEC_CM: BUS.INTEGRITY
     .intg_err_o             (alert_intg_err)
   );
-
-  logic unused_cfg_shadowed_qe;
-  assign unused_cfg_shadowed_qe = ^{
-    reg2hw.cfg_shadowed.kmac_en.qe                     ,
-    reg2hw.cfg_shadowed.kstrength.qe                   ,
-    reg2hw.cfg_shadowed.mode.qe                        ,
-    reg2hw.cfg_shadowed.msg_endianness.qe              ,
-    reg2hw.cfg_shadowed.state_endianness.qe            ,
-    reg2hw.cfg_shadowed.sideload.qe                    ,
-    reg2hw.cfg_shadowed.entropy_mode.qe                ,
-    reg2hw.cfg_shadowed.entropy_fast_process.qe        ,
-    reg2hw.cfg_shadowed.msg_mask.qe                    ,
-    reg2hw.cfg_shadowed.en_unsupported_modestrength.qe
-    };
 
   // Alerts
   assign alert_test = {
@@ -1541,24 +1708,31 @@ module kmac
   `ASSERT_KNOWN(TlOAReadyKnown_A, tl_o.a_ready)
   `ASSERT_KNOWN(AlertKnownO_A, alert_tx_o)
   `ASSERT_KNOWN(EnMaskingKnown_A, en_masking_o)
+  `ASSERT_KNOWN(AppRspKnown_A, app_o)
+  `ASSERT_KNOWN(EntropyReqKnown_A, entropy_o)
+  `ASSERT_KNOWN(IdleKnown_A, idle_o)
 
   // Parameter as desired
   `ASSERT_INIT(SecretKeyDivideBy32_A, (kmac_pkg::MaxKeyLen % 32) == 0)
-
-  // Command input should be sparse
-  `ASSUME(CmdSparse_M, reg2hw.cmd.cmd.qe |-> reg2hw.cmd.cmd.q inside {CmdStart, CmdProcess,
-                                                                CmdManualRun,CmdDone, CmdNone})
 
   // redundant counter error
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(SentMsgCountCheck_A, u_sha3.u_pad.u_sentmsg_count,
                                          alert_tx_o[1])
   `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(RoundCountCheck_A, u_sha3.u_keccak.u_round_count,
                                          alert_tx_o[1])
-  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(KeyIndexCountCheck_A, u_kmac_core.u_key_index_count,
+  if (EnFullKmac) begin : gen_assert_key_index_cnt
+    `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(KeyIndexCountCheck_A,
+                                           gen_kmac_core.u_kmac_core.u_key_index_count,
+                                           alert_tx_o[1])
+  end
+  `ASSERT_PRIM_COUNT_ERROR_TRIGGER_ALERT(AppDigestCountCheck_A, u_app_intf.u_digest_part_counter,
                                          alert_tx_o[1])
 
   // Sparse FSM state error
-  `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(KmacCoreFsmCheck_A, u_kmac_core.u_state_regs, alert_tx_o[1])
+  if (EnFullKmac) begin : gen_assert_kmac_core_fsm
+    `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(KmacCoreFsmCheck_A,
+                                         gen_kmac_core.u_kmac_core.u_state_regs, alert_tx_o[1])
+  end
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(KmacAppFsmCheck_A, u_app_intf.u_state_regs, alert_tx_o[1])
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(SHA3FsmCheck_A, u_sha3.u_state_regs, alert_tx_o[1])
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(SHA3padFsmCheck_A, u_sha3.u_pad.u_state_regs, alert_tx_o[1])
@@ -1597,4 +1771,10 @@ module kmac
 
   // Alert assertions for reg_we onehot check
   `ASSERT_PRIM_REG_WE_ONEHOT_ERROR_TRIGGER_ALERT(RegWeOnehotCheck_A, u_reg, alert_tx_o[1])
+
+  // Assertions for the case where EnFullKmac is 0.
+  // In this case KMAC is stripped down to only support SHA3, SHAKE and cSHAKE.
+  `ASSERT_INIT(StrippedKmacMaskingDisabled_A, EnFullKmac != 0 || EnMasking == 0)
+  `ASSERT(StrippedKmacState_A, EnFullKmac == 0 |-> kmac_st inside
+      {KmacIdle, KmacPrefix, KmacMsgFeed, KmacDigest, KmacStop, KmacTerminalError})
 endmodule

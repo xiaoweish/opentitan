@@ -20,6 +20,7 @@ py_library(
         ":flags",
         ":ispr",
         ":kmac_ispr",
+        ":mai_ispr",
         ":trace",
         ":wsr",
     ],
@@ -207,6 +208,7 @@ py_library(
         ":gpr",
         ":kmac",
         ":loop",
+        ":mai",
         ":reg",
         ":trace",
         ":wsr",
@@ -232,12 +234,28 @@ py_library(
 )
 
 py_library(
+    name = "trivium",
+    srcs = ["trivium.py"],
+)
+
+py_test(
+    name = "trivium_test",
+    srcs = ["trivium.py"],
+    main = "trivium.py",
+    deps = [
+        ":trivium",
+    ],
+)
+
+py_library(
     name = "wsr",
     srcs = ["wsr.py"],
     deps = [
         ":ext_regs",
         ":ispr",
         ":kmac_ispr",
+        ":mai_ispr",
         ":trace",
+        ":trivium",
     ],
 )

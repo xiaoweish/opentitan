@@ -3,21 +3,25 @@
 <!-- BEGIN CMDGEN util/regtool.py -d ./hw/ip/otbn/data/otbn.hjson -->
 ## Summary
 
-| Name                                           | Offset   |   Length | Description                                     |
-|:-----------------------------------------------|:---------|---------:|:------------------------------------------------|
-| otbn.[`INTR_STATE`](#intr_state)               | 0x0      |        4 | Interrupt State Register                        |
-| otbn.[`INTR_ENABLE`](#intr_enable)             | 0x4      |        4 | Interrupt Enable Register                       |
-| otbn.[`INTR_TEST`](#intr_test)                 | 0x8      |        4 | Interrupt Test Register                         |
-| otbn.[`ALERT_TEST`](#alert_test)               | 0xc      |        4 | Alert Test Register                             |
-| otbn.[`CMD`](#cmd)                             | 0x10     |        4 | Command Register                                |
-| otbn.[`CTRL`](#ctrl)                           | 0x14     |        4 | Control Register                                |
-| otbn.[`STATUS`](#status)                       | 0x18     |        4 | Status Register                                 |
-| otbn.[`ERR_BITS`](#err_bits)                   | 0x1c     |        4 | Operation Result Register                       |
-| otbn.[`FATAL_ALERT_CAUSE`](#fatal_alert_cause) | 0x20     |        4 | Fatal Alert Cause Register                      |
-| otbn.[`INSN_CNT`](#insn_cnt)                   | 0x24     |        4 | Instruction Count Register                      |
-| otbn.[`LOAD_CHECKSUM`](#load_checksum)         | 0x28     |        4 | A 32-bit CRC checksum of data written to memory |
-| otbn.[`IMEM`](#imem)                           | 0x4000   |    16384 | Instruction Memory Access                       |
-| otbn.[`DMEM`](#dmem)                           | 0x8000   |    16384 | Data Memory Access                              |
+| Name                                           | Offset   |   Length | Description                                               |
+|:-----------------------------------------------|:---------|---------:|:----------------------------------------------------------|
+| otbn.[`INTR_STATE`](#intr_state)               | 0x0      |        4 | Interrupt State Register                                  |
+| otbn.[`INTR_ENABLE`](#intr_enable)             | 0x4      |        4 | Interrupt Enable Register                                 |
+| otbn.[`INTR_TEST`](#intr_test)                 | 0x8      |        4 | Interrupt Test Register                                   |
+| otbn.[`ALERT_TEST`](#alert_test)               | 0xc      |        4 | Alert Test Register                                       |
+| otbn.[`CMD`](#cmd)                             | 0x10     |        4 | Command Register                                          |
+| otbn.[`CTRL`](#ctrl)                           | 0x14     |        4 | Control Register                                          |
+| otbn.[`STATUS`](#status)                       | 0x18     |        4 | Status Register                                           |
+| otbn.[`ERR_BITS`](#err_bits)                   | 0x1c     |        4 | Operation Result Register                                 |
+| otbn.[`FATAL_ALERT_CAUSE`](#fatal_alert_cause) | 0x20     |        4 | Fatal Alert Cause Register                                |
+| otbn.[`INSN_CNT`](#insn_cnt)                   | 0x24     |        4 | Instruction Count Register                                |
+| otbn.[`LOAD_CHECKSUM`](#load_checksum)         | 0x28     |        4 | A 32-bit CRC checksum of data written to memory           |
+| otbn.[`SCRATCH_0`](#scratch)                   | 0x2000   |        4 | General-purpose 128-bit scratch storage for software use. |
+| otbn.[`SCRATCH_1`](#scratch)                   | 0x2004   |        4 | General-purpose 128-bit scratch storage for software use. |
+| otbn.[`SCRATCH_2`](#scratch)                   | 0x2008   |        4 | General-purpose 128-bit scratch storage for software use. |
+| otbn.[`SCRATCH_3`](#scratch)                   | 0x200c   |        4 | General-purpose 128-bit scratch storage for software use. |
+| otbn.[`IMEM`](#imem)                           | 0x4000   |    16384 | Instruction Memory Access                                 |
+| otbn.[`DMEM`](#dmem)                           | 0x8000   |    16384 | Data Memory Access                                        |
 
 ## INTR_STATE
 Interrupt State Register
@@ -31,10 +35,10 @@ Interrupt State Register
 {"reg": [{"name": "done", "bits": 1, "attr": ["rw1c"], "rotate": -90}, {"bits": 31}], "config": {"lanes": 1, "fontsize": 10, "vspace": 80}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name   | Description                       |
-|:------:|:------:|:-------:|:-------|:----------------------------------|
-|  31:1  |        |         |        | Reserved                          |
-|   0    |  rw1c  |   0x0   | done   | OTBN has completed the operation. |
+|  Bits  |  Type  |  Reset  | Name   | Description                                                                                          |
+|:------:|:------:|:-------:|:-------|:-----------------------------------------------------------------------------------------------------|
+|  31:1  |        |         |        | Reserved                                                                                             |
+|   0    |  rw1c  |   0x0   | done   | OTBN has completed an operation, encountered a WFI instruction or locked itself during an operation. |
 
 ## INTR_ENABLE
 Interrupt Enable Register
@@ -73,31 +77,33 @@ Interrupt Test Register
 ## ALERT_TEST
 Alert Test Register
 - Offset: `0xc`
-- Reset default: `0x0`
-- Reset mask: `0x3`
+- Reset default: `0x80000000`
+- Reset mask: `0x80000003`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "fatal", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "recov", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 30}], "config": {"lanes": 1, "fontsize": 10, "vspace": 80}}
+{"reg": [{"name": "fatal", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "recov", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 29}, {"name": "regwen", "bits": 1, "attr": ["rw0c"], "rotate": -90}], "config": {"lanes": 1, "fontsize": 10, "vspace": 80}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name   | Description                                      |
-|:------:|:------:|:-------:|:-------|:-------------------------------------------------|
-|  31:2  |        |         |        | Reserved                                         |
-|   1    |   wo   |   0x0   | recov  | Write 1 to trigger one alert event of this kind. |
-|   0    |   wo   |   0x0   | fatal  | Write 1 to trigger one alert event of this kind. |
+|  Bits  |  Type  |  Reset  | Name   | Description                                            |
+|:------:|:------:|:-------:|:-------|:-------------------------------------------------------|
+|   31   |  rw0c  |   0x1   | regwen | Write 0 to disable alert testing until the next reset. |
+|  30:2  |        |         |        | Reserved                                               |
+|   1    |   wo   |   0x0   | recov  | Write 1 to trigger one alert event of this kind.       |
+|   0    |   wo   |   0x0   | fatal  | Write 1 to trigger one alert event of this kind.       |
 
 ## CMD
 Command Register
 
-A command initiates an OTBN operation. While performing the operation,
+Any command except `RESUME` initiates an OTBN operation. While performing the operation,
 OTBN is busy; the [`STATUS`](#status) register reflects that.
 
 All operations signal their completion by raising the done
 interrupt; alternatively, software may poll the [`STATUS`](#status) register.
 
-Writes are ignored if OTBN is not idle.
+The EXECUTE, SEC_WIPE_DMEM, and SEC_WIPE_IMEM commands take only effect if OTBN is idle.
+The RESUME command only takes effect if OTBN is paused.
 Unrecognized commands are ignored.
 - Offset: `0x10`
 - Reset default: `0x0`
@@ -122,23 +128,26 @@ The operation to perform.
 | 0xd8  | EXECUTE       | Starts the execution of the program stored in the instruction memory, starting at address zero. |
 | 0xc3  | SEC_WIPE_DMEM | Securely removes all contents from the data memory. |
 | 0x1e  | SEC_WIPE_IMEM | Securely removes all contents from the instruction  memory. |
+| 0xa6  | RESUME        | Resumes execution of a program that was previously paused by a WFI instruction. |
 
 ## CTRL
 Control Register
 - Offset: `0x14`
 - Reset default: `0x0`
-- Reset mask: `0x1`
+- Reset mask: `0x7`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "software_errs_fatal", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 31}], "config": {"lanes": 1, "fontsize": 10, "vspace": 210}}
+{"reg": [{"name": "software_errs_fatal", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "wfi_enabled", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "urnd_ctrl_enabled", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 29}], "config": {"lanes": 1, "fontsize": 10, "vspace": 210}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name                | Description                                                                                                                                                      |
-|:------:|:------:|:-------:|:--------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-|  31:1  |        |         |                     | Reserved                                                                                                                                                         |
-|   0    |   rw   |   0x0   | software_errs_fatal | Controls the reaction to software errors. When set software errors produce fatal errors, rather than recoverable errors. Writes are ignored if OTBN is not idle. |
+|  Bits  |  Type  |  Reset  | Name                | Description                                                                                                                                                                                                                    |
+|:------:|:------:|:-------:|:--------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+|  31:3  |        |         |                     | Reserved                                                                                                                                                                                                                       |
+|   2    |   rw   |   0x0   | urnd_ctrl_enabled   | Controls whether the URND_CTRL CSR is enabled. When set, OTBN SW can use the functionality provided by the URND_CTRL CSR. When cleared, writes to URND_CTRL have no effect. Writes are ignored if OTBN is not idle.            |
+|   1    |   rw   |   0x0   | wfi_enabled         | Controls whether the WFI instruction is enabled. When set, the WFI instruction can be used to pause execution. When cleared, the WFI instruction is treated as an invalid instruction. Writes are ignored if OTBN is not idle. |
+|   0    |   rw   |   0x0   | software_errs_fatal | Controls the reaction to software errors. When set software errors produce fatal errors, rather than recoverable errors. Writes are ignored if OTBN is not idle.                                                               |
 
 ## STATUS
 Status Register
@@ -170,6 +179,7 @@ All BUSY values represent an operation started by a write to the
 | 0x02  | BUSY_SEC_WIPE_DMEM | OTBN is busy securely wiping the data memory.         |
 | 0x03  | BUSY_SEC_WIPE_IMEM | OTBN is busy securely wiping the instruction memory.  |
 | 0x04  | BUSY_SEC_WIPE_INT  | OTBN is busy securely wiping the internal state.      |
+| 0x05  | PAUSED             | OTBN is paused due to a WFI instruction.              |
 | 0xFF  | LOCKED             | OTBN is locked as reaction to a fatal error, and must be reset to unlock it again. See also the section "Reaction to Fatal Errors". |
 
 
@@ -185,12 +195,12 @@ The host CPU can clear this register when OTBN is not running,
 by writing any value. Write attempts while OTBN is running are ignored.
 - Offset: `0x1c`
 - Reset default: `0x0`
-- Reset mask: `0xff00ff`
+- Reset mask: `0xff01ff`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "bad_data_addr", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bad_insn_addr", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "call_stack", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "illegal_insn", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "loop", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "key_invalid", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "rnd_rep_chk_fail", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "rnd_fips_chk_fail", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 8}, {"name": "imem_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "dmem_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "reg_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bus_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bad_internal_state", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "illegal_bus_access", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "lifecycle_escalation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "fatal_software", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 8}], "config": {"lanes": 1, "fontsize": 10, "vspace": 220}}
+{"reg": [{"name": "bad_data_addr", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bad_insn_addr", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "call_stack", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "illegal_insn", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "loop", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "key_invalid", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "rnd_rep_chk_fail", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "rnd_fips_chk_fail", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "mai_software_error", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 7}, {"name": "imem_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "dmem_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "reg_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bus_intg_violation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "bad_internal_state", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "illegal_bus_access", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "lifecycle_escalation", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "fatal_software", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 8}], "config": {"lanes": 1, "fontsize": 10, "vspace": 220}}
 ```
 
 |  Bits  |  Type  |  Reset  | Name                 | Description                                  |
@@ -204,7 +214,8 @@ by writing any value. Write attempts while OTBN is running are ignored.
 |   18   |   rw   |   0x0   | reg_intg_violation   | A `REG_INTG_VIOLATION` error was observed.   |
 |   17   |   rw   |   0x0   | dmem_intg_violation  | A `DMEM_INTG_VIOLATION` error was observed.  |
 |   16   |   rw   |   0x0   | imem_intg_violation  | A `IMEM_INTG_VIOLATION` error was observed.  |
-|  15:8  |        |         |                      | Reserved                                     |
+|  15:9  |        |         |                      | Reserved                                     |
+|   8    |   rw   |   0x0   | mai_software_error   | An `MAI_SOFTWARE_ERROR` error was observed.  |
 |   7    |   rw   |   0x0   | rnd_fips_chk_fail    | An `RND_FIPS_CHK_FAIL` error was observed.   |
 |   6    |   rw   |   0x0   | rnd_rep_chk_fail     | An `RND_REP_CHK_FAIL` error was observed.    |
 |   5    |   rw   |   0x0   | key_invalid          | A `KEY_INVALID` error was observed.          |
@@ -291,6 +302,31 @@ See the "Memory Load Integrity" section of the manual for full details.
 |  Bits  |  Type  |  Reset  | Name     | Description          |
 |:------:|:------:|:-------:|:---------|:---------------------|
 |  31:0  |   rw   |   0x0   | checksum | Checksum accumulator |
+
+## SCRATCH
+General-purpose 128-bit scratch storage for software use.
+- Reset default: `0x0`
+- Reset mask: `0xffffffff`
+
+### Instances
+
+| Name      | Offset   |
+|:----------|:---------|
+| SCRATCH_0 | 0x2000   |
+| SCRATCH_1 | 0x2004   |
+| SCRATCH_2 | 0x2008   |
+| SCRATCH_3 | 0x200c   |
+
+
+### Fields
+
+```wavejson
+{"reg": [{"name": "SCRATCH", "bits": 32, "attr": ["rw"], "rotate": 0}], "config": {"lanes": 1, "fontsize": 10, "vspace": 80}}
+```
+
+|  Bits  |  Type  |  Reset  | Name    | Description   |
+|:------:|:------:|:-------:|:--------|:--------------|
+|  31:0  |   rw   |   0x0   | SCRATCH | Scratch data  |
 
 ## IMEM
 Instruction Memory Access

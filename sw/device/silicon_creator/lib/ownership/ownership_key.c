@@ -7,17 +7,29 @@
 #include "sw/device/lib/arch/device.h"
 #include "sw/device/lib/base/hardened.h"
 #include "sw/device/lib/base/hardened_memory.h"
-#include "sw/device/silicon_creator/lib/drivers/flash_ctrl.h"
-#include "sw/device/silicon_creator/lib/drivers/keymgr.h"
+#include "sw/device/silicon_creator/lib/drivers/keymgr_dpe.h"
 #include "sw/device/silicon_creator/lib/drivers/kmac.h"
 #include "sw/device/silicon_creator/lib/nonce.h"
+#include "sw/device/silicon_creator/lib/nvm_ctrl.h"
+#include "sw/device/silicon_creator/lib/ownership/owner_block.h"
 #include "sw/device/silicon_creator/lib/ownership/owner_verify.h"
 
-#include "hw/top/flash_ctrl_regs.h"
-#include "hw/top_earlgrey/sw/autogen/top_earlgrey.h"
-
-// RAM copy of the owner INFO pages from flash.
-extern owner_block_t owner_page[2];
+/**
+ * Keymgr dpe constant
+ */
+// TODO(#30777): Replace the hard-coded slot number
+// Slot Number must match with the ones defined in dice_chain.c!
+// Pre-defined slot id for the attestation / sealing key chain
+enum {
+  /**
+   * Keymgr DPE default slot for sealing context
+   */
+  kKeymgrDPESealSlot = 0,
+  /**
+   * Keymgr DPE default slot for attestation context
+   */
+  kKeymgrDPEAttestSlot = 1,
+};
 
 OT_WEAK const owner_keydata_t *const kNoOwnerRecoveryKey;
 
@@ -35,16 +47,21 @@ const owner_detached_signature_t *ownership_signature_scan(
     return NULL;
   length -= sizeof(owner_detached_signature_t);
   uintptr_t end = start + length;
+  // The nonce in the detached signature is not cryptographically bound. It is
+  // merely a token to uniquely identify a detached signature block and not
+  // confuse it with any other block that may be left over in flash. We'll
+  // allow a nonce of zero as a wildcard to match any detached signature block.
+  const nonce_t zero = {0};
   while (start < end) {
     const owner_detached_signature_t *sig =
         (const owner_detached_signature_t *)start;
     if (sig->header.tag == kTlvTagDetachedSignature &&
         sig->header.length == sizeof(owner_detached_signature_t) &&
         sig->header.version.major == 0 && sig->command == command &&
-        nonce_equal(&sig->nonce, nonce)) {
+        (nonce_equal(&sig->nonce, &zero) || nonce_equal(&sig->nonce, nonce))) {
       return sig;
     }
-    start += FLASH_CTRL_PARAM_BYTES_PER_PAGE;
+    start += NVM_BYTES_PER_PAGE;
   }
   return NULL;
 }
@@ -53,7 +70,7 @@ rom_error_t ownership_key_validate(size_t page, ownership_key_t key,
                                    uint32_t command, const nonce_t *nonce,
                                    const owner_signature_t *signature,
                                    const void *message, size_t len,
-                                   uint32_t *flash_exec) {
+                                   uint32_t *nvm_exec) {
   const ecdsa_p256_signature_t *ecdsa = NULL;
   const sigverify_spx_signature_t *spx = NULL;
   uint32_t key_alg = owner_page[page].ownership_key_alg;
@@ -64,8 +81,7 @@ rom_error_t ownership_key_validate(size_t page, ownership_key_t key,
     ecdsa = &signature->ecdsa;
   } else {
     const owner_detached_signature_t *detached = ownership_signature_scan(
-        TOP_EARLGREY_FLASH_CTRL_MEM_BASE_ADDR,
-        TOP_EARLGREY_FLASH_CTRL_MEM_SIZE_BYTES, command, nonce);
+        NVM_DATA_BASE_ADDR, NVM_DATA_SIZE_BYTES, command, nonce);
     if (detached == NULL) {
       return kErrorOwnershipSignatureNotFound;
     }
@@ -89,47 +105,43 @@ rom_error_t ownership_key_validate(size_t page, ownership_key_t key,
   hmac_digest_t digest;
   hmac_sha256(message, len, &digest);
 
-  if ((key & kOwnershipKeyUnlock) == kOwnershipKeyUnlock) {
-    if (owner_verify(key_alg, &owner_page[page].unlock_key, ecdsa, spx, NULL, 0,
-                     NULL, 0, message, len, &digest, flash_exec) == kErrorOk) {
-      return kErrorOk;
+  const struct {
+    ownership_key_t mask;
+    const owner_keydata_t *key;
+  } keys[] = {
+      {kOwnershipKeyUnlock, &owner_page[page].unlock_key},
+      {kOwnershipKeyActivate, &owner_page[page].activate_key},
+      {kOwnershipKeyRecovery, kNoOwnerRecoveryKey},
+      {0, &owner_page[page].owner_key},
+  };
+  for (size_t i = 0; i < ARRAYSIZE(keys); ++i) {
+    if (keys[i].key != NULL && (key & keys[i].mask) == keys[i].mask) {
+      if (owner_verify(key_alg, keys[i].key, ecdsa, spx, NULL, 0, NULL, 0,
+                       message, len, &digest, nvm_exec) == kErrorOk) {
+        return kErrorOk;
+      }
     }
-  }
-  if ((key & kOwnershipKeyActivate) == kOwnershipKeyActivate) {
-    if (owner_verify(key_alg, &owner_page[page].activate_key, ecdsa, spx, NULL,
-                     0, NULL, 0, message, len, &digest,
-                     flash_exec) == kErrorOk) {
-      return kErrorOk;
-    }
-  }
-  if (kNoOwnerRecoveryKey &&
-      (key & kOwnershipKeyRecovery) == kOwnershipKeyRecovery) {
-    if (owner_verify(key_alg, kNoOwnerRecoveryKey, ecdsa, spx, NULL, 0, NULL, 0,
-                     message, len, &digest, flash_exec) == kErrorOk) {
-      return kErrorOk;
-    }
-  }
-  if (owner_verify(key_alg, &owner_page[page].owner_key, ecdsa, spx, NULL, 0,
-                   NULL, 0, message, len, &digest, flash_exec) == kErrorOk) {
-    return kErrorOk;
   }
   return kErrorOwnershipInvalidSignature;
 }
 
 rom_error_t ownership_seal_init(void) {
-  const sc_keymgr_diversification_t diversifier = {
+  // Note: The sealing key src slot has to match the value in the
+  // dice_chain.c file, otherwise the key is derived from the wrong context.
+  const sc_keymgr_dpe_diversification_t diversifier = {
       .salt = {4004, 8008, 8080, 1802, 6800, 6502, 6809, 8088},
       .version = 0,
+      .sel_src_slot = kKeymgrDPESealSlot,
   };
-  HARDENED_RETURN_IF_ERROR(sc_keymgr_generate_key(
-      kScKeymgrDestKmac, kScKeymgrKeyTypeSealing, diversifier));
+  HARDENED_RETURN_IF_ERROR(
+      sc_keymgr_dpe_generate_key(kScKeymgrDPEDestKmac, diversifier));
   HARDENED_RETURN_IF_ERROR(kmac_kmac256_hw_configure());
   kmac_kmac256_set_prefix("Ownership", 9);
   return kErrorOk;
 }
 
 rom_error_t ownership_seal_clear(void) {
-  return sc_keymgr_sideload_clear(kScKeymgrDestKmac);
+  return sc_keymgr_dpe_clear_key(kScKeymgrDPEDestKmac);
 }
 
 static rom_error_t seal_generate(const owner_block_t *page, uint32_t *seal) {
@@ -169,12 +181,10 @@ static void reverse(void *buf, size_t len) {
 }
 
 static void secret_page_enable(multi_bit_bool_t read, multi_bit_bool_t write) {
-  flash_ctrl_perms_t perm = {
-      .read = (uint8_t)read,
-      .write = (uint8_t)write,
-      .erase = (uint8_t)write,
-  };
-  flash_ctrl_info_perms_set(&kFlashCtrlInfoPageOwnerSecret, perm);
+  nvm_ctrl_info_perms_set(kNvmInfoPageOwnerSecret,
+                          (nvm_page_perms_t){.read = (uint32_t)read,
+                                             .write = (uint32_t)write,
+                                             .erase = (uint32_t)write});
 }
 
 rom_error_t ownership_secret_new(uint32_t prior_key_alg,
@@ -182,9 +192,8 @@ rom_error_t ownership_secret_new(uint32_t prior_key_alg,
   owner_secret_page_t secret;
 
   secret_page_enable(/*read=*/kMultiBitBool4True, /*write=*/kMultiBitBool4True);
-  rom_error_t error =
-      flash_ctrl_info_read(&kFlashCtrlInfoPageOwnerSecret, 0,
-                           sizeof(secret) / sizeof(uint32_t), &secret);
+  rom_error_t error = nvm_ctrl_info_read(
+      kNvmInfoPageOwnerSecret, 0, sizeof(secret) / sizeof(uint32_t), &secret);
   if (error != kErrorOk) {
     if (kDeviceType == kDeviceSilicon) {
       // This should never happen on silicon because this page is initialized
@@ -195,8 +204,7 @@ rom_error_t ownership_secret_new(uint32_t prior_key_alg,
       // transfer.
       HARDENED_CHECK_NE(error, kErrorOk);
       HARDENED_CHECK_NE(kDeviceType, kDeviceSilicon);
-      error = flash_ctrl_info_erase(&kFlashCtrlInfoPageOwnerSecret,
-                                    kFlashCtrlEraseTypePage);
+      error = nvm_ctrl_info_erase(kNvmInfoPageOwnerSecret);
       memset(&secret, 0xFF, sizeof(secret));
     }
   }
@@ -238,12 +246,11 @@ rom_error_t ownership_secret_new(uint32_t prior_key_alg,
   hmac_sha256_process();
   hmac_sha256_final(&secret.owner_secret);
 
-  error = flash_ctrl_info_erase(&kFlashCtrlInfoPageOwnerSecret,
-                                kFlashCtrlEraseTypePage);
+  error = nvm_ctrl_info_erase(kNvmInfoPageOwnerSecret);
   if (error != kErrorOk)
     goto exitproc;
-  error = flash_ctrl_info_write(&kFlashCtrlInfoPageOwnerSecret, 0,
-                                sizeof(secret) / sizeof(uint32_t), &secret);
+  error = nvm_ctrl_info_write(kNvmInfoPageOwnerSecret, 0,
+                              sizeof(secret) / sizeof(uint32_t), &secret);
 
 exitproc:
   secret_page_enable(/*read=*/kMultiBitBool4False,
@@ -251,18 +258,31 @@ exitproc:
   return error;
 }
 
-rom_error_t ownership_history_get(hmac_digest_t *history) {
+rom_error_t ownership_history_get(uint32_t ownership_transfers,
+                                  hmac_digest_t *history) {
   secret_page_enable(/*read=*/kMultiBitBool4True,
                      /*write=*/kMultiBitBool4False);
-  rom_error_t error =
-      flash_ctrl_info_read(&kFlashCtrlInfoPageOwnerSecret,
-                           offsetof(owner_secret_page_t, owner_history),
-                           sizeof(*history) / sizeof(uint32_t), history);
-  if (error != kErrorOk) {
+  rom_error_t error = nvm_ctrl_info_read(
+      kNvmInfoPageOwnerSecret, offsetof(owner_secret_page_t, owner_history),
+      sizeof(*history) / sizeof(uint32_t), history);
+  secret_page_enable(/*read=*/kMultiBitBool4False,
+                     /*write=*/kMultiBitBool4False);
+
+  // Set history to all ones if there have not been any ownership_transfers yet.
+  if (error != kErrorOk ||
+      (kDeviceType != kDeviceSilicon && ownership_transfers == 0)) {
     // If there was an error reading the history, use all ones as a result.
     memset(history, 0xFF, sizeof(*history));
   }
-  secret_page_enable(/*read=*/kMultiBitBool4False,
-                     /*write=*/kMultiBitBool4False);
   return error;
+}
+
+rom_error_t ownership_secret_update(boot_data_t *bootdata) {
+  uint32_t prior_key_alg = owner_page[0].ownership_key_alg;
+  const owner_keydata_t *prior_owner_key = &owner_page[0].owner_key;
+  HARDENED_RETURN_IF_ERROR(
+      ownership_secret_new(prior_key_alg, prior_owner_key));
+  bootdata->ownership_transfers += 1;
+
+  return kErrorOk;
 }

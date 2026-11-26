@@ -241,7 +241,7 @@ inline uint32_t launder32(uint32_t val) {
 
   // When we're building for static analysis, reduce false positives by
   // short-circuiting the inline assembly block.
-#if OT_BUILD_FOR_STATIC_ANALYZER || OT_DISABLE_HARDENING
+#if OT_BUILD_FOR_STATIC_ANALYZER
   return val;
 #endif
 
@@ -262,8 +262,8 @@ inline uint32_t launder32(uint32_t val) {
  *         runtime.
  */
 OT_WARN_UNUSED_RESULT
-inline uintptr_t launderw(uintptr_t val) {
-#if OT_BUILD_FOR_STATIC_ANALYZER || OT_DISABLE_HARDENING
+inline ot_word_t launderw(ot_word_t val) {
+#if OT_BUILD_FOR_STATIC_ANALYZER
   return val;
 #endif
   asm volatile("" : "+r"(val));
@@ -366,7 +366,7 @@ inline void barrier32(uint32_t val) { asm volatile("" ::"r"(val)); }
  *
  * @param val A value to create a barrier for.
  */
-inline void barrierw(uintptr_t val) { asm volatile("" ::"r"(val)); }
+inline void barrierw(ot_word_t val) { asm volatile("" ::"r"(val)); }
 
 /**
  * A constant-time, 32-bit boolean value.
@@ -479,7 +479,7 @@ inline uint32_t ct_cmov32(ct_bool32_t c, uint32_t a, uint32_t b) {
  *
  * Values of this type MUST be either all zero bits or all one bits.
  */
-typedef uintptr_t ct_boolw_t;
+typedef ot_word_t ct_boolw_t;
 
 /**
  * Performs constant-time signed comparison to zero.
@@ -490,7 +490,7 @@ typedef uintptr_t ct_boolw_t;
  * @return `a < 0`.
  */
 OT_WARN_UNUSED_RESULT
-inline ct_boolw_t ct_sltzw(intptr_t a) {
+inline ct_boolw_t ct_sltzw(ot_sword_t a) {
   return OT_UNSIGNED(a >> (sizeof(a) * 8 - 1));
 }
 
@@ -502,7 +502,7 @@ inline ct_boolw_t ct_sltzw(intptr_t a) {
  * @return `a < b`.
  */
 OT_WARN_UNUSED_RESULT
-inline ct_boolw_t ct_sltuw(uintptr_t a, uintptr_t b) {
+inline ct_boolw_t ct_sltuw(ot_word_t a, ot_word_t b) {
   return ct_sltzw(OT_SIGNED((a & ~b) | ((a ^ ~b) & (a - b))));
 }
 
@@ -514,7 +514,7 @@ inline ct_boolw_t ct_sltuw(uintptr_t a, uintptr_t b) {
  * @return `a == 0`.
  */
 OT_WARN_UNUSED_RESULT
-inline ct_boolw_t ct_seqzw(uintptr_t a) {
+inline ct_boolw_t ct_seqzw(ot_word_t a) {
   return ct_sltzw(OT_SIGNED(~a & (a - 1)));
 }
 
@@ -526,7 +526,7 @@ inline ct_boolw_t ct_seqzw(uintptr_t a) {
  * @return `a == b`.
  */
 OT_WARN_UNUSED_RESULT
-inline ct_boolw_t ct_seqw(uintptr_t a, uintptr_t b) { return ct_seqzw(a ^ b); }
+inline ct_boolw_t ct_seqw(ot_word_t a, ot_word_t b) { return ct_seqzw(a ^ b); }
 
 /**
  * Performs a constant-time select.
@@ -542,7 +542,7 @@ inline ct_boolw_t ct_seqw(uintptr_t a, uintptr_t b) { return ct_seqzw(a ^ b); }
  * @return `c ? a : b`.
  */
 OT_WARN_UNUSED_RESULT
-inline uintptr_t ct_cmovw(ct_boolw_t c, uintptr_t a, uintptr_t b) {
+inline ot_word_t ct_cmovw(ct_boolw_t c, ot_word_t a, ot_word_t b) {
   return (launderw(c) & a) | (launderw(~c) & b);
 }
 
@@ -572,30 +572,46 @@ inline uintptr_t ct_cmovw(ct_boolw_t c, uintptr_t a, uintptr_t b) {
 // clang-format off
 #define HARDENED_CHECK_(op_, a_, b_)                                  \
   asm volatile(                                                       \
-      OT_CAT(HARDENED_CHECK_OP_, op_) " %0, %1, .L_HARDENED_OK_%=;"   \
+      ".option push; .option norvc;"                                  \
+      OT_CAT(HARDENED_CHECK_OP_, op_) " %z0, %z1, .L_HARDENED_OK_%=;" \
+      ".option pop;"                                                  \
       ".L_HARDENED_BAD_%=:;"                                          \
       "unimp;"                                                        \
       ".L_HARDENED_OK_%=:;"                                           \
-      OT_CAT(HARDENED_CHECK_INV_, op_) " %0, %1, .L_HARDENED_BAD_%=;" \
-      ::"r"(a_), "r"(b_))
+      ".option push; .option norvc;"                                  \
+      OT_CAT(HARDENED_CHECK_INV_, op_) " %z0, %z1, .L_HARDENED_BAD_%=;" \
+      ".option pop;"                                                  \
+      ::"rJ"(a_), "rJ"(b_))
 // clang-format on
 
 #define HARDENED_TRAP_()                      \
   do {                                        \
     asm volatile(HARDENED_UNIMP_SEQUENCE_()); \
   } while (false)
+// COVERAGE (FI CM) Expected this is unreachable as this is used in code that
+// are only reached due to fault injections.
 
 #else  // OT_DISABLE_HARDENING
-// We allow disabling hardening to measure the impact of the hardened sequences
-// on code size.
-#define HARDENED_CHECK_(op_, a_, b_) \
-  do {                               \
-    (void)(a_);                      \
-    (void)(b_);                      \
-  } while (0)
-#define HARDENED_TRAP_() \
-  do {                   \
-  } while (0)
+// Non-redundant check to save code size while preserving a single runtime
+// check.
+#define HARDENED_CHECK_C_OP_EQ_ ==
+#define HARDENED_CHECK_C_OP_NE_ !=
+#define HARDENED_CHECK_C_OP_LT_ <
+#define HARDENED_CHECK_C_OP_GT_ >
+#define HARDENED_CHECK_C_OP_LE_ <=
+#define HARDENED_CHECK_C_OP_GE_ >=
+
+#define HARDENED_CHECK_(op_, a_, b_)                                          \
+  do {                                                                        \
+    if (!((uintptr_t)(a_)OT_CAT(HARDENED_CHECK_C_OP_, op_)(uintptr_t)(b_))) { \
+      asm volatile("unimp");                                                  \
+    }                                                                         \
+  } while (false)
+
+#define HARDENED_TRAP_()   \
+  do {                     \
+    asm volatile("unimp"); \
+  } while (false)
 #endif  // OT_DISABLE_HARDENING
 #else   // OT_PLATFORM_RV32
 #include <assert.h>
@@ -618,6 +634,8 @@ inline uintptr_t ct_cmovw(ct_boolw_t c, uintptr_t a, uintptr_t b) {
  * executed.
  */
 #define HARDENED_TRAP() HARDENED_TRAP_()
+// COVERAGE (FI CM) Expected this is unreachable as this is used in code that
+// are only reached due to fault injections.
 
 /**
  * Compare two values in a way that is *manifestly* true: that is, under normal

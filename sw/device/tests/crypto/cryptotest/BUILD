@@ -29,6 +29,7 @@ cryptotest(
 
 cryptotest(
     name = "hmac_sha256_acvp",
+    slow_test = True,
     test_args = " ".join([
         "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:hmac_sha256_vectors.json)\"",
         "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:hmac_sha256_expected.json)\"",
@@ -41,7 +42,22 @@ cryptotest(
 )
 
 cryptotest(
+    name = "kmac_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:kmac_vectors.hjson)\"",
+        "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:kmac_expected.hjson)\"",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:kmac_vectors.hjson",
+        "//sw/host/cryptotest/testvectors/acvp:kmac_expected.hjson",
+    ],
+)
+
+cryptotest(
     name = "cshake_acvp",
+    slow_test = True,
     test_args = " ".join([
         "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:cshake_vectors.json)\"",
         "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:cshake_expected.json)\"",
@@ -54,7 +70,88 @@ cryptotest(
 )
 
 cryptotest(
+    name = "ecdsa_sigver_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson)\"",
+        "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:ecdsa_expected.hjson)\"",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson",
+        "//sw/host/cryptotest/testvectors/acvp:ecdsa_expected.hjson",
+    ],
+)
+
+cryptotest(
+    name = "ecdsa_siggen_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson)\"",
+        "--run-siggen",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson",
+    ],
+)
+
+cryptotest(
+    name = "ecdsa_keygen_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson)\"",
+        "--run-keygen",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:ecdsa_vectors.hjson",
+    ],
+)
+
+cryptotest(
+    name = "eddsa_siggen_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson)\"",
+        "--run-siggen",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson",
+    ],
+)
+
+cryptotest(
+    name = "eddsa_keygen_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson)\"",
+        "--run-keygen",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson",
+    ],
+)
+
+cryptotest(
+    name = "eddsa_sigver_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson)\"",
+        "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:eddsa_expected.hjson)\"",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:eddsa_vectors.hjson",
+        "//sw/host/cryptotest/testvectors/acvp:eddsa_expected.hjson",
+    ],
+)
+
+cryptotest(
     name = "rsa_acvp",
+    slow_test = True,
     test_args = " ".join([
         "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:rsa_vectors.json)\"",
         "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:rsa_expected.json)\"",
@@ -63,6 +160,69 @@ cryptotest(
     test_vectors = [
         "//sw/host/cryptotest/testvectors/acvp:rsa_vectors.json",
         "//sw/host/cryptotest/testvectors/acvp:rsa_expected.json",
+    ],
+)
+
+cryptotest(
+    name = "rsa_acvp_siggen",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:rsa_vectors.json)\"",
+        "--run-siggen",
+        "--timeout=500s",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:rsa_vectors.json",
+    ],
+)
+
+cryptotest(
+    name = "rsa_keygen_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:rsa_keygen_vectors.json)\"",
+        "--run-keygen",
+        "--timeout=500s",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:rsa_keygen_vectors.json",
+    ],
+)
+
+# Runs AES-ECB and AES-GCM ACVP test vectors and compares against expected
+# results.  To also save the results to a file, append --output=<path> when
+# invoking with `bazelisk.sh run`:
+#
+#   ./bazelisk.sh run \
+#       //sw/device/tests/crypto/cryptotest:aes_acvp_fpga_cw340_sival_rom_ext -- \
+#           --output=/tmp/aes_acvp_results.json
+cryptotest(
+    name = "aes_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:aes_vectors.hjson)\"",
+        "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:aes_expected.hjson)\"",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:aes_vectors.hjson",
+        "//sw/host/cryptotest/testvectors/acvp:aes_expected.hjson",
+    ],
+)
+
+cryptotest(
+    name = "sha_acvp",
+    slow_test = True,
+    test_args = " ".join([
+        "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:sha_vectors.hjson)\"",
+        "--expected=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:sha_expected.hjson)\"",
+    ]),
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:sha_vectors.hjson",
+        "//sw/host/cryptotest/testvectors/acvp:sha_expected.hjson",
     ],
 )
 
@@ -172,6 +332,86 @@ cryptotest(
     test_vectors = ECDH_TESTVECTOR_TARGETS,
 )
 
+ED25519_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_ed25519_json",
+    "//sw/host/cryptotest/testvectors/data:wycheproof_ed25519_sign_json",
+]
+
+ED25519_TESTVECTOR_ARGS = " ".join([
+    "--ed25519-json=\"$(rootpath {})\"".format(target)
+    for target in ED25519_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "ed25519_kat",
+    slow_test = True,
+    test_args = ED25519_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/ed25519_kat:harness",
+    test_vectors = ED25519_TESTVECTOR_TARGETS,
+)
+
+ED25519_RANDOM_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:random_ed25519_json",
+]
+
+ED25519_RANDOM_TESTVECTOR_ARGS = " ".join([
+    "--ed25519-json=\"$(rootpath {})\"".format(target)
+    for target in ED25519_RANDOM_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "ed25519_random_kat",
+    slow_test = True,
+    test_args = ED25519_RANDOM_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/ed25519_kat:harness",
+    test_vectors = ED25519_RANDOM_TESTVECTOR_TARGETS,
+)
+
+X25519_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_x25519_json",
+]
+
+X25519_TESTVECTOR_ARGS = " ".join([
+    "--x25519-json=\"$(rootpath {})\"".format(target)
+    for target in X25519_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "x25519_kat",
+    slow_test = True,
+    test_args = X25519_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/x25519_kat:harness",
+    test_vectors = X25519_TESTVECTOR_TARGETS,
+)
+
+MLKEM_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_mlkem_1024_encaps_json",
+    "//sw/host/cryptotest/testvectors/data:wycheproof_mlkem_1024_decaps_json",
+]
+
+MLKEM_TESTVECTOR_ARGS = " ".join([
+    "--mlkem-json=\"$(rootpath {})\"".format(target)
+    for target in MLKEM_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "mlkem_kat",
+    slow_test = True,
+    test_args = MLKEM_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/mlkem_kat:harness",
+    test_vectors = MLKEM_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "x25519_acvp",
+    slow_test = True,
+    test_args = "--input=\"$(rootpath //sw/host/cryptotest/testvectors/acvp:x25519_vectors.hjson)\"",
+    test_harness = "//sw/host/tests/crypto/acvp:harness",
+    test_vectors = [
+        "//sw/host/cryptotest/testvectors/acvp:x25519_vectors.hjson",
+    ],
+)
+
 RSA_TESTVECTOR_TARGETS = [
     "//sw/host/cryptotest/testvectors/data:wycheproof_rsa_pkcs1_1.5_2048_{}.json".format(hash)
     for hash in [
@@ -233,6 +473,56 @@ RSA_TESTVECTOR_TARGETS = [
         "sha256_mgf1sha256",
         "sha512_mgf1sha512",
     ]
+] + [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_rsa_{}_{}_{}_sign.json".format(
+        padding_mode,
+        security_level,
+        hash_suffix,
+    )
+    for security_level, hash_suffixes in [
+        (
+            2048,
+            [
+                "sha256",
+                "sha384",
+                "sha512",
+            ],
+        ),
+        (
+            3072,
+            [
+                "sha256",
+                "sha512",
+            ],
+        ),
+        (
+            4096,
+            [
+                "sha256",
+                "sha512",
+            ],
+        ),
+    ]
+    for hash_suffix in hash_suffixes
+    for padding_mode in [
+        "pkcs1_1.5",
+        "pss",
+    ]
+] + [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_rsa_pkcs1_1.5_{}_{}_sign.json".format(
+        security_level,
+        hash_suffix,
+    )
+    for security_level in [
+        2048,
+        3072,
+        4096,
+    ]
+    for hash_suffix in [
+        "sha3_256",
+        "sha3_384",
+        "sha3_512",
+    ]
 ]
 
 RSA_TESTVECTOR_ARGS = " ".join([
@@ -246,6 +536,65 @@ cryptotest(
     test_args = RSA_TESTVECTOR_ARGS,
     test_harness = "//sw/host/tests/crypto/rsa_kat:harness",
     test_vectors = RSA_TESTVECTOR_TARGETS,
+)
+
+RSA_RANDOM_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:random_rsa_{}_{}_{}.json".format(
+        padding_mode,
+        security_level,
+        hash_suffix,
+    )
+    for security_level in [
+        2048,
+        3072,
+        4096,
+    ]
+    for padding_mode in [
+        "pkcs1_1.5",
+        "pss",
+        "oaep",
+    ]
+    for hash_suffix in [
+        "sha256",
+        "sha384",
+        "sha512",
+    ]
+] + [
+    "//sw/host/cryptotest/testvectors/data:random_rsa_pkcs1_1.5_{}_{}.json".format(
+        security_level,
+        hash_suffix,
+    )
+    for security_level in [
+        2048,
+        3072,
+        4096,
+    ]
+    for hash_suffix in [
+        "sha3_256",
+        "sha3_384",
+        "sha3_512",
+    ]
+]
+
+RSA_RANDOM_TESTVECTOR_ARGS = " ".join([
+    "--rsa-json=\"$(rootpath {})\"".format(target)
+    for target in RSA_RANDOM_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "rsa_random_kat",
+    slow_test = True,
+    test_args = RSA_RANDOM_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/rsa_kat:harness",
+    test_vectors = RSA_RANDOM_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "rsa_keygen_kat",
+    slow_test = True,
+    test_args = "--run-keygen",
+    test_harness = "//sw/host/tests/crypto/rsa_kat:harness",
+    test_vectors = [],
 )
 
 SHA256_TESTVECTOR_TARGETS = [
@@ -271,6 +620,15 @@ cryptotest(
     test_vectors = SHA256_TESTVECTOR_TARGETS,
 )
 
+cryptotest(
+    name = "sha256_otbn_kat",
+    slow_test = True,
+    test_args = SHA256_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hash_kat:harness",
+    test_vectors = SHA256_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
+)
+
 SHA384_TESTVECTOR_TARGETS = [
     "//sw/host/cryptotest/testvectors/data:nist_cavp_sha2_fips_180_4_sha384_{}_json".format(
         msg_type.lower(),
@@ -294,6 +652,15 @@ cryptotest(
     test_vectors = SHA384_TESTVECTOR_TARGETS,
 )
 
+cryptotest(
+    name = "sha384_otbn_kat",
+    slow_test = True,
+    test_args = SHA384_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hash_kat:harness",
+    test_vectors = SHA384_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
+)
+
 SHA512_TESTVECTOR_TARGETS = [
     "//sw/host/cryptotest/testvectors/data:nist_cavp_sha2_fips_180_4_sha512_{}_json".format(
         msg_type.lower(),
@@ -315,6 +682,15 @@ cryptotest(
     test_args = SHA512_TESTVECTOR_ARGS,
     test_harness = "//sw/host/tests/crypto/hash_kat:harness",
     test_vectors = SHA512_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "sha512_otbn_kat",
+    slow_test = True,
+    test_args = SHA512_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hash_kat:harness",
+    test_vectors = SHA512_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
 )
 
 SHA3_224_TESTVECTOR_TARGETS = [
@@ -492,6 +868,24 @@ cryptotest(
     test_vectors = DRBG_TESTVECTOR_TARGETS,
 )
 
+HMAC_DRBG_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:nist_cavp_hmac_drbg_sp_800_90a_reseed_json",
+    "//sw/host/cryptotest/testvectors/data:nist_cavp_hmac_drbg_sp_800_90a_no_reseed_json",
+]
+
+HMAC_DRBG_TESTVECTOR_ARGS = " ".join([
+    "--drbg-json=\"$(rootpath {})\"".format(target)
+    for target in HMAC_DRBG_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "hmac_drbg_kat",
+    slow_test = True,
+    test_args = HMAC_DRBG_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hmac_drbg_kat:harness",
+    test_vectors = HMAC_DRBG_TESTVECTOR_TARGETS,
+)
+
 HMAC_SHA256_TESTVECTOR_TARGETS = [
     "//sw/host/cryptotest/testvectors/data:wycheproof_hmac_sha256.json",
     "//sw/host/cryptotest/testvectors/data:nist_cavp_hmac_sha256_fips_198_1_json",
@@ -558,6 +952,108 @@ cryptotest(
     test_vectors = HMAC_SHA512_TESTVECTOR_TARGETS,
 )
 
+HKDF_SHA256_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_hkdf_sha256.json",
+]
+
+HKDF_SHA256_TESTVECTOR_ARGS = " ".join([
+    "--hkdf-json=\"$(rootpath {})\"".format(target)
+    for target in HKDF_SHA256_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "hkdf_sha256_kat",
+    slow_test = True,
+    test_args = HKDF_SHA256_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA256_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "hkdf_sha256_otbn_kat",
+    slow_test = True,
+    test_args = HKDF_SHA256_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA256_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
+)
+
+HKDF_SHA384_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_hkdf_sha384.json",
+]
+
+HKDF_SHA384_TESTVECTOR_ARGS = " ".join([
+    "--hkdf-json=\"$(rootpath {})\"".format(target)
+    for target in HKDF_SHA384_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "hkdf_sha384_kat",
+    slow_test = True,
+    test_args = HKDF_SHA384_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA384_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "hkdf_sha384_otbn_kat",
+    slow_test = True,
+    test_args = HKDF_SHA384_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA384_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
+)
+
+HKDF_SHA512_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_hkdf_sha512.json",
+]
+
+HKDF_SHA512_TESTVECTOR_ARGS = " ".join([
+    "--hkdf-json=\"$(rootpath {})\"".format(target)
+    for target in HKDF_SHA512_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "hkdf_sha512_kat",
+    slow_test = True,
+    test_args = HKDF_SHA512_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA512_TESTVECTOR_TARGETS,
+)
+
+cryptotest(
+    name = "hkdf_sha512_otbn_kat",
+    slow_test = True,
+    test_args = HKDF_SHA512_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/hkdf_kat:harness",
+    test_vectors = HKDF_SHA512_TESTVECTOR_TARGETS,
+    use_otbn_hash = True,
+)
+
+KDF_RANDOM_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:random_kdf_{}.json".format(config)
+    for config in [
+        "hkdf_sha256",
+        "hkdf_sha384",
+        "hkdf_sha512",
+        "kmac128",
+        "kmac256",
+    ]
+]
+
+KDF_RANDOM_TESTVECTOR_ARGS = " ".join([
+    "--kdf-json=\"$(rootpath {})\"".format(target)
+    for target in KDF_RANDOM_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "kdf_random_kat",
+    slow_test = True,
+    test_args = KDF_RANDOM_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/kdf_kat:harness",
+    test_vectors = KDF_RANDOM_TESTVECTOR_TARGETS,
+)
+
 KMAC_TESTVECTOR_TARGETS = [
     "//sw/host/cryptotest/testvectors/data:wycheproof_kmac_{}.json".format(config)
     for config in [
@@ -599,6 +1095,24 @@ cryptotest(
     test_vectors = SPHINCSPLUS_TESTVECTOR_TARGETS,
 )
 
+MLDSA_TESTVECTOR_TARGETS = [
+    "//sw/host/cryptotest/testvectors/data:wycheproof_mldsa_87_sign_json",
+    "//sw/host/cryptotest/testvectors/data:wycheproof_mldsa_87_verify_json",
+]
+
+MLDSA_TESTVECTOR_ARGS = " ".join([
+    "--mldsa-json=\"$(rootpath {})\"".format(target)
+    for target in MLDSA_TESTVECTOR_TARGETS
+])
+
+cryptotest(
+    name = "mldsa_kat",
+    slow_test = True,
+    test_args = MLDSA_TESTVECTOR_ARGS,
+    test_harness = "//sw/host/tests/crypto/mldsa_kat:harness",
+    test_vectors = MLDSA_TESTVECTOR_TARGETS,
+)
+
 # Use the following command to run the entire test suite in a given target:
 # $ export OT_EXEC_ENV=silicon_owner_sival_rom_ext
 # $ bazel test --//signing:token=//signing/tokens:cloud_kms \
@@ -612,18 +1126,23 @@ test_suite(
     tests = [
         ":aes_gcm_kat",
         ":aes_kat",
-        ":cshake_acvp",
         ":cshake_kat",
         ":drbg_kat",
         ":ecdh_kat",
         ":ecdsa_kat",
-        ":hmac_sha256_acvp",
+        ":ed25519_kat",
+        ":ed25519_random_kat",
+        ":hmac_drbg_kat",
         ":hmac_sha256_kat",
         ":hmac_sha384_kat",
         ":hmac_sha512_kat",
+        ":kdf_random_kat",
         ":kmac_kat",
-        ":rsa_acvp",
+        ":mldsa_kat",
+        ":mlkem_kat",
         ":rsa_kat",
+        ":rsa_keygen_kat",
+        ":rsa_random_kat",
         ":sha256_kat",
         ":sha384_kat",
         ":sha3_224_kat",
@@ -634,5 +1153,25 @@ test_suite(
         ":shake128_kat",
         ":shake256_kat",
         ":sphincsplus_kat",
+        ":x25519_kat",
+    ],
+)
+
+test_suite(
+    name = "crypto_acvp_test_suite",
+    tests = [
+        ":aes_acvp",
+        ":cshake_acvp",
+        ":ecdsa_keygen_acvp",
+        ":ecdsa_siggen_acvp",
+        ":ecdsa_sigver_acvp",
+        ":eddsa_keygen_acvp",
+        ":eddsa_siggen_acvp",
+        ":eddsa_sigver_acvp",
+        ":hmac_sha256_acvp",
+        ":rsa_acvp",
+        ":rsa_acvp_siggen",
+        ":rsa_keygen_acvp",
+        ":x25519_acvp",
     ],
 )

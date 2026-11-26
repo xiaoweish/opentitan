@@ -28,6 +28,7 @@ module otp_ctrl
   parameter key_t RndCnstScrmblKey0 = '0,
   parameter key_t RndCnstScrmblKey1 = '0,
   parameter key_t RndCnstScrmblKey2 = '0,
+  parameter key_t RndCnstScrmblKey3 = '0,
   parameter digest_const_t RndCnstDigestConst0 = '0,
   parameter digest_const_t RndCnstDigestConst1 = '0,
   parameter digest_const_t RndCnstDigestConst2 = '0,
@@ -36,7 +37,7 @@ module otp_ctrl
   parameter digest_iv_t RndCnstDigestIV1 = '0,
   parameter digest_iv_t RndCnstDigestIV2 = '0,
   parameter digest_iv_t RndCnstDigestIV3 = '0,
-  parameter logic [16383:0] RndCnstPartInvDefault = '0,
+  parameter logic [18047:0] RndCnstPartInvDefault = '0,
   parameter lfsr_seed_t RndCnstLfsrSeed = RndCnstLfsrSeedDefault,
   parameter lfsr_perm_t RndCnstLfsrPerm = RndCnstLfsrPermDefault,
   parameter scrmbl_key_init_t RndCnstScrmblKeyInit = RndCnstScrmblKeyInitDefault
@@ -75,8 +76,12 @@ module otp_ctrl
   input                               lc_ctrl_pkg::lc_tx_t lc_rma_state_i,
   // OTP broadcast outputs
   // SEC_CM: TOKEN_VALID.CTRL.MUBI
-  output otp_lc_data_t                               otp_lc_data_o,
-  output otp_keymgr_key_t                            otp_keymgr_key_o,
+  output otp_lc_data_t                                 otp_lc_data_o,
+  output keymgr_dpe_pkg::keymgr_dpe_creator_root_key_t keymgr_creator_root_key_o,
+  output keymgr_dpe_pkg::keymgr_dpe_creator_seed_t     keymgr_creator_seed_o,
+  output keymgr_dpe_pkg::keymgr_dpe_owner_seed_t       keymgr_owner_seed_o,
+  output keymgr_dpe_pkg::keymgr_dpe_field_entropy_t    keymgr_field_entropy_o,
+  output keymgr_dpe_pkg::keymgr_dpe_creator_root_key_t keymgr_secondary_root_key_o,
   // Scrambling key requests
   input  nvm_otp_key_req_t                           nvm_otp_key_i,
   output nvm_otp_key_rsp_t                           nvm_otp_key_o,
@@ -117,6 +122,7 @@ module otp_ctrl
   `ASSERT_INIT(ScrmblKeyNotAllZero_A0, RndCnstScrmblKey0 != 0)
   `ASSERT_INIT(ScrmblKeyNotAllZero_A1, RndCnstScrmblKey1 != 0)
   `ASSERT_INIT(ScrmblKeyNotAllZero_A2, RndCnstScrmblKey2 != 0)
+  `ASSERT_INIT(ScrmblKeyNotAllZero_A3, RndCnstScrmblKey3 != 0)
   `ASSERT_INIT(DigestConstNotAllZero_A0, RndCnstDigestConst0 != 0)
   `ASSERT_INIT(DigestIVNotAllZero_A0, RndCnstDigestIV0 != 0)
   `ASSERT_INIT(DigestConstNotAllZero_A1, RndCnstDigestConst1 != 0)
@@ -133,6 +139,7 @@ module otp_ctrl
   // Based on the flat random constant parameters, build up arrays
   // SEC_CM: SECRET.MEM.SCRAMBLE
   localparam key_array_t RndCnstKey = {
+    RndCnstScrmblKey3,
     RndCnstScrmblKey2,
     RndCnstScrmblKey1,
     RndCnstScrmblKey0
@@ -292,11 +299,16 @@ module otp_ctrl
     .write_pending_i            ( 1'b0               )
   );
 
+  // Only the unbuffered partitions are reachable through the window.
+  // An address in any other partition selects no partition, and the read gets an error response
+  // like an address past the last partition.
   logic [NumPart-1:0] tlul_part_sel_oh;
   for (genvar k = 0; k < NumPart; k++) begin : gen_part_sel
     localparam logic [OtpByteAddrWidth:0] PartEnd = (OtpByteAddrWidth+1)'(PartInfo[k].offset) +
                                                     (OtpByteAddrWidth+1)'(PartInfo[k].size);
-    if (PartInfo[k].offset == 0) begin : gen_zero_offset
+    if (PartInfo[k].variant != Unbuffered) begin : gen_not_mapped
+      assign tlul_part_sel_oh[k] = 1'b0;
+    end else if (PartInfo[k].offset == 0) begin : gen_zero_offset
       assign tlul_part_sel_oh[k] = ({1'b0, {tlul_addr, 2'b00}} < PartEnd);
     end else begin : gen_nonzero_offset
       assign tlul_part_sel_oh[k] = ({tlul_addr, 2'b00} >= PartInfo[k].offset) &
@@ -307,19 +319,22 @@ module otp_ctrl
   `ASSERT(PartSelMustBeOnehot_A, $onehot0(tlul_part_sel_oh))
 
   logic [NumPartWidth-1:0] tlul_part_idx;
+  // Some tools reject assignment patterns in port connections.
+  logic [31:0] tlul_part_sel_data [NumPart]; // prim_arbiter_fixed's default DW
+  assign tlul_part_sel_data = '{default: '0};
   prim_arbiter_fixed #(
     .N(NumPart),
     .EnDataPort(0)
   ) u_part_sel_idx (
     .clk_i,
     .rst_ni,
-    .req_i   ( tlul_part_sel_oh  ),
-    .data_i  ( '{default: '0}    ),
-    .gnt_o   (                   ), // unused
-    .idx_o   ( tlul_part_idx     ),
-    .valid_o (                   ), // unused
-    .data_o  (                   ), // unused
-    .ready_i ( 1'b0              )
+    .req_i   ( tlul_part_sel_oh   ),
+    .data_i  ( tlul_part_sel_data ),
+    .gnt_o   (                    ), // unused
+    .idx_o   ( tlul_part_idx      ),
+    .valid_o (                    ), // unused
+    .data_o  (                    ), // unused
+    .ready_i ( 1'b0               )
   );
 
   logic tlul_oob_err_d, tlul_oob_err_q;
@@ -337,15 +352,19 @@ module otp_ctrl
       if (tlul_part_sel_oh != '0) begin
         part_tlul_req[tlul_part_idx] = 1'b1;
       end else begin
-        // Error out in the next cycle if address was out of bounds.
+        // Grant a request that maps to no partition right away and return a bus error in the next
+        // cycle, as an unbuffered partition does for a request it rejects.
         tlul_oob_err_d = 1'b1;
       end
     end
 
     // aggregate TL-UL responses
-    tlul_gnt         = |part_tlul_gnt    | tlul_oob_err_q;
+    // Grant an out-of-bounds request immediately and respond one cycle later.
+    // tlul_adapter_sram only accepts rvalid for an already granted request.
+    tlul_gnt         = |part_tlul_gnt    | tlul_oob_err_d;
     tlul_rvalid      = |part_tlul_rvalid | tlul_oob_err_q;
-    tlul_rerror      = '0;
+    // This causes the TL-UL adapter to return a bus error.
+    tlul_rerror      = tlul_oob_err_q ? 2'b11 : '0;
     tlul_rdata       = '0;
     for (int k = 0; k < NumPart; k++) begin
       tlul_rerror |= part_tlul_rerror[k];
@@ -637,6 +656,7 @@ module otp_ctrl
     hw2reg.partition_status_0.secret0_error.d = part_errors_reduced[Secret0Idx];
     hw2reg.partition_status_0.secret1_error.d = part_errors_reduced[Secret1Idx];
     hw2reg.partition_status_0.secret2_error.d = part_errors_reduced[Secret2Idx];
+    hw2reg.partition_status_0.secret3_error.d = part_errors_reduced[Secret3Idx];
     hw2reg.partition_status_0.life_cycle_error.d = part_errors_reduced[LifeCycleIdx];
     // Error code registers.
     hw2reg.err_code = part_error;
@@ -794,6 +814,9 @@ end
   // hence they can share the same EDN interface.
   logic edn_req, edn_ack;
   logic key_edn_req, key_edn_ack;
+  // Some tools reject assignment patterns in port connections.
+  logic [31:0] edn_arb_data [2]; // prim_arbiter_tree's default DW
+  assign edn_arb_data = '{default: '0};
   prim_arbiter_tree #(
     .N(2),
     .EnDataPort(0)
@@ -802,7 +825,7 @@ end
     .rst_ni,
     .req_chk_i ( ~lc_escalate_en_any         ),
     .req_i     ( {lfsr_edn_req, key_edn_req} ),
-    .data_i    ( '{default: '0}              ),
+    .data_i    ( edn_arb_data                ),
     .gnt_o     ( {lfsr_edn_ack, key_edn_ack} ),
     .idx_o     (                             ), // unused
     .valid_o   ( edn_req                     ),
@@ -1451,19 +1474,26 @@ end
            owner_seed_valid_q})
   );
 
-  always_comb begin : p_otp_keymgr_key_valid
-    // Valid reg inputs
-    creator_root_key_share0_valid_d = otp_keymgr_key.creator_root_key_share0_valid;
-    creator_root_key_share1_valid_d = otp_keymgr_key.creator_root_key_share1_valid;
-    creator_seed_valid_d            = otp_keymgr_key.creator_seed_valid;
-    owner_seed_valid_d              = otp_keymgr_key.owner_seed_valid;
-    // Output to keymgr
-    otp_keymgr_key_o                               = otp_keymgr_key;
-    otp_keymgr_key_o.creator_root_key_share0_valid = creator_root_key_share0_valid_q;
-    otp_keymgr_key_o.creator_root_key_share1_valid = creator_root_key_share1_valid_q;
-    otp_keymgr_key_o.creator_seed_valid            = creator_seed_valid_q;
-    otp_keymgr_key_o.owner_seed_valid              = owner_seed_valid_q;
-  end
+  assign creator_root_key_share0_valid_d = otp_keymgr_key.creator_root_key_share0_valid;
+  assign creator_root_key_share1_valid_d = otp_keymgr_key.creator_root_key_share1_valid;
+  assign keymgr_creator_root_key_o = '{
+    share0:       otp_keymgr_key.creator_root_key_share0,
+    share0_valid: creator_root_key_share0_valid_q,
+    share1:       otp_keymgr_key.creator_root_key_share1,
+    share1_valid: creator_root_key_share1_valid_q
+  };
+
+  assign creator_seed_valid_d = otp_keymgr_key.creator_seed_valid;
+  assign keymgr_creator_seed_o = '{
+    seed:         otp_keymgr_key.creator_seed,
+    seed_valid:   creator_seed_valid_q
+  };
+
+  assign owner_seed_valid_d = otp_keymgr_key.owner_seed_valid;
+  assign keymgr_owner_seed_o = '{
+    seed:         otp_keymgr_key.owner_seed,
+    seed_valid:   owner_seed_valid_q
+  };
 
   // Check that the lc_seed_hw_rd_en remains stable, once the key material is valid.
   `ASSERT(LcSeedHwRdEnStable0_A,
@@ -1480,6 +1510,89 @@ end
   )
   `ASSERT(LcSeedHwRdEnStable3_A,
     $rose(owner_seed_valid_q) |=> $stable(lc_seed_hw_rd_en) [*1:$],
+    clk_i, !rst_ni || lc_ctrl_pkg::lc_tx_test_true_loose(lc_escalate_en_i) // Disable if escalating
+  )
+
+  // Like the SECRET1 partition, SW access to the partition holding FIELD_ENTROPY is only
+  // restricted by the partition's own digest lock. The FIELD_ENTROPY is only output if the
+  // life cycle controller allows HW to consume the seeds.
+
+  // Set the valid signal only if the secret is provisioned (digest is nonzero), the partition
+  // has been successfully initialized, and the FIELD_ENTROPY is not all-zero.
+  logic field_entropy_valid_d, field_entropy_valid_q;
+  assign field_entropy_valid_d = part_init_done[Secret3Idx] &&
+                                 (part_digest[Secret3Idx] != '0) &&
+                                 (part_buf_data[FieldEntropyOffset +: FieldEntropySize] != '0);
+
+  prim_flop #(
+    .Width(1)
+  ) u_field_entropy_valid (
+    .clk_i,
+    .rst_ni,
+    .d_i (field_entropy_valid_d),
+    .q_o (field_entropy_valid_q)
+  );
+
+  assign keymgr_field_entropy_o.secret_valid = field_entropy_valid_q;
+  assign keymgr_field_entropy_o.secret =
+      lc_ctrl_pkg::lc_tx_test_true_strict(lc_seed_hw_rd_en) ?
+      part_buf_data[FieldEntropyOffset +: FieldEntropySize] :
+      RndCnstPartInvDefault[FieldEntropyOffset*8 +: FieldEntropySize*8];
+
+  `ASSERT(LcSeedHwRdEnStable4_A,
+    $rose(field_entropy_valid_q) |=> $stable(lc_seed_hw_rd_en) [*1:$],
+    clk_i, !rst_ni || lc_ctrl_pkg::lc_tx_test_true_loose(lc_escalate_en_i) // Disable if escalating
+  )
+
+  // A SECONDARY_ROOT_KEY share is valid once its partition has been successfully initialized and
+  // locked with a digest, the share is not all-zero, and the life cycle controller allows HW to
+  // consume the seeds.
+  logic secondary_root_key_share0_valid_d, secondary_root_key_share0_valid_q;
+  logic secondary_root_key_share1_valid_d, secondary_root_key_share1_valid_q;
+  assign secondary_root_key_share0_valid_d =
+      part_init_done[Secret3Idx] &&
+      (part_digest[Secret3Idx] != '0) &&
+      (part_buf_data[SecondaryRootKeyShare0Offset +: SecondaryRootKeyShare0Size] != '0) &&
+      lc_ctrl_pkg::lc_tx_test_true_strict(lc_seed_hw_rd_en);
+  assign secondary_root_key_share1_valid_d =
+      part_init_done[Secret3Idx] &&
+      (part_digest[Secret3Idx] != '0) &&
+      (part_buf_data[SecondaryRootKeyShare1Offset +: SecondaryRootKeyShare1Size] != '0) &&
+      lc_ctrl_pkg::lc_tx_test_true_strict(lc_seed_hw_rd_en);
+
+  prim_flop #(
+    .Width(2)
+  ) u_secondary_root_key_valid (
+    .clk_i,
+    .rst_ni,
+    .d_i ({secondary_root_key_share0_valid_d,
+           secondary_root_key_share1_valid_d}),
+    .q_o ({secondary_root_key_share0_valid_q,
+           secondary_root_key_share1_valid_q})
+  );
+
+  // The SECONDARY_ROOT_KEY shares are only output if the life cycle controller allows HW to
+  // consume the seeds. Otherwise, they are replaced by the random netlist constants.
+  assign keymgr_secondary_root_key_o = '{
+    share0:       lc_ctrl_pkg::lc_tx_test_true_strict(lc_seed_hw_rd_en) ?
+                  part_buf_data[SecondaryRootKeyShare0Offset +: SecondaryRootKeyShare0Size] :
+                  RndCnstPartInvDefault[SecondaryRootKeyShare0Offset*8 +:
+                                        SecondaryRootKeyShare0Size*8],
+    share0_valid: secondary_root_key_share0_valid_q,
+    share1:       lc_ctrl_pkg::lc_tx_test_true_strict(lc_seed_hw_rd_en) ?
+                  part_buf_data[SecondaryRootKeyShare1Offset +: SecondaryRootKeyShare1Size] :
+                  RndCnstPartInvDefault[SecondaryRootKeyShare1Offset*8 +:
+                                        SecondaryRootKeyShare1Size*8],
+    share1_valid: secondary_root_key_share1_valid_q
+  };
+
+  // Check that the lc_seed_hw_rd_en remains stable, once the key material is valid.
+  `ASSERT(LcSeedHwRdEnStable5_A,
+    $rose(secondary_root_key_share0_valid_q) |=> $stable(lc_seed_hw_rd_en) [*1:$],
+    clk_i, !rst_ni || lc_ctrl_pkg::lc_tx_test_true_loose(lc_escalate_en_i) // Disable if escalating
+  )
+  `ASSERT(LcSeedHwRdEnStable6_A,
+    $rose(secondary_root_key_share1_valid_q) |=> $stable(lc_seed_hw_rd_en) [*1:$],
     clk_i, !rst_ni || lc_ctrl_pkg::lc_tx_test_true_loose(lc_escalate_en_i) // Disable if escalating
   )
 
@@ -1558,8 +1671,16 @@ end
   // Assertions //
   ////////////////
 
-  `ASSERT_INIT(CreatorRootKeyShare0Size_A, KeyMgrKeyWidth == CreatorRootKeyShare0Size * 8)
-  `ASSERT_INIT(CreatorRootKeyShare1Size_A, KeyMgrKeyWidth == CreatorRootKeyShare1Size * 8)
+  `ASSERT_INIT(CreatorRootKeyShare0Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == CreatorRootKeyShare0Size * 8)
+  `ASSERT_INIT(CreatorRootKeyShare1Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == CreatorRootKeyShare1Size * 8)
+  `ASSERT_INIT(FieldEntropySize_A,
+               keymgr_dpe_pkg::SeedWidth == FieldEntropySize * 8)
+  `ASSERT_INIT(SecondaryRootKeyShare0Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == SecondaryRootKeyShare0Size * 8)
+  `ASSERT_INIT(SecondaryRootKeyShare1Size_A,
+               keymgr_dpe_pkg::InternalKeyWidth == SecondaryRootKeyShare1Size * 8)
   `ASSERT_INIT(NvmDataKeySeedSize_A,       NvmKeySeedWidth == NvmDataKeySeedSize * 8)
   `ASSERT_INIT(NvmAddrKeySeedSize_A,       NvmKeySeedWidth == NvmAddrKeySeedSize * 8)
   `ASSERT_INIT(SramDataKeySeedSize_A,      SramKeySeedWidth == SramDataKeySeedSize * 8)
@@ -1577,7 +1698,11 @@ end
   `ASSERT_KNOWN(PwrOtpInitRspKnown_A,        pwr_otp_o)
   `ASSERT_KNOWN(LcOtpProgramRspKnown_A,      lc_otp_program_o)
   `ASSERT_KNOWN(OtpLcDataKnown_A,            otp_lc_data_o)
-  `ASSERT_KNOWN(OtpKeymgrKeyKnown_A,         otp_keymgr_key_o)
+  `ASSERT_KNOWN(KeymgrCreatorRootKey_A,      keymgr_creator_root_key_o)
+  `ASSERT_KNOWN(KeymgrCreatorSeed_A,         keymgr_creator_seed_o)
+  `ASSERT_KNOWN(KeymgrOwnerSeed_A,           keymgr_owner_seed_o)
+  `ASSERT_KNOWN(KeymgrFieldEntropy_A,        keymgr_field_entropy_o)
+  `ASSERT_KNOWN(KeymgrSecondaryRootKey_A,    keymgr_secondary_root_key_o)
   `ASSERT_KNOWN(NvmOtpKeyRspKnown_A,         nvm_otp_key_o)
   `ASSERT_KNOWN(OtpSramKeyKnown_A,           sram_otp_key_o)
   `ASSERT_KNOWN(OtpOtgnKeyKnown_A,           otbn_otp_key_o)

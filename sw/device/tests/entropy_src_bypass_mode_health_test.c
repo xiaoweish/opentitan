@@ -135,6 +135,7 @@ status_t enable_loose_entropy_src_bypass_mode(void) {
       .fips_flag = false,
       .rng_fips = false,
       .bypass_conditioner = true,
+      .clear_esfinal_fifo_while_disabled = true,
       .single_bit_mode = kDifEntropySrcSingleBitModeDisabled,
       .health_test_threshold_scope = false,
       .health_test_window_size = 512,
@@ -198,6 +199,7 @@ status_t test_and_verify_aes_operation(void) {
       .mask_reseeding = kDifAesReseedPer8kBlock,
       .manual_operation = kDifAesManualOperationAuto,
       .reseed_on_key_change = false,
+      .keep_start_trigger_high = false,
       .ctrl_aux_lock = false,
   };
 

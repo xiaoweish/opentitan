@@ -139,15 +139,15 @@
                     size: "8"
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_DATA_DEFAULT_CFG",
+                    name: "CREATOR_SW_CFG_NVM_DATA_DEFAULT_CFG",
                     size: "4"
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_INFO_BOOT_DATA_CFG",
+                    name: "CREATOR_SW_CFG_NVM_INFO_BOOT_DATA_CFG",
                     size: "4"
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_HW_INFO_CFG_OVERRIDE",
+                    name: "CREATOR_SW_CFG_NVM_HW_INFO_CFG_OVERRIDE",
                     size: "4"
                 }
                 {
@@ -208,6 +208,10 @@
                 }
                 {
                     name: "CREATOR_SW_CFG_RNG_ADAPTP_LO_THRESHOLDS",
+                    size: "4"
+                }
+                {
+                    name: "CREATOR_SW_CFG_RNG_ADAPTPS_THRESHOLDS",
                     size: "4"
                 }
                 {
@@ -918,18 +922,6 @@
                     '''
                 },
                 {
-                    name:        "EN_CSRNG_SW_APP_READ",
-                    size:        "1",
-                    ismubi:      true,
-                    inv_default: false,
-                    desc: '''
-                    Enablement of CSRNG software application interface. A
-                    kMultiBitBool8True value enables, while all other values
-                    disable. Enablement is required to extract output from
-                    CSRNG via software.
-                    '''
-                },
-                {
                     name:        "EN_SRAM_IFETCH",
                     size:        "1",
                     ismubi:      true,
@@ -1032,14 +1024,17 @@
                 }
                 {
                     name: "CREATOR_ROOT_KEY_SHARE0",
+                    // Key shares can be reduced to 256 bit if the top selects
+                    // KdfEngineSel==`KdfEngineKmac` for the keymgr_dpe. In addition, the
+                    // parameter `InternalKeyWidth` must be set to 256b.
                     inv_default: "<random>",
-                    size: "32",
+                    size: "48",
                     iskeymgr_creator: true
                 }
                 {
                     name: "CREATOR_ROOT_KEY_SHARE1",
                     inv_default: "<random>",
-                    size: "32"
+                    size: "48"
                     iskeymgr_creator: true
                 }
                 {

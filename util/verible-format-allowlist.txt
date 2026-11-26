@@ -5,8 +5,6 @@
 # This is a list of files to be passed to Verible formatter
 # by calling verible-format.sh
 
-hw/dv/sv/alert_esc_agent/alert_esc_base_monitor.sv
-hw/dv/sv/alert_esc_agent/alert_esc_probe_if.sv
 hw/dv/sv/cip_lib/seq_lib/cip_seq_list.sv
 hw/dv/sv/csrng_agent/csrng_agent_pkg.sv
 hw/dv/sv/csrng_agent/seq_lib/csrng_host_seq.sv
@@ -14,7 +12,6 @@ hw/dv/sv/csrng_agent/seq_lib/csrng_seq_list.sv
 hw/dv/sv/dv_base_reg/dv_base_reg_map.sv
 hw/dv/sv/dv_lib/dv_lib_pkg.sv
 hw/dv/sv/dv_utils/dv_test_status_pkg.sv
-hw/dv/sv/dv_utils/dv_vif_wrap.sv
 hw/dv/sv/jtag_agent/jtag_agent_cfg.sv
 hw/dv/sv/jtag_agent/jtag_agent_cov.sv
 hw/dv/sv/jtag_agent/seq_lib/jtag_seq_list.sv
@@ -90,11 +87,6 @@ hw/ip/csrng/dv/tests/csrng_smoke_test.sv
 hw/ip/edn/dv/env/seq_lib/edn_vseq_list.sv
 hw/ip/edn/dv/tests/edn_smoke_test.sv
 hw/ip/edn/dv/tests/edn_test_pkg.sv
-hw/top_earlgrey/ip_autogen/flash_ctrl/dv/env/seq_lib/flash_ctrl_common_vseq.sv
-hw/top_earlgrey/ip_autogen/flash_ctrl/dv/env/seq_lib/flash_ctrl_rand_ops_vseq.sv
-hw/top_earlgrey/ip_autogen/flash_ctrl/dv/env/seq_lib/flash_ctrl_smoke_vseq.sv
-hw/top_earlgrey/ip_autogen/flash_ctrl/dv/env/seq_lib/flash_ctrl_vseq_list.sv
-hw/top_earlgrey/ip_autogen/flash_ctrl/dv/tests/flash_ctrl_test_pkg.sv
 hw/top_earlgrey/ip_autogen/gpio/dv/env/gpio_env.sv
 hw/top_earlgrey/ip_autogen/gpio/dv/env/gpio_env_cfg.sv
 hw/top_earlgrey/ip_autogen/gpio/dv/env/seq_lib/gpio_intr_rand_pgm_vseq.sv

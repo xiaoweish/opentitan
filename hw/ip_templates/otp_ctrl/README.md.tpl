@@ -1,10 +1,6 @@
 # OTP Controller Technical Specification
-
-[`otp_ctrl`](https://reports.opentitan.org/hw/top_${topname}/ip_autogen/otp_ctrl/dv/latest/report.html):
-![](https://dashboards.lowrisc.org/badges/dv/otp_ctrl/test.svg)
-![](https://dashboards.lowrisc.org/badges/dv/otp_ctrl/passing.svg)
-![](https://dashboards.lowrisc.org/badges/dv/otp_ctrl/functional.svg)
-![](https://dashboards.lowrisc.org/badges/dv/otp_ctrl/code.svg)
+<!-- BEGIN CMDGEN util/mdbook_regression_links.py --hjson hw/top_${topname}/ip_autogen/otp_ctrl/data/otp_ctrl.hjson --top ${topname} -->
+<!-- END CMDGEN -->
 
 # Overview
 
@@ -17,7 +13,7 @@ The OTP functionality is constructed through an open-source OTP controller and a
 
 The OTP controller provides:
 - An open-source abstraction interface that software can use to interact with a proprietary OTP block underneath.
-- An open-source abstraction interface that hardware components (for example [life cycle controller](../../../ip/lc_ctrl/README.md) and [key manager](../../../ip/keymgr/README.md)) can use to interact with a proprietary OTP block underneath.
+- An open-source abstraction interface that hardware components (for example [life cycle controller](../../../ip/lc_ctrl/README.md) and [key manager](../../../ip/keymgr_dpe/README.md)) can use to interact with a proprietary OTP block underneath.
 - High level logical security protection, such as integrity checks and scrambling of sensitive content.
 - Software isolation for when OTP contents are readable and programmable.
 

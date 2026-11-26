@@ -51,8 +51,8 @@ class chip_sw_base_vseq extends chip_base_vseq;
       // Await the report of an internal reset request from the power manager.
       if (cfg.chip_vif.aon_clk_por_rst_if.rst_n === 1'b1) begin
         // For a software reset request we need in practice to check the `light_reset_req` signal
-        // on every AON clock cycle because as soon as pwrmgr_aon detects the internal reset request
-        // it acknowledges to the rstmgr_aon, which deasserts the software reset request.
+        // on every AON clock cycle because as soon as pwrmgr detects the internal reset request
+        // it acknowledges to the rstmgr, which deasserts the software reset request.
         cfg.chip_vif.aon_clk_por_rst_if.wait_clks(1);
         if (cfg.chip_vif.signal_probe_pwrmgr_light_reset_req(
               .kind(dv_utils_pkg::SignalProbeSample))) begin
@@ -219,23 +219,15 @@ class chip_sw_base_vseq extends chip_base_vseq;
     `uvm_info(`gfn, "cpu_init completed", UVM_MEDIUM)
   endtask
 
-  // The jitter enable mechanism is different from test_rom and rom right now.
-  // That's why below there is both a symbol overwrite and an otp backdoor load.
-  // Once test_rom and rom are consistent in this area, the symbol backdoor load
-  // can be removed.
   task config_jitter();
     bit en_jitter;
     void'($value$plusargs("en_jitter=%0d", en_jitter));
+    // At boot, the ROM and the test ROM read this OTP word if AST init is
+    // enabled. They turn the jittery clock on unless it is MuBi4False.
     if (en_jitter) begin
-      // enable for test_rom
-      bit [7:0] en_jitter_arr[] = {1};
-      sw_symbol_backdoor_overwrite("kJitterEnabled", en_jitter_arr, SwTypeRom);
-
-      // enable for rom
       cfg.mem_bkdr_util_h[Otp].write32(otp_ctrl_reg_pkg::CreatorSwCfgJitterEnOffset,
                                        prim_mubi_pkg::MuBi4True);
     end else begin
-      // rom blindly copies from otp, backdoor load a false value
       cfg.mem_bkdr_util_h[Otp].write32(otp_ctrl_reg_pkg::CreatorSwCfgJitterEnOffset,
                                        prim_mubi_pkg::MuBi4False);
     end
@@ -262,8 +254,8 @@ class chip_sw_base_vseq extends chip_base_vseq;
   virtual function void ret_sram_bkdr_write32(
       bit [bus_params_pkg::BUS_AW-1:0] addr,
       bit [31:0] data,
-      bit [sram_scrambler_pkg::SRAM_KEY_WIDTH-1:0]   key = RndCnstSramCtrlRetAonSramKey,
-      bit [sram_scrambler_pkg::SRAM_BLOCK_WIDTH-1:0] nonce = RndCnstSramCtrlRetAonSramNonce,
+      bit [sram_scrambler_pkg::SRAM_KEY_WIDTH-1:0]   key = RndCnstSramCtrlRetSramKey,
+      bit [sram_scrambler_pkg::SRAM_BLOCK_WIDTH-1:0] nonce = RndCnstSramCtrlRetSramNonce,
       bit [38:0] flip_bits = '0);
     _sram_bkdr_write32(addr, data, RamRet0, cfg.num_ram_ret_tiles, 1, key, nonce, flip_bits);
   endfunction
@@ -407,6 +399,8 @@ class chip_sw_base_vseq extends chip_base_vseq;
   endfunction
 
   virtual task body();
+    // Disable assertions mentioned in plusargs.
+    assert_off();
     cfg.sw_test_status_vif.set_num_iterations(num_trans);
     // Initialize the CPU to kick off the sw test. TODO: Should be called in pre_start() instead.
     cpu_init();
@@ -779,12 +773,7 @@ class chip_sw_base_vseq extends chip_base_vseq;
         rom_ctrl_bkdr_util rom;
         `downcast(rom, cfg.mem_bkdr_util_h[mem])
         `uvm_info(`gfn, "Regenerate ROM digest and update via backdoor", UVM_LOW)
-        // TODO(#26486): The ROM utils _do_ have their configurations stored internally.
-        if (mem == Rom0) begin
-          rom.update_rom_digest(RndCnstRomCtrl0ScrKey, RndCnstRomCtrl0ScrNonce);
-        end else begin
-          rom.update_rom_digest(RndCnstRomCtrl1ScrKey, RndCnstRomCtrl1ScrNonce);
-        end
+        rom.update_rom_digest();
       end
     end else begin
       `uvm_info(`gfn, $sformatf({"Reading symbol \"%s\" via backdoor in %0s: ",
@@ -1286,7 +1275,7 @@ class chip_sw_base_vseq extends chip_base_vseq;
   // Before rma wipe for data partition started (256 pages),
   // this task force total page to 9 pages. So rma process is completed faster.
   virtual task enable_small_rma();
-    string path = "tb.dut.top_darjeeling.u_flash_ctrl.u_flash_hw_if";
+    string path = "tb.dut.top_darjeeling.darjeeling_pd_main.u_flash_ctrl.u_flash_hw_if";
     string mypath;
     logic [2:0] rma_wipe_idx;
     logic [3:0] rma_ack;
@@ -1317,5 +1306,15 @@ class chip_sw_base_vseq extends chip_base_vseq;
     mypath = {path, ".end_page"};
     `DV_CHECK(uvm_hdl_release(mypath));
   endtask
+
+  function void assert_off();
+    uint disable_assertion = 0;
+    void'($value$plusargs("disable_assert_edn_output_diff_from_prev=%0d", disable_assertion));
+    if (disable_assertion) begin
+      $assertoff(0,
+        "tb.dut.top_darjeeling.darjeeling_pd_main.u_rv_core_ibex.u_edn_if.DataOutputDiffFromPrev_A"
+      );
+    end
+  endfunction
 
 endclass : chip_sw_base_vseq

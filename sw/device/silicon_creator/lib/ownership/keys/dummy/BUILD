@@ -1,10 +1,18 @@
 # Copyright lowRISC contributors (OpenTitan project).
 # Licensed under the Apache License, Version 2.0, see LICENSE for details.
 # SPDX-License-Identifier: Apache-2.0
-load("//rules/opentitan:keyutils.bzl", "key_ecdsa")
-load("//rules:signing.bzl", "keyset")
+
+load("@opentitan_signing_infra//signing:defs.bzl", "keyset")
 
 package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "all_keys",
+    srcs = glob([
+        "*.der",
+        "*.pem",
+    ]),
+)
 
 filegroup(
     name = "owner_key",
@@ -24,6 +32,11 @@ filegroup(
 filegroup(
     name = "unlock_key",
     srcs = ["unlock_ecdsa_p256.der"],
+)
+
+filegroup(
+    name = "all_zero_sig",
+    srcs = ["all_zero_sig.bin"],
 )
 
 filegroup(
@@ -49,14 +62,6 @@ filegroup(
 filegroup(
     name = "app_prod_ecdsa_pub",
     srcs = ["app_prod_ecdsa_p256.pub.der"],
-)
-
-key_ecdsa(
-    name = "app_prod_ecdsa",
-    method = "local",
-    private_key = "app_prod_ecdsa_p256.der",
-    pub_key = "app_prod_ecdsa_p256.pub.der",
-    type = "ProdKey",
 )
 
 keyset(

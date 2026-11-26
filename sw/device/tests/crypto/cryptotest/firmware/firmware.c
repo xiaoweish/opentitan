@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <stdbool.h>
 
-#include "sw/device/lib/base/status.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
+#include "sw/device/lib/base/csr.h"
+#include "sw/device/lib/crypto/include/config.h"
 #include "sw/device/lib/testing/test_framework/check.h"
 #include "sw/device/lib/testing/test_framework/ottf_main.h"
 #include "sw/device/lib/testing/test_framework/ujson_ottf.h"
@@ -19,11 +19,18 @@
 #include "sw/device/tests/crypto/cryptotest/json/drbg_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/ecdh_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/ecdsa_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/ed25519_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/hash_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/hkdf_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/hmac_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/hmac_drbg_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/kdf_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/kmac_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/mlkem_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/rsa_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/sha_commands.h"
 #include "sw/device/tests/crypto/cryptotest/json/sphincsplus_commands.h"
+#include "sw/device/tests/crypto/cryptotest/json/x25519_commands.h"
 
 // Include handlers
 #include "aes.h"
@@ -31,11 +38,19 @@
 #include "drbg.h"
 #include "ecdh.h"
 #include "ecdsa.h"
+#include "ed25519.h"
 #include "hash.h"
+#include "hkdf.h"
 #include "hmac.h"
+#include "hmac_drbg.h"
+#include "kdf.h"
 #include "kmac.h"
+#include "mldsa.h"
+#include "mlkem.h"
 #include "rsa.h"
+#include "sha.h"
 #include "sphincsplus.h"
+#include "x25519.h"
 
 OTTF_DEFINE_TEST_CONFIG(.console.type = kOttfConsoleSpiDevice,
                         .console.base_addr = TOP_EARLGREY_SPI_DEVICE_BASE_ADDR,
@@ -61,20 +76,46 @@ status_t process_cmd(ujson_t *uj) {
       case kCryptotestCommandEcdh:
         RESP_ERR(uj, handle_ecdh(uj));
         break;
+      case kCryptotestCommandEd25519:
+        RESP_ERR(uj, handle_ed25519(uj));
+        break;
       case kCryptotestCommandHash:
         RESP_ERR(uj, handle_hash(uj));
+        break;
+      case kCryptotestCommandHkdf:
+        RESP_ERR(uj, handle_hkdf(uj));
         break;
       case kCryptotestCommandHmac:
         RESP_ERR(uj, handle_hmac(uj));
         break;
+      case kCryptotestCommandHmacDrbg:
+        RESP_ERR(uj, handle_hmac_drbg(uj));
+        break;
+      case kCryptotestCommandKdf:
+        RESP_ERR(uj, handle_kdf(uj));
+        break;
       case kCryptotestCommandKmac:
         RESP_ERR(uj, handle_kmac(uj));
         break;
+      case kCryptotestCommandMldsa:
+        RESP_ERR(uj, handle_mldsa(uj));
+        break;
+      case kCryptotestCommandMlkem:
+        RESP_ERR(uj, handle_mlkem(uj));
+        break;
+      case kCryptotestCommandQuit:
+        return OK_STATUS(0);
       case kCryptotestCommandRsa:
         RESP_ERR(uj, handle_rsa(uj));
         break;
+      case kCryptotestCommandSha:
+        RESP_ERR(uj, handle_sha(uj));
+        break;
       case kCryptotestCommandSphincsPlus:
         RESP_ERR(uj, handle_sphincsplus(uj));
+        break;
+      case kCryptotestCommandX25519:
+        RESP_ERR(uj, handle_x25519(uj));
         break;
       default:
         LOG_ERROR("Unrecognized command: %d", cmd);
@@ -86,7 +127,10 @@ status_t process_cmd(ujson_t *uj) {
 }
 
 bool test_main(void) {
-  CHECK_STATUS_OK(entropy_complex_init());
+  CHECK_STATUS_OK(otcrypto_init(kOtcryptoKeySecurityLevelHigh));
+  // Disable Ibex dummy instructions (CSR_REG_CPUCTRL[2]) as they make the
+  // unbuffered SPI console flaky over long test runs.
+  CSR_CLEAR_BITS(CSR_REG_CPUCTRL, 0x4);
   ujson_t uj = ujson_ottf_console();
   return status_ok(process_cmd(&uj));
 }

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #include "sw/device/lib/base/status.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
+#include "sw/device/lib/testing/entropy_testutils.h"
 #include "sw/device/lib/testing/test_framework/check.h"
 #include "sw/device/lib/testing/test_framework/ottf_main.h"
 #include "sw/device/lib/testing/test_framework/ujson_ottf.h"
@@ -17,7 +17,6 @@
 #include "sw/device/tests/penetrationtests/json/hmac_sca_commands.h"
 #include "sw/device/tests/penetrationtests/json/ibex_sca_commands.h"
 #include "sw/device/tests/penetrationtests/json/kmac_sca_commands.h"
-#include "sw/device/tests/penetrationtests/json/otbn_sca_commands.h"
 #include "sw/device/tests/penetrationtests/json/pentest_lib_commands.h"
 #include "sw/device/tests/penetrationtests/json/prng_sca_commands.h"
 #include "sw/device/tests/penetrationtests/json/sha3_sca_commands.h"
@@ -31,7 +30,6 @@
 #include "sw/device/tests/penetrationtests/firmware/sca/hmac_sca.h"
 #include "sw/device/tests/penetrationtests/firmware/sca/ibex_sca.h"
 #include "sw/device/tests/penetrationtests/firmware/sca/kmac_sca.h"
-#include "sw/device/tests/penetrationtests/firmware/sca/otbn_sca.h"
 #include "sw/device/tests/penetrationtests/firmware/sca/rng_sca.h"
 #include "sw/device/tests/penetrationtests/firmware/sca/sha3_sca.h"
 #include "sw/device/tests/penetrationtests/firmware/sca/trigger_sca.h"
@@ -64,9 +62,6 @@ status_t process_cmd(ujson_t *uj) {
       case kPenetrationtestCommandKmacSca:
         RESP_ERR(uj, handle_kmac_sca(uj));
         break;
-      case kPenetrationtestCommandOtbnSca:
-        RESP_ERR(uj, handle_otbn_sca(uj));
-        break;
       case kPenetrationtestCommandPrngSca:
         RESP_ERR(uj, handle_prng_sca(uj));
         break;
@@ -86,7 +81,7 @@ status_t process_cmd(ujson_t *uj) {
 }
 
 bool test_main(void) {
-  CHECK_STATUS_OK(entropy_complex_init());
+  CHECK_STATUS_OK(entropy_testutils_auto_mode_init());
   ujson_t uj = ujson_ottf_console();
   return status_ok(process_cmd(&uj));
 }

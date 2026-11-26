@@ -417,6 +417,9 @@ class CSRRS(OTBNInsn):
         self.csr = op_vals['csr']
         self.grs1 = op_vals['grs1']
 
+    def reads_urnd_first_cycle(self) -> bool:
+        return self.csr == CsrAddrs.URND
+
     def execute(self, state: OTBNState) -> Optional[Iterator[None]]:
         if not state.csrs.check_idx(self.csr):
             # Invalid CSR index. Stop with an illegal instruction error.
@@ -462,6 +465,9 @@ class CSRRW(OTBNInsn):
         self.csr = op_vals['csr']
         self.grs1 = op_vals['grs1']
 
+    def reads_urnd_first_cycle(self) -> bool:
+        return self.csr == CsrAddrs.URND and self.grd != 0
+
     def execute(self, state: OTBNState) -> Optional[Iterator[None]]:
         if not state.csrs.check_idx(self.csr):
             # Invalid CSR index. Stop with an illegal instruction error.
@@ -504,6 +510,23 @@ class ECALL(OTBNInsn):
     def execute(self, state: OTBNState) -> None:
         # Set INTR_STATE.done and STATUS, reflecting the fact we've stopped.
         state.stop_at_end_of_cycle(err_bits=0)
+
+
+class WFI(OTBNInsn):
+    insn = insn_for_mnemonic('wfi', 0)
+
+    def execute(self, state: OTBNState) -> Optional[Iterator[None]]:
+        # wfi is only legal when CTRL.wfi_enabled is set.
+        if not state.wfi_enabled:
+            state.stop_at_end_of_cycle(ErrBits.ILLEGAL_INSN)
+            return None
+
+        # Stall until RESUME command is seen.
+        state.enter_wfi_pause()
+        while not state.wfi_should_resume():
+            yield None
+        state.exit_wfi_pause()
+        return None
 
 
 class LOOP(OTBNInsn):
@@ -1244,6 +1267,9 @@ class BNWSRR(OTBNInsn):
         self.wrd = op_vals['wrd']
         self.wsr = op_vals['wsr']
 
+    def reads_urnd_first_cycle(self) -> bool:
+        return self.wsr == WsrAddrs.URND
+
     def execute(self, state: OTBNState) -> Optional[Iterator[None]]:
         # The first, and possibly only, cycle of execution.
         if not state.wsrs.check_idx(self.wsr):
@@ -1425,15 +1451,23 @@ class BNMULV(BnVecVecMul):
         # processed. We first compute the results and then emulate the register updates.
         result = map_elems(op, size, vec_a, vec_b)
 
+        # The chunk processing order is rotated by a random offset sampled from URND.
+        offset = state.mac_rnd_offset
+
         # Emulate the register updates by reading the ACC and write current quarter word result to
         # it. In the last cycle ACC is cleared and the result is written to the destination WDR.
         qword_mask = (1 << 64) - 1
         for cycle in range(3):
+            chunk = (cycle + offset) & 0x3
             acc = state.wsrs.ACC.read_unsigned()
-            current_qword_mask = qword_mask << (cycle * 64)
+            current_qword_mask = qword_mask << (chunk * 64)
             acc &= ~current_qword_mask
             acc |= result & current_qword_mask
             state.wsrs.ACC.write_unsigned(acc)
+            if cycle == 2:
+                # ACC is cleared with URND on cycle 3. If the PRNG is stopped, it must advance.
+                # This must happen one cycle before as URND is the flopped PRNG output.
+                state.wsrs.URND.mark_consumed()
             yield None
 
         state.wsrs.ACC.write_unsigned(state.wsrs.URND.read_unsigned())
@@ -1473,15 +1507,23 @@ class BNMULVL(BnVecVecMul):
 
         result = map_elems(op, size, vec_a, lane_vec)
 
+        # The chunk processing order is rotated by a random offset sampled from URND.
+        offset = state.mac_rnd_offset
+
         # Emulate the register updates by reading the ACC and write current quarter word result to
         # it. In the last cycle ACC is cleared and the result is written to the destination WDR.
         qword_mask = (1 << 64) - 1
         for cycle in range(3):
+            chunk = (cycle + offset) & 0x3
             acc = state.wsrs.ACC.read_unsigned()
-            current_qword_mask = qword_mask << (cycle * 64)
+            current_qword_mask = qword_mask << (chunk * 64)
             acc &= ~current_qword_mask
             acc |= result & current_qword_mask
             state.wsrs.ACC.write_unsigned(acc)
+            if cycle == 2:
+                # ACC is cleared with URND on cycle 3. If the PRNG is stopped, it must advance.
+                # This must happen one cycle before as URND is the flopped PRNG output.
+                state.wsrs.URND.mark_consumed()
             yield None
 
         state.wsrs.ACC.write_unsigned(state.wsrs.URND.read_unsigned())
@@ -1559,17 +1601,24 @@ class BNMULVM(BnVecVecMul):
         # Cycle 2: TMP is written, ACC and C unused
         # Cycle 3: ACC is read and written, TMP and C are read
         #
-        # We now repeat these 3 cycles for all four 64b chunks (quarter words).
-        # In cycle 12 ACC is cleared and the result is written to the destination WDR.
+        # We now repeat these 3 cycles for all four 64b chunks (quarter words). After each chunk,
+        # TMP and C are cleared using URND. ACC is cleared on cycle 12 and the result is written to
+        # the destination WDR.
+        #
+        # The chunk processing order is rotated by a random offset sampled from URND.
+        offset = state.mac_rnd_offset
         qword_mask = (1 << 64) - 1
         for qword in range(4):
             # For the first QWord the first cycle is the one when the loop starts.
             if qword != 0:
                 yield None
             yield None
+            # The PRNG advance must be issued one cycle before URND is used.
+            state.wsrs.URND.mark_consumed()
             yield None
+            chunk = (qword + offset) & 0x3
             acc = state.wsrs.ACC.read_unsigned()
-            current_qword_mask = qword_mask << (qword * 64)
+            current_qword_mask = qword_mask << (chunk * 64)
             acc &= ~current_qword_mask
             acc |= result & current_qword_mask
             if qword < 3:
@@ -1618,15 +1667,19 @@ class BNMULVML(BnVecVecMul):
         result = map_elems(lambda a, b: op(a, b, mod_q, mod_mu, size), size, vec_a, lane_vec)
 
         # Emulate the register updates. See BN.MULVM for details.
+        # The chunk processing order is rotated by a random offset sampled from URND.
+        offset = state.mac_rnd_offset
         qword_mask = (1 << 64) - 1
         for qword in range(4):
             # For the first QWord the first cycle is the one when the loop starts.
             if qword != 0:
                 yield None
             yield None
+            state.wsrs.URND.mark_consumed()
             yield None
+            chunk = (qword + offset) & 0x3
             acc = state.wsrs.ACC.read_unsigned()
-            current_qword_mask = qword_mask << (qword * 64)
+            current_qword_mask = qword_mask << (chunk * 64)
             acc &= ~current_qword_mask
             acc |= result & current_qword_mask
             if qword < 3:
@@ -1780,7 +1833,7 @@ INSN_CLASSES = [
     LW, SW,
     BEQ, BNE, JAL, JALR,
     CSRRS, CSRRW,
-    ECALL,
+    ECALL, WFI,
     LOOP, LOOPI,
 
     BNADD, BNADDC, BNADDI, BNADDM,

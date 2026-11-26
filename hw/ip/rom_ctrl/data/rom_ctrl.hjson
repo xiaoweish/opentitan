@@ -24,7 +24,15 @@
           design_stage:       "D3",
           verification_stage: "V2S",
           dif_stage:          "S2",
+          commit_id:          "5967df933a814f72d5212bd43d13a0041a3aaf9d",
       },
+      {
+          version:            "1.1.0",
+          life_stage:         "L1",
+          design_stage:       "D2S",
+          verification_stage: "V2S",
+          dif_stage:          "S2",
+      }
   ]
   clocking: [{clock: "clk_i", reset: "rst_ni"}],
   regwidth: "32"
@@ -119,8 +127,8 @@
     { name:    "rom_cfg",
       package: "prim_rom_pkg",
       struct:  "rom_cfg",
-      act:     "rcv"
-      type:    "uni",
+      act:     "rsp"
+      type:    "req_rsp",
     },
 
     // Power manager interface
@@ -272,8 +280,8 @@
       name: "CTRL.MEM.INTEGRITY"
       desc: "End-to-end data/memory integrity scheme."
     },
-    { name: "TLUL_FIFO.CTR.REDUN",
-      desc: "The TL-UL response FIFO pointers are implemented with duplicate counters."
+    { name: "TLUL_FIFO.MEM.REDUN",
+      desc: "The TL-UL request and response FIFOs are duplicated."
     }
   ]
   regwidth: "32"

@@ -50,6 +50,15 @@ py_binary(
 )
 
 py_binary(
+    name = "nist_cavp_hmac_drbg_parser",
+    srcs = ["nist_cavp_hmac_drbg_parser.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+    ],
+)
+
+py_binary(
     name = "nist_cavp_ecdsa_parser",
     srcs = ["nist_cavp_ecdsa_parser.py"],
     deps = [
@@ -135,6 +144,15 @@ py_binary(
 )
 
 py_binary(
+    name = "wycheproof_hkdf_parser",
+    srcs = ["wycheproof_hkdf_parser.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+    ],
+)
+
+py_binary(
     name = "nist_cavp_ecdh_parser",
     srcs = ["nist_cavp_ecdh_parser.py"],
     deps = [
@@ -199,6 +217,16 @@ py_binary(
 )
 
 py_binary(
+    name = "random_ed25519_generator",
+    srcs = ["random_ed25519_generator.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+        requirement("pycryptodome"),
+    ],
+)
+
+py_binary(
     name = "wycheproof_rsa_parser",
     srcs = ["wycheproof_rsa_parser.py"],
     deps = [
@@ -214,5 +242,52 @@ py_binary(
         ":cryptotest_util",
         requirement("hjson"),
         requirement("jsonschema"),
+    ],
+)
+
+py_binary(
+    name = "random_rsa_generator",
+    srcs = ["random_rsa_generator.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+        requirement("pycryptodome"),
+    ],
+)
+
+py_binary(
+    name = "wycheproof_x25519_parser",
+    srcs = ["wycheproof_x25519_parser.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+    ],
+)
+
+py_binary(
+    name = "wycheproof_mldsa_parser",
+    srcs = ["wycheproof_mldsa_parser.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+    ],
+)
+
+py_binary(
+    name = "wycheproof_mlkem_parser",
+    srcs = ["wycheproof_mlkem_parser.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+    ],
+)
+
+py_binary(
+    name = "random_kdf_generator",
+    srcs = ["random_kdf_generator.py"],
+    deps = [
+        ":cryptotest_util",
+        requirement("jsonschema"),
+        requirement("pycryptodome"),
     ],
 )

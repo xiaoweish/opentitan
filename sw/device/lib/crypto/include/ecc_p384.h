@@ -30,7 +30,10 @@ extern "C" {
  *
  * @param[out] private_key Pointer to the blinded private key (d) struct.
  * @param[out] public_key Pointer to the unblinded public key (Q) struct.
- * @return Result of the ECDSA key generation.
+ * @return Result of the ECDSA key generation. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if key configuration or keyblob
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware or integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_keygen(
@@ -51,7 +54,11 @@ otcrypto_status_t otcrypto_ecdsa_p384_keygen(
  * @param secret_scalar Pointer to the blinded secret scalar (k) struct.
  * @param message_digest Message digest to be signed (pre-hashed).
  * @param[out] signature Pointer to the signature struct with (r,s) values.
- * @return Result of the ECDSA signature generation.
+ * @return Result of the ECDSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign_config_k(
@@ -72,7 +79,10 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign_config_k(
  * @param private_key Pointer to the blinded private key (d) struct.
  * @param message_digest Message digest to be signed (pre-hashed).
  * @param[out] signature Pointer to the signature struct with (r,s) values.
- * @return Result of the ECDSA signature generation.
+ * @return Result of the ECDSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign(
@@ -90,12 +100,23 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign(
  * the curve, but in some cases it may be truncated. See FIPS 186-5 for
  * details.
  *
+ * The caller must ensure that `private_key` and `public_key` belong to the
+ * same P-384 keypair. A signature verification failure (including from a
+ * mismatched keypair) is treated as a fault or pairwise consistency failure,
+ * which locks the cryptolib state and returns `kOtcryptoStatusValueFatalError`
+ * (or traps the CPU if checked via `HARDENED_TRY`). To verify that the keys
+ * match beforehand, derive the public key with
+ * `otcrypto_ecc_p384_base_point_mult` and compare it against `public_key->key`.
+ *
  * @param private_key Pointer to the blinded private key (d) struct.
- * @param secret_scalar Pointer to the blinded secret scalar (k) struct.
  * @param public_key Pointer to the unblinded public key (Q) struct.
  * @param message_digest Message digest to be signed (pre-hashed).
  * @param[out] signature Pointer to the signature struct with (r,s) values.
- * @return Result of the ECDSA signature generation.
+ * @return Result of the ECDSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or signature
+ * verification check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign_verify(
@@ -122,13 +143,69 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign_verify(
  * @param message_digest Message digest to be verified (pre-hashed).
  * @param signature Pointer to the signature to be verified.
  * @param[out] verification_result Whether the signature passed verification.
- * @return Result of the ECDSA verification operation.
+ * @return Result of the ECDSA verification operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_verify(
     const otcrypto_unblinded_key_t *public_key,
     const otcrypto_hash_digest_t message_digest,
-    otcrypto_const_word32_buf_t *signature,
+    const otcrypto_const_word32_buf_t *signature,
+    hardened_bool_t *verification_result);
+
+/**
+ * Generates an ECDSA signature with curve P-384 and verifies it before output.
+ *
+ * The hash function specified by `hash_mode` must produce a 384-bit digest
+ * (e.g. `kOtcryptoHashModeSha384` or `kOtcryptoHashModeSha3_384`). Other hash
+ * modes will return `OTCRYPTO_BAD_ARGS`.
+ *
+ * The caller must ensure that `private_key` and `public_key` belong to the
+ * same P-384 keypair. A signature verification failure (including from a
+ * mismatched keypair) is treated as a fault or pairwise consistency failure,
+ * which locks the cryptolib state and returns `kOtcryptoStatusValueFatalError`
+ * (or traps the CPU if checked via `HARDENED_TRY`). To verify that the keys
+ * match beforehand, derive the public key with
+ * `otcrypto_ecc_p384_base_point_mult` and compare it against `public_key->key`.
+ *
+ * @param private_key Pointer to the blinded private key (d) struct.
+ * @param public_key Pointer to the unblinded public key (Q) struct.
+ * @param ctx Streaming hash context (finalized and shredded by this function).
+ * @param[out] signature Pointer to the signature struct with (r,s) values.
+ * @return Result of the ECDSA signature generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, hash mode, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or signature
+ * verification check fails.
+ */
+OT_WARN_UNUSED_RESULT
+otcrypto_status_t otcrypto_ecdsa_p384_hash_sign_verify_final(
+    const otcrypto_blinded_key_t *private_key,
+    const otcrypto_unblinded_key_t *public_key, otcrypto_hash_context_t *ctx,
+    otcrypto_word32_buf_t *signature);
+
+/**
+ * Finalizes a streaming hash context and verifies an ECDSA/P-384 signature.
+ *
+ * The hash function in `ctx` must produce a 384-bit digest (e.g.
+ * `kOtcryptoHashModeSha384`). Other hash modes will return `OTCRYPTO_BAD_ARGS`.
+ *
+ * @param public_key Pointer to the unblinded public key (Q) struct.
+ * @param ctx Streaming hash context (finalized and shredded by this function).
+ * @param signature Pointer to the signature to be verified.
+ * @param[out] verification_result Whether the signature passed verification.
+ * @return Result of the ECDSA verification operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, hash mode, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
+ */
+OT_WARN_UNUSED_RESULT
+otcrypto_status_t otcrypto_ecdsa_p384_hash_verify_final(
+    const otcrypto_unblinded_key_t *public_key, otcrypto_hash_context_t *ctx,
+    const otcrypto_const_word32_buf_t *signature,
     hardened_bool_t *verification_result);
 
 /**
@@ -143,7 +220,10 @@ otcrypto_status_t otcrypto_ecdsa_p384_verify(
  *
  * @param[out] private_key Pointer to the blinded private key (d) struct.
  * @param[out] public_key Pointer to the unblinded public key (Q) struct.
- * @return Result of the ECDH key generation.
+ * @return Result of the ECDH key generation. Returns `kOtcryptoStatusValueOk`
+ * on success, `kOtcryptoStatusValueBadArgs` if key configuration or keyblob
+ * length is invalid, or `kOtcryptoStatusValueFatalError` if an internal
+ * hardware or integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384_keygen(
@@ -154,8 +234,13 @@ otcrypto_status_t otcrypto_ecdh_p384_keygen(
  *
  * @param private_key Pointer to the blinded private key (d) struct.
  * @param public_key Pointer to the unblinded public key (Q) struct.
- * @param[out] shared_secret Pointer to generated blinded shared key struct.
- * @return Result of ECDH shared secret generation.
+ * @param[out] shared_secret Pointer to generated blinded shared key struct
+ *                           (must use a symmetric key mode).
+ * @return Result of ECDH shared secret generation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384(const otcrypto_blinded_key_t *private_key,
@@ -168,7 +253,11 @@ otcrypto_status_t otcrypto_ecdh_p384(const otcrypto_blinded_key_t *private_key,
  * See `otcrypto_ecdsa_p384_keygen` for requirements on input values.
  *
  * @param private_key Destination structure for private key, or key handle.
- * @return Result of asynchronous ECDSA keygen start operation.
+ * @return Result of asynchronous ECDSA keygen start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if key
+ * configuration or keyblob length is invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_keygen_async_start(
@@ -186,7 +275,12 @@ otcrypto_status_t otcrypto_ecdsa_p384_keygen_async_start(
  *
  * @param[out] private_key Pointer to the blinded private key (d) struct.
  * @param[out] public_key Pointer to the unblinded public key (Q) struct.
- * @return Result of asynchronous ECDSA keygen finalize operation.
+ * @return Result of asynchronous ECDSA keygen finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments, key
+ * configuration, or keyblob length are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_keygen_async_finalize(
@@ -202,7 +296,11 @@ otcrypto_status_t otcrypto_ecdsa_p384_keygen_async_finalize(
  * @param private_key Pointer to the blinded private key (d) struct.
  * @param secret_scalar Pointer to the blinded secret scalar (k) struct.
  * @param message_digest Message digest to be signed (pre-hashed).
- * @return Result of async ECDSA start operation.
+ * @return Result of async ECDSA start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign_config_k_async_start(
@@ -217,7 +315,11 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign_config_k_async_start(
  *
  * @param private_key Pointer to the blinded private key (d) struct.
  * @param message_digest Message digest to be signed (pre-hashed).
- * @return Result of async ECDSA start operation.
+ * @return Result of async ECDSA start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign_async_start(
@@ -232,7 +334,11 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign_async_start(
  * May block until the operation is complete.
  *
  * @param[out] signature Pointer to the signature struct with (r,s) values.
- * @return Result of async ECDSA finalize operation.
+ * @return Result of async ECDSA finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments or
+ * signature buffer length are invalid, or `kOtcryptoStatusValueFatalError` if
+ * an internal hardware or integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_sign_async_finalize(
@@ -246,13 +352,16 @@ otcrypto_status_t otcrypto_ecdsa_p384_sign_async_finalize(
  * @param public_key Pointer to the unblinded public key (Q) struct.
  * @param message_digest Message digest to be verified (pre-hashed).
  * @param signature Pointer to the signature to be verified.
- * @return Result of async ECDSA verify start function.
+ * @return Result of async ECDSA verify start function. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or buffer lengths are invalid, or `kOtcryptoStatusValueFatalError`
+ * if an internal hardware or integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_verify_async_start(
     const otcrypto_unblinded_key_t *public_key,
     const otcrypto_hash_digest_t message_digest,
-    otcrypto_const_word32_buf_t *signature);
+    const otcrypto_const_word32_buf_t *signature);
 
 /**
  * Finalizes asynchronous signature verification for ECDSA/P-384.
@@ -266,12 +375,17 @@ otcrypto_status_t otcrypto_ecdsa_p384_verify_async_start(
  * status code, as for other operations, only indicates whether errors were
  * encountered, and may return OK even when the signature is invalid.
  *
+ * @param signature Pointer to the signature being verified.
  * @param[out] verification_result Whether the signature passed verification.
- * @return Result of async ECDSA verify finalize operation.
+ * @return Result of async ECDSA verify finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments or
+ * signature buffer length are invalid, or `kOtcryptoStatusValueFatalError` if
+ * an internal hardware or integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdsa_p384_verify_async_finalize(
-    otcrypto_const_word32_buf_t *signature,
+    const otcrypto_const_word32_buf_t *signature,
     hardened_bool_t *verification_result);
 
 /**
@@ -280,7 +394,11 @@ otcrypto_status_t otcrypto_ecdsa_p384_verify_async_finalize(
  * See `otcrypto_ecdh_p384_keygen` for requirements on input values.
  *
  * @param private_key Destination structure for private key, or key handle.
- * @return Result of asynchronous ECDH keygen start operation.
+ * @return Result of asynchronous ECDH keygen start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if key
+ * configuration or keyblob length is invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384_keygen_async_start(
@@ -298,7 +416,12 @@ otcrypto_status_t otcrypto_ecdh_p384_keygen_async_start(
  *
  * @param[out] private_key Pointer to the blinded private key (d) struct.
  * @param[out] public_key Pointer to the unblinded public key (Q) struct.
- * @return Result of asynchronous ECDH keygen finalize operation.
+ * @return Result of asynchronous ECDH keygen finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments, key
+ * configuration, or keyblob length are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384_keygen_async_finalize(
@@ -311,7 +434,11 @@ otcrypto_status_t otcrypto_ecdh_p384_keygen_async_finalize(
  *
  * @param private_key Pointer to the blinded private key (d) struct.
  * @param public_key Pointer to the unblinded public key (Q) struct.
- * @return Result of async ECDH start operation.
+ * @return Result of async ECDH start operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384_async_start(
@@ -325,8 +452,14 @@ otcrypto_status_t otcrypto_ecdh_p384_async_start(
  *
  * May block until the operation is complete.
  *
- * @param[out] shared_secret Pointer to generated blinded shared key struct.
- * @return Result of async ECDH finalize operation.
+ * @param[out] shared_secret Pointer to generated blinded shared key struct
+ *                           (must use a symmetric key mode).
+ * @return Result of async ECDH finalize operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueAsyncIncomplete` if
+ * OTBN is still processing, `kOtcryptoStatusValueBadArgs` if arguments, key
+ * configuration, or buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecdh_p384_async_finalize(
@@ -363,7 +496,10 @@ otcrypto_status_t otcrypto_ecdh_p384_async_finalize(
  *               448 bits).
  * @param[out] private_key Blinded private key struct, partially populated by
  *             the caller as described above.
- * @return Result of the P-384 private key import operation.
+ * @return Result of the P-384 private key import operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or share lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecc_p384_private_key_import(
@@ -393,7 +529,10 @@ otcrypto_status_t otcrypto_ecc_p384_private_key_import(
  *             words / 448 bits).
  * @param[out] share1 Second share of the private key (must be exactly 14
  *             words / 448 bits).
- * @return Result of the P-384 private key export operation.
+ * @return Result of the P-384 private key export operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or share buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecc_p384_private_key_export(
@@ -424,11 +563,14 @@ otcrypto_status_t otcrypto_ecc_p384_private_key_export(
  * @param y Affine y-coordinate of the public key (must be exactly 12 words).
  * @param[out] public_key Unblinded public key struct (Q), partially populated
  *             by the caller as described above.
- * @return Result of the P-384 public key import operation.
+ * @return Result of the P-384 public key import operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key mode, or coordinate buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecc_p384_public_key_import(
-    const otcrypto_const_word32_buf_t *x, const otcrypto_const_word32_buf_t *y,
+    const otcrypto_const_word32_buf_t x, const otcrypto_const_word32_buf_t y,
     otcrypto_unblinded_key_t *public_key);
 
 /**
@@ -448,7 +590,10 @@ otcrypto_status_t otcrypto_ecc_p384_public_key_import(
  *             words).
  * @param[out] y Affine y-coordinate of the public key (must be exactly 8
  *             words).
- * @return Result of the P-384 public key export operation.
+ * @return Result of the P-384 public key export operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key mode, or coordinate buffer lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal integrity check fails.
  */
 OT_WARN_UNUSED_RESULT
 otcrypto_status_t otcrypto_ecc_p384_public_key_export(
@@ -460,9 +605,13 @@ otcrypto_status_t otcrypto_ecc_p384_public_key_export(
  *
  * @param point Point in the affine coordinates representation that should be
  * checked.
- * @return Result of the point valid check operation.
+ * @param[out] check_result True if point is valid, false otherwise.
+ * @return Result of the point valid check operation. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments or key lengths are invalid, or `kOtcryptoStatusValueFatalError` if
+ * an internal hardware or integrity check fails.
  */
-otcrypto_status_t otcrypto_p384_point_on_curve(
+otcrypto_status_t otcrypto_ecc_p384_point_on_curve(
     const otcrypto_unblinded_key_t *point, hardened_bool_t *check_result);
 
 /**
@@ -473,11 +622,52 @@ otcrypto_status_t otcrypto_p384_point_on_curve(
  *
  * @param private_key The private key to be multiplied with the base point.
  * @param public_key The resulting public key of the base point multiplication.
- * @return Result of the base point multiplication.
+ * @return Result of the base point multiplication. Returns
+ * `kOtcryptoStatusValueOk` on success, `kOtcryptoStatusValueBadArgs` if
+ * arguments, key configuration, or key lengths are invalid, or
+ * `kOtcryptoStatusValueFatalError` if an internal hardware or integrity check
+ * fails.
  */
-status_t otcrypto_p384_base_point_mult(
+status_t otcrypto_ecc_p384_base_point_mult(
     const otcrypto_blinded_key_t *private_key,
     otcrypto_unblinded_key_t *public_key);
+
+/**
+ * Arithmetically share a private key/seed provided as Boolean shares.
+ *
+ * Given a Boolean-shared 384-bit key or seed d = share0 ^ share1, this function
+ * arithmetically shares the key such that d = (d0 + d1) mod n where n is the
+ * P-384 curve order.
+ *
+ * Each input share buffer must be 14 words (448 bits) long. Only the lower 384
+ * bits (12 words) of each share are used; the upper 64 bits (2 words) are
+ * ignored. It is allowed to pass the key in plain with the second share set to
+ * 0.
+ *
+ * Note that no checks are performed to verify whether the input key d is in
+ * the interval [1, n - 1]; this is the responsibility of the caller. In
+ * particular, this routine does not check for zero, and does not perform the
+ * range check required by FIPS 186-5 when importing an unreduced candidate
+ * without modular reduction. The routine reduces the 384-bit input modulo n
+ * implicitly, which is suitable for generating P-384 keys from a 384-bit seed
+ * according to FIPS 186-5 Section A.2.1 (no extra random bits are needed for
+ * P-384 because 2^384 - n < 2^192, making the modular reduction bias
+ * negligible).
+ *
+ * @param bool_private_key_share0 First Boolean share of the private key (14
+ *                                words; upper 2 words ignored).
+ * @param bool_private_key_share1 Second Boolean share of the private key (14
+ *                                words; upper 2 words ignored).
+ * @param[out] arith_private_key The resulting arithmetically shared key.
+ * @return Result of the sharing operation. Returns `kOtcryptoStatusValueOk` on
+ * success, `kOtcryptoStatusValueBadArgs` if arguments, key configuration, or
+ * share buffer lengths are invalid, or `kOtcryptoStatusValueFatalError` if an
+ * internal hardware or integrity check fails.
+ */
+otcrypto_status_t otcrypto_ecc_p384_arith_share_private_key(
+    const otcrypto_const_word32_buf_t *bool_private_key_share0,
+    const otcrypto_const_word32_buf_t *bool_private_key_share1,
+    otcrypto_blinded_key_t *arith_private_key);
 
 #ifdef __cplusplus
 }  // extern "C"

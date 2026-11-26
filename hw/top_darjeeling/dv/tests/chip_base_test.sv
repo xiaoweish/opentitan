@@ -24,7 +24,7 @@ class chip_base_test extends cip_base_test #(
     super.build_phase(phase);
 
     // Knob to select the chip clock source.
-    `DV_GET_ENUM_PLUSARG(chip_clock_source_e, cfg.chip_clock_source, chip_clock_source)
+    `DV_GET_ENUM_PLUSARG(chip_clock_source_e, cfg.chip_clock_source, "chip_clock_source")
     if (cfg.chip_clock_source != ChipClockSourceInternal) begin
       cfg.clk_freq_mhz = cfg.chip_clock_source;
     end
@@ -47,12 +47,13 @@ class chip_base_test extends cip_base_test #(
     // cfg.use_spi_load_bootstrap will be reset to 0 upon completion.
     void'($value$plusargs("use_spi_load_bootstrap=%0b", cfg.use_spi_load_bootstrap));
 
-    // Knob to indicate what build device to use (DV, Verilator or FPGA).
-    void'($value$plusargs("sw_build_device=%0s", cfg.sw_build_device));
-
     // Knob to set custom sw image names for rom and sw.
     if ($value$plusargs("sw_images=%0s", sw_images_plusarg)) begin
-      cfg.parse_sw_images_string(sw_images_plusarg);
+      // Knob to indicate what build device to use (DV, Verilator or FPGA).
+      string sw_build_device = "sim_dv";
+      void'($value$plusargs("sw_build_device=%0s", sw_build_device));
+
+      cfg.parse_sw_images_string(sw_build_device, sw_images_plusarg);
     end
 
     // Knob to use small page rma
@@ -65,7 +66,7 @@ class chip_base_test extends cip_base_test #(
     end
 
     // Knob to select the OTP image based on LC state.
-    `DV_GET_ENUM_PLUSARG(otp_type_e, cfg.use_otp_image, use_otp_image)
+    `DV_GET_ENUM_PLUSARG(otp_type_e, cfg.use_otp_image, "use_otp_image")
     `DV_CHECK_FATAL(cfg.otp_images.exists(cfg.use_otp_image),
                     $sformatf({"Unsupported plusarg value: +use_otp_image=%0s. An image associated",
                                "with this LC state needs to be created first."}, cfg.use_otp_image))

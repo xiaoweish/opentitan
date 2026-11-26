@@ -10,7 +10,6 @@ from shared.mem_layout import get_memory_layout
 from .csr import CSRFile
 from .dmem import Dmem
 from .constants import ErrBits, LcTx, Status
-from .edn_client import EdnClient
 from .ext_regs import OTBNExtRegs
 from .flags import FlagReg
 from .gpr import GPRs
@@ -22,8 +21,9 @@ from .trace import Trace, TracePC
 from .wsr import WSRFile
 
 # The number of cycles spent per round of a secure wipe. This takes constant
-# time in the RTL, mirrored here.
-_WIPE_CYCLES = 68
+# time in the RTL, mirrored here. The constant here needs to be incremented
+# by one compared to the constant found in RTL (`otbn_core_model.sv`)
+WIPE_CYCLES = 99 + 1
 
 
 class FsmState(IntEnum):
@@ -83,8 +83,10 @@ class OTBNState:
         self.wdrs = RegFile('w', 256, 32)
 
         self.ext_regs = OTBNExtRegs()
+        # Inside the WSRFile, the URND WSR models the urnd_ctrl_enabled CTRL bit. This bit is
+        # persistent across secure wipes. Ensure that the WSRFile is not recreated in these cases.
         self.wsrs = WSRFile(self.ext_regs)
-        self.csrs = CSRFile(self.wsrs)
+        self.csrs = CSRFile(self.wsrs, self.ext_regs)
         self.kmac = Kmac(self.csrs, self.wsrs)
 
         self.pc = 0
@@ -114,8 +116,6 @@ class OTBNState:
         self._err_bits = 0
         self.pending_halt = False
         self._pending_err_bits = 0
-
-        self._urnd_client = EdnClient()
 
         # To simulate injecting integrity errors, we set a flag to say that
         # IMEM is no longer readable without getting an error. This can't take
@@ -206,6 +206,35 @@ class OTBNState:
         # The masking accelerator interface (MAI) handles the accelerators
         self.mai = MaskingAcceleratorInterface(self.csrs, self.wsrs)
 
+        # Wait For Interrupt:
+        # - wfi_enabled is the CTRL bit.
+        # - if wfi_auto_resume is set, the wfi insn resumes after 1 cycle. Useful to set in
+        #   standalone mode
+        # - The resume command has one cycle delay in RTL. The simulation however requests the
+        #   resume when the command is issued. Thus _wfi_resume_pending models this delay.
+        # - _wfi_resume is the actual flag which gets set to advance.
+        self.wfi_enabled = False
+        self.wfi_auto_resume = False
+        self._wfi_resume_pending = False
+        self._wfi_resume = False
+
+        # MAC operand-shuffling offset. The predecoder samples the two LSBs of
+        # URND one cycle before a vectorized multiply executes and uses them to
+        # rotate the order in which the 64b chunks are processed. mac_rnd_offset
+        # is the value visible to an instruction starting in the current cycle,
+        # mac_rnd_offset_predec is the value sampled in the current cycle (used
+        # by an instruction starting in the next cycle).
+        self.mac_rnd_offset = 0
+        self.mac_rnd_offset_predec = 0
+
+    @property
+    def urnd_ctrl_enabled(self) -> bool:
+        return self.wsrs.URND.urnd_ctrl_enabled
+
+    @urnd_ctrl_enabled.setter
+    def urnd_ctrl_enabled(self, value: bool) -> None:
+        self.wsrs.URND.urnd_ctrl_enabled = value
+
     def get_next_pc(self) -> int:
         if self._pc_next_override is not None:
             return self._pc_next_override
@@ -217,18 +246,18 @@ class OTBNState:
         self._pc_next_override = next_pc
 
     def edn_urnd_step(self, urnd_data: int) -> None:
-        self._urnd_client.take_word(urnd_data, False)
+        self.wsrs.URND.set_seed(urnd_data)
+        self.wsrs.URND.commit()
 
     def edn_rnd_step(self, rnd_data: int, fips_err: bool) -> None:
         self.ext_regs.rnd_take_word(rnd_data, fips_err)
 
     def edn_flush(self) -> None:
         self.ext_regs.rnd_reset()
-        self._urnd_client.edn_reset()
         # If the initial secure wipe is running, OTBN will directly request a
         # new URND value.
         if self.init_sec_wipe_is_running():
-            self._urnd_client.request()
+            self.wsrs.URND.requesting = True
 
     def rnd_completed(self) -> None:
         '''Called when CDC completes for the EDN RND interface'''
@@ -240,22 +269,13 @@ class OTBNState:
             self.wsrs.RND.set_unsigned(rnd_val, fips_err, rep_err)
 
     def urnd_completed(self) -> None:
-        w256, retry, _, _ = self._urnd_client.cdc_complete()
-        # The URND client should never be poisoned
-        assert w256 is not None and retry is False
-
-        # cdc_complete() returned a 256-bit value but we actually need to split
-        # it back into four 64-bit words.
-        w64s = [(w256 >> (64 * i)) & ((1 << 64) - 1) for i in range(4)]
-
         self.edn_seen_running = True
-
-        self.wsrs.URND.set_seed(w64s)
+        self.wsrs.URND.reseed_done = True
 
     def start_init_sec_wipe(self) -> None:
         self._init_sec_wipe_state = InitSecWipeState.IN_PROGRESS
         # OTBN will request a new URND value, so the model has to do the same.
-        self._urnd_client.request()
+        self.wsrs.URND.requesting = True
 
     def init_sec_wipe_is_running(self) -> bool:
         return self._init_sec_wipe_state == InitSecWipeState.IN_PROGRESS
@@ -313,7 +333,6 @@ class OTBNState:
         if handle_injected_error:
             self.take_injected_err_bits()
         self.ext_regs.step()
-        self._urnd_client.step()
         self.kmac.step()
         self.mai.step()
 
@@ -335,6 +354,12 @@ class OTBNState:
 
         self.ext_regs.commit()
 
+        # A busy MAI forces the URND PRNG to advance even if software stopped it. Like the RTL, this
+        # includes the cycle of the START write. Must come before the pulled out URND commit below
+        # that it is considered in the update.
+        if self.mai.is_busy() or self.csrs.MAI_CTRL.is_start_pending():
+            self.wsrs.URND.mark_consumed()
+
         # Pull URND out separately because we also want to commit this in some
         # "idle-ish" states
         self.wsrs.URND.commit()
@@ -347,13 +372,16 @@ class OTBNState:
         if self.old_state not in [FsmState.EXEC, FsmState.WIPING]:
             return
 
+        # Detect KMAC errors caused by this instruction. This relies on flags inside the ISPRs
+        # which are cleared when committing. Thus it must come before the register commit.
+        self.kmac.detect_errors()
+
         self.gprs.commit()
         self.dmem.commit()
         self.loop_stack.commit()
         self.wsrs.commit()
         self.csrs.commit()
         self.wdrs.commit()
-        self.kmac.end_cycle()
 
         if not sim_stalled:
             self.pc = self.get_next_pc()
@@ -361,6 +389,11 @@ class OTBNState:
 
     def _abort(self) -> None:
         '''Abort any pending state changes'''
+        # Detect KMAC errors caused by this instruction. This relies on flags inside the ISPRs
+        # which are cleared when aborting. The error bits however are always updated, thus it must
+        # come before the register abort.
+        self.kmac.detect_errors()
+
         self.gprs.abort()
         self._pc_next_override = None
         self.dmem.abort()
@@ -369,7 +402,6 @@ class OTBNState:
         self.wsrs.abort()
         self.csrs.abort()
         self.wdrs.abort()
-        self.kmac.end_cycle()
 
     def start(self) -> None:
         '''Start running; perform state init'''
@@ -386,9 +418,9 @@ class OTBNState:
         # Reset CSRs, WSRs, loop stack and call stack. WSRs have special
         # treatment because some of them have values that persist across
         # operations.
-        # TODO: Figure out when and how kmac should be reset.
         self.wsrs.on_start()
-        self.csrs = CSRFile(self.wsrs)
+        self.csrs = CSRFile(self.wsrs, self.ext_regs)
+        # TODO: Figure out how to model the secure wipe persistent behaviour of the KMAC interface.
         self.kmac.on_start(self.csrs, self.wsrs)
         self.mai.on_start(self.csrs, self.wsrs)
         self.loop_stack = LoopStack()
@@ -398,7 +430,8 @@ class OTBNState:
         # request.
         self.ext_regs.rnd_poison()
 
-        self._urnd_client.request()
+        # Immediately start requesting EDN seeds upon startup.
+        self.wsrs.URND.requesting = True
 
     def stop(self) -> None:
         '''Set flags to stop the processor and maybe abort the instruction.
@@ -430,8 +463,7 @@ class OTBNState:
         # set) is the 'done' flag.
         self.ext_regs.set_bits('INTR_STATE', 1 << 0)
 
-        should_lock = (((self._err_bits >> 16) != 0) or
-                       ((self._err_bits >> 10) & 1 != 0) or
+        should_lock = ((self._err_bits & ErrBits.FATAL_MASK) != 0 or
                        (self._err_bits != 0 and self.software_errs_fatal) or
                        self.rma_req == LcTx.ON)
         # Make any error bits visible
@@ -479,6 +511,35 @@ class OTBNState:
         # Clear any pending request in the RND EDN client
         self.ext_regs.rnd_forget()
 
+    def enter_wfi_pause(self) -> None:
+        '''Pause execution on a wfi instruction.
+
+        Raise the done interrupt and reflect PAUSED in STATUS.
+        '''
+        self.ext_regs.set_bits('INTR_STATE', 1 << 0)
+        self.ext_regs.write('STATUS', Status.PAUSED, True)
+
+    def wfi_should_resume(self) -> bool:
+        '''Return whether a wfi instruction should resume this cycle.'''
+        # There is one cycle delay in the RTL. The simulation sets the pending flag which then
+        # updates the actual flag. The actual flag is then checked one cycle later. Immediately
+        # resume if wfi_auto_resume is set.
+        do_resume = self._wfi_resume or self.wfi_auto_resume
+        if not do_resume:
+            self._wfi_resume = self._wfi_resume_pending
+            self._wfi_resume_pending = False
+
+        return do_resume
+
+    def exit_wfi_pause(self) -> None:
+        '''Resume execution after a wfi pause.'''
+        self.ext_regs.write('STATUS', Status.BUSY_EXECUTE, True)
+        self._wfi_resume = False
+
+    def request_wfi_resume(self) -> None:
+        '''Request that a paused wfi instruction resumes.'''
+        self._wfi_resume_pending = True
+
     def get_fsm_state(self) -> FsmState:
         return self._fsm_state
 
@@ -488,7 +549,7 @@ class OTBNState:
         # the wiping operation itself will take.
         wiping_next = new_state == FsmState.WIPING
         if wiping_next:
-            self.wipe_cycles = _WIPE_CYCLES
+            self.wipe_cycles = WIPE_CYCLES
         self._next_fsm_state = new_state
 
     def set_flags(self, fg: int, flags: FlagReg) -> None:

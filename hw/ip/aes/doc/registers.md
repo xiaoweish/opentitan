@@ -56,20 +56,21 @@ For a detailed overview of the register tool, please refer to the [Register Tool
 ## ALERT_TEST
 Alert Test Register
 - Offset: `0x0`
-- Reset default: `0x0`
-- Reset mask: `0x3`
+- Reset default: `0x80000000`
+- Reset mask: `0x80000003`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "recov_ctrl_update_err", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 30}], "config": {"lanes": 1, "fontsize": 10, "vspace": 230}}
+{"reg": [{"name": "recov_ctrl_update_err", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 29}, {"name": "regwen", "bits": 1, "attr": ["rw0c"], "rotate": -90}], "config": {"lanes": 1, "fontsize": 10, "vspace": 230}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name                  | Description                                      |
-|:------:|:------:|:-------:|:----------------------|:-------------------------------------------------|
-|  31:2  |        |         |                       | Reserved                                         |
-|   1    |   wo   |   0x0   | fatal_fault           | Write 1 to trigger one alert event of this kind. |
-|   0    |   wo   |   0x0   | recov_ctrl_update_err | Write 1 to trigger one alert event of this kind. |
+|  Bits  |  Type  |  Reset  | Name                  | Description                                            |
+|:------:|:------:|:-------:|:----------------------|:-------------------------------------------------------|
+|   31   |  rw0c  |   0x1   | regwen                | Write 0 to disable alert testing until the next reset. |
+|  30:2  |        |         |                       | Reserved                                               |
+|   1    |   wo   |   0x0   | fatal_fault           | Write 1 to trigger one alert event of this kind.       |
+|   0    |   wo   |   0x0   | recov_ctrl_update_err | Write 1 to trigger one alert event of this kind.       |
 
 ## KEY_SHARE0
 Initial Key Registers Share 0.
@@ -254,6 +255,11 @@ A read operation clears the internal phase tracking: The next write operation is
 Any write operation to this register will clear the status tracking required for automatic mode (See MANUAL_OPERATION field).
 A write to the Control Register is considered the start of a new message.
 Hence, software needs to provide new key, IV and input data afterwards.
+
+If sideload was enabled for the previous message, the second write operation will set the [`TRIGGER.KEY_IV_DATA_IN_CLEAR`](#trigger) bit.
+If sideload is enabled for the next message and the AES unit is presented a valid sideload key, the AES unit loads this key and then sets the [`TRIGGER.PRNG_RESEED`](#trigger) bit if [`CTRL_AUX_SHADOWED.KEY_TOUCH_FORCES_RESEED`](#ctrl_aux_shadowed) is set.
+The AES unit will then become busy to handle these triggers.
+Software must wait for the AES unit to again become idle before providing new key, IV and input data after updating this register.
 - Offset: `0x74`
 - Reset default: `0x11fd`
 - Reset mask: `0xffff`
@@ -278,6 +284,7 @@ Hence, software needs to provide new key, IV and input data afterwards.
 Controls whether the AES unit is operated in normal/automatic mode (0) or fully manual mode (1).
 In automatic mode (0), the AES unit automatically i) starts to encrypt/decrypt when it receives new input data, and ii) stalls during the last encryption/decryption cycle if the previous output data has not yet been read.
 This is the most efficient mode to operate in.
+Software is recommended to operate the AES unit in this mode whenever possible.
 Note that the corresponding status tracking is automatically cleared upon a write to the Control Register.
 In manual mode (1), the AES unit i) only starts to encrypt/decrypt after receiving a start trigger (see Trigger Register), and ii) overwrites previous output data irrespective of whether it has been read out or not.
 This mode is useful if software needs full control over the AES unit.
@@ -344,20 +351,27 @@ If the two write operations try to set a different value, a recoverable alert is
 A read operation clears the internal phase tracking: The next write operation is always considered a first write operation of an update sequence.
 - Offset: `0x78`
 - Reset default: `0x1`
-- Reset mask: `0x3`
+- Reset mask: `0x7`
 - Register enable: [`CTRL_AUX_REGWEN`](#ctrl_aux_regwen)
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "KEY_TOUCH_FORCES_RESEED", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "FORCE_MASKS", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 30}], "config": {"lanes": 1, "fontsize": 10, "vspace": 250}}
+{"reg": [{"name": "KEY_TOUCH_FORCES_RESEED", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "FORCE_MASKS", "bits": 1, "attr": ["rw"], "rotate": -90}, {"name": "KEEP_START_TRIGGER_HIGH", "bits": 1, "attr": ["rw"], "rotate": -90}, {"bits": 29}], "config": {"lanes": 1, "fontsize": 10, "vspace": 250}}
 ```
 
 |  Bits  |  Type  |  Reset  | Name                                                                   |
 |:------:|:------:|:-------:|:-----------------------------------------------------------------------|
-|  31:2  |        |         | Reserved                                                               |
+|  31:3  |        |         | Reserved                                                               |
+|   2    |   rw   |   0x0   | [KEEP_START_TRIGGER_HIGH](#ctrl_aux_shadowed--keep_start_trigger_high) |
 |   1    |   rw   |   0x0   | [FORCE_MASKS](#ctrl_aux_shadowed--force_masks)                         |
 |   0    |   rw   |   0x1   | [KEY_TOUCH_FORCES_RESEED](#ctrl_aux_shadowed--key_touch_forces_reseed) |
+
+### CTRL_AUX_SHADOWED . KEEP_START_TRIGGER_HIGH
+Setting the START bit in the Trigger Register triggers at most one encryption/decryption (0) or causes the module to continuously run encryption/decryption when configured with MANUAL_OPERATION=1 and with a valid MODE value (1).
+Continuously performing encryption/decryption can be useful for power virus testing.
+To maximize power consumption, it is recommended to set PRNG_RESEED_RATE to PER_1 (See Control Register).
+If support for GCM has been enabled at compile time, it is recommended to enable this bit in the GCM_TEXT phase.
 
 ### CTRL_AUX_SHADOWED . FORCE_MASKS
 Allow the internal masking PRNG to advance (0) or force its internal state (1) leading to constant masks.
@@ -392,7 +406,7 @@ Trigger Register.
 Each bit is individually cleared to zero when executing the corresponding trigger.
 While executing any of the triggered operations, the AES unit will set the IDLE bit in the Status Register to zero.
 The processor must check the Status Register before triggering further actions.
-For example, writes to Initial Key and IV Registers are ignored while the AES unit is busy.
+For example, writes to Control and GCM Control, Initial Key and IV Registers are ignored while the AES unit is busy.
 Writes to the Input Data Registers are not ignored but the data will be cleared if a KEY_IV_DATA_IN_CLEAR operation is pending.
 - Offset: `0x80`
 - Reset default: `0xe`
@@ -401,16 +415,16 @@ Writes to the Input Data Registers are not ignored but the data will be cleared 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "START", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "KEY_IV_DATA_IN_CLEAR", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "DATA_OUT_CLEAR", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "PRNG_RESEED", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 28}], "config": {"lanes": 1, "fontsize": 10, "vspace": 220}}
+{"reg": [{"name": "START", "bits": 1, "attr": ["rw1s"], "rotate": -90}, {"name": "KEY_IV_DATA_IN_CLEAR", "bits": 1, "attr": ["rw1s"], "rotate": -90}, {"name": "DATA_OUT_CLEAR", "bits": 1, "attr": ["rw1s"], "rotate": -90}, {"name": "PRNG_RESEED", "bits": 1, "attr": ["rw1s"], "rotate": -90}, {"bits": 28}], "config": {"lanes": 1, "fontsize": 10, "vspace": 220}}
 ```
 
 |  Bits  |  Type  |  Reset  | Name                                                   |
 |:------:|:------:|:-------:|:-------------------------------------------------------|
 |  31:4  |        |         | Reserved                                               |
-|   3    |   wo   |   0x1   | [PRNG_RESEED](#trigger--prng_reseed)                   |
-|   2    |   wo   |   0x1   | [DATA_OUT_CLEAR](#trigger--data_out_clear)             |
-|   1    |   wo   |   0x1   | [KEY_IV_DATA_IN_CLEAR](#trigger--key_iv_data_in_clear) |
-|   0    |   wo   |   0x0   | [START](#trigger--start)                               |
+|   3    |  rw1s  |   0x1   | [PRNG_RESEED](#trigger--prng_reseed)                   |
+|   2    |  rw1s  |   0x1   | [DATA_OUT_CLEAR](#trigger--data_out_clear)             |
+|   1    |  rw1s  |   0x1   | [KEY_IV_DATA_IN_CLEAR](#trigger--key_iv_data_in_clear) |
+|   0    |  rw1s  |   0x0   | [START](#trigger--start)                               |
 
 ### TRIGGER . PRNG_RESEED
 Keep continuing with the current states of the internal pseudo-random number generators used for register clearing and masking (0) or perform a reseed of the internal states from the connected entropy source (1).

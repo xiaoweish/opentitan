@@ -27,7 +27,7 @@ In addition, it instantiates the following interfaces, connects them to the DUT 
 * [Clock and reset interface](../../../dv/sv/common_ifs/README.md)
 * [TileLink host interface](../../../dv/sv/tl_agent/README.md)
 * Interrupts ([`pins_if`](../../../dv/sv/common_ifs/README.md))
-* [`Alerts_if`](../../../dv/sv/alert_esc_agent/README.md))
+* [Alerts interface](../../../dv/sv/alert_agent/README.md))
 * RACL interface - Currently not used
 
 ### Common DV utility components
@@ -51,7 +51,7 @@ TL host interface into RV_TIMER device.
 ### UVM RAL Model
 The RV_TIMER RAL model is created with the [`ralgen`](../../../dv/tools/ralgen/README.md) FuseSoC generator script automatically when the simulation is at the build stage.
 
-It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md):
+It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md).
 
 ### Stimulus strategy
 #### Test sequences
@@ -98,11 +98,11 @@ Interrupt pins are checked against expected at every read/write data channel.
 * Unknown checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset
 
 ## Building and running tests
-We are using our in-house developed [regression tool](../../../../util/dvsim/README.md) for building and running our tests and regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 Please take a look at the link for detailed information on the usage, capabilities, features and known issues.
 Here's how to run a smoke test:
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/ip/rv_timer/dv/rv_timer_sim_cfg.hjson -i rv_timer_smoke
+$ dvsim $REPO_TOP/hw/ip/rv_timer/dv/rv_timer_sim_cfg.hjson -i rv_timer_smoke
 ```
 
 ## Testplan

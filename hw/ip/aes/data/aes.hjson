@@ -22,11 +22,31 @@
   dv_doc:             "../doc/dv",
   hw_checklist:       "../doc/checklist",
   sw_checklist:       "/sw/device/lib/dif/dif_aes",
-  version:            "1.1.0",
-  life_stage:         "L1",
-  design_stage:       "D1",
-  verification_stage: "V1",
-  dif_stage:          "S2",
+  revisions: [
+    {
+      version:            "1.0.1",
+      life_stage:         "L1",
+      design_stage:       "D2S",
+      verification_stage: "V2S",
+      dif_stage:          "S2",
+      commit_id:          "5967df933a814f72d5212bd43d13a0041a3aaf9d",
+    },
+    {
+      version:            "1.1.0",
+      life_stage:         "L1",
+      design_stage:       "D2S",
+      verification_stage: "V2S",
+      dif_stage:          "S2",
+      commit_id:          "d30a887cde92a9449b722b07b2af79c64ddc9ae1",
+    }
+    {
+      version:            "1.2.0",
+      life_stage:         "L1",
+      design_stage:       "D2S",
+      verification_stage: "V2S",
+      dif_stage:          "S2",
+    }
+  ]
   clocking: [
     {clock: "clk_i", reset: "rst_ni", idle: "idle_o", primary: true},
     {clock: "clk_edn_i", reset: "rst_edn_ni", idle: "idle_o"}
@@ -185,6 +205,18 @@
       struct:  "mubi4",
       width:   "1"
     },
+    { name:    "output_valid",
+      type:    "uni",
+      act:     "req",
+      struct:  "logic",
+      width:   "1"
+    },
+    { name:    "input_ready",
+      type:    "uni",
+      act:     "req",
+      struct:  "logic",
+      width:   "1"
+    },
     { struct:  "lc_tx"
       type:    "uni"
       name:    "lc_escalate_en"
@@ -202,7 +234,7 @@
       type:    "uni"
       name:    "keymgr_key"
       act:     "rcv"
-      package: "keymgr_pkg"
+      package: "keymgr_dpe_pkg"
     }
   ],
 
@@ -624,6 +656,11 @@
       Any write operation to this register will clear the status tracking required for automatic mode (See MANUAL_OPERATION field).
       A write to the Control Register is considered the start of a new message.
       Hence, software needs to provide new key, IV and input data afterwards.
+
+      If sideload was enabled for the previous message, the second write operation will set the !!TRIGGER.KEY_IV_DATA_IN_CLEAR bit.
+      If sideload is enabled for the next message and the AES unit is presented a valid sideload key, the AES unit loads this key and then sets the !!TRIGGER.PRNG_RESEED bit if !!CTRL_AUX_SHADOWED.KEY_TOUCH_FORCES_RESEED is set.
+      The AES unit will then become busy to handle these triggers.
+      Software must wait for the AES unit to again become idle before providing new key, IV and input data after updating this register.
     '''
     swaccess: "rw",
     hwaccess: "hrw",
@@ -794,6 +831,7 @@
           Controls whether the AES unit is operated in normal/automatic mode (0) or fully manual mode (1).
           In automatic mode (0), the AES unit automatically i) starts to encrypt/decrypt when it receives new input data, and ii) stalls during the last encryption/decryption cycle if the previous output data has not yet been read.
           This is the most efficient mode to operate in.
+          Software is recommended to operate the AES unit in this mode whenever possible.
           Note that the corresponding status tracking is automatically cleared upon a write to the Control Register.
           In manual mode (1), the AES unit i) only starts to encrypt/decrypt after receiving a start trigger (see Trigger Register), and ii) overwrites previous output data irrespective of whether it has been read out or not.
           This mode is useful if software needs full control over the AES unit.
@@ -839,6 +877,16 @@
                 '''
         resval: "0"
       }
+      { bits:   "2",
+        name:   "KEEP_START_TRIGGER_HIGH",
+        desc:   '''
+                Setting the START bit in the Trigger Register triggers at most one encryption/decryption (0) or causes the module to continuously run encryption/decryption when configured with MANUAL_OPERATION=1 and with a valid MODE value (1).
+                Continuously performing encryption/decryption can be useful for power virus testing.
+                To maximize power consumption, it is recommended to set PRNG_RESEED_RATE to PER_1 (See Control Register).
+                If support for GCM has been enabled at compile time, it is recommended to enable this bit in the GCM_TEXT phase.
+                '''
+        resval: "0"
+      }
     ]
   },
   { name:     "CTRL_AUX_REGWEN",
@@ -864,10 +912,10 @@
       Each bit is individually cleared to zero when executing the corresponding trigger.
       While executing any of the triggered operations, the AES unit will set the IDLE bit in the Status Register to zero.
       The processor must check the Status Register before triggering further actions.
-      For example, writes to Initial Key and IV Registers are ignored while the AES unit is busy.
+      For example, writes to Control and GCM Control, Initial Key and IV Registers are ignored while the AES unit is busy.
       Writes to the Input Data Registers are not ignored but the data will be cleared if a KEY_IV_DATA_IN_CLEAR operation is pending.
     '''
-    swaccess: "wo",
+    swaccess: "rw1s",
     hwaccess: "hrw",
     # Tag info (CSR test exclusions):
     #  Updated by the HW.
@@ -960,7 +1008,8 @@
       }
       { bits: "3",
         name: "OUTPUT_VALID",
-        resval: "0"
+        resval: "0",
+        hwaccess: "hrw",
         desc:  '''
           The AES unit has no valid output (0) or has valid output data (1).
         '''
@@ -969,6 +1018,7 @@
       { bits: "4",
         name: "INPUT_READY",
         resval: "0",
+        hwaccess: "hrw",
         desc:  '''
           The AES unit is ready (1) or not ready (0) to receive new data input via the DATA_IN registers.
           If the present values in the DATA_IN registers have not yet been loaded into the

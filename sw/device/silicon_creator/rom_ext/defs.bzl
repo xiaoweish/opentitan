@@ -14,7 +14,7 @@ def secver_write_selection():
 # because of how the bazel rule accepts attributes.
 ROM_EXT_VERSION = struct(
     MAJOR = "0",
-    MINOR = "114",
+    MINOR = "117",
     SECURITY = "0",
 )
 
@@ -32,6 +32,9 @@ SLOTS = [
     "b",
     "virtual",
 ]
+
+# Rescue timeout delay in seconds for USBDFU.
+USBDFU_RESCUE_TIMEOUT_SECS = 20
 
 TEST_OWNER_CONFIGS = {
     "boot_svc_after_wakeup": {
@@ -51,9 +54,46 @@ TEST_OWNER_CONFIGS = {
         ],
         "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
     },
+    "spx_pure_owner_keys": {
+        # Enable SPX+ ownership.
+        "owner_defines": ["TEST_OWNER_KEY_ALG_SPX_PURE=1"],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
+    "corrupted_owner_key_alg": {
+        # Overwrite the ownership_key_alg to 0x0.
+        "owner_defines": ["TEST_OWNER_KEY_ALG_CORRUPTED=1"],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
+    "default_ownership_state_recovery": {
+        "owner_defines": [
+            "TEST_OWNER_UPDATE_MODE=kOwnershipUpdateModeNewVersion",
+            "TEST_OWNERSHIP_STATE=kOwnershipStateRecovery",
+        ],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
+    "default_ownership_state_unlock_any": {
+        "owner_defines": [
+            "TEST_OWNER_UPDATE_MODE=kOwnershipUpdateModeNewVersion",
+            "TEST_OWNERSHIP_STATE=kOwnershipStateUnlockedAny",
+        ],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
+    "invalid_key_alg": {
+        "owner_defines": [
+            "TEST_OWNER_UPDATE_MODE=kOwnershipUpdateModeNewVersion",
+            "TEST_OWNER_KEY_ALG_CORRUPTED=1",
+            "TEST_OWNERSHIP_STATE=kOwnershipStateUnlockedAny",
+        ],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
     "owner_update_newversion": {
         # Enable the NewVersion update mode of ownership.
         "owner_defines": ["TEST_OWNER_UPDATE_MODE=kOwnershipUpdateModeNewVersion"],
+        "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
+    },
+    "owner_update_anyversion": {
+        # Enable the AnyVersion update mode of ownership.
+        "owner_defines": ["TEST_OWNER_UPDATE_MODE=kOwnershipUpdateModeAnyVersion"],
         "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_xmodem"],
     },
     "owner_sram_exec_enabled": {
@@ -77,8 +117,8 @@ TEST_OWNER_CONFIGS = {
             "WITH_RESCUE_TRIGGER=2",
             # Strapping value of 3.
             "WITH_RESCUE_INDEX=3",
-            # Timeout: 0x80=enter_on_fail, 0x05 = 5 seconds.
-            "WITH_RESCUE_TIMEOUT=0x85",
+            # Timeout: 0x80=enter_on_fail, 0x7f=timeout mask in seconds.
+            "WITH_RESCUE_TIMEOUT={}".format(0x80 + USBDFU_RESCUE_TIMEOUT_SECS),
         ],
         "rescue_module": ["//sw/device/silicon_creator/lib/rescue:rescue_usbdfu"],
     },

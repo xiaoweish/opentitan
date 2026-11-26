@@ -27,12 +27,13 @@ use opentitanlib::io::jtag::{JtagChain, JtagParams};
 use opentitanlib::io::spi::Target;
 use opentitanlib::io::uart::Uart;
 use opentitanlib::io::uart::serial::flock_serial;
+use opentitanlib::io::usb::{UsbContext, UsbDevice, desc};
+use opentitanlib::transport::common::usb::{RusbContext, UsbHub, UsbHubOp};
 use opentitanlib::transport::{
     Capabilities, Capability, FpgaOps, ProgressIndicator, SetJtagPins, Transport, TransportError,
     TransportInterfaceType, UpdateFirmware,
 };
 use opentitanlib::util::fs::builtin_file;
-use opentitanlib::util::usb::{UsbBackend, UsbHub, UsbHubOp};
 use ot_transport_chipwhisperer::ChipWhisperer;
 use ot_transport_chipwhisperer::board::Board;
 use ot_transport_chipwhisperer::board::{Cw310, Cw340};
@@ -54,6 +55,7 @@ pub use ti50::Ti50Flavor;
 /// Implementation of the Transport trait for HyperDebug based on the
 /// Nucleo-L552ZE-Q.
 pub struct Hyperdebug<T: Flavor> {
+    flavor_data: T::FlavorData,
     spi_interface: BulkInterface,
     i2c_interface: Option<BulkInterface>,
     cmsis_interface: Option<BulkInterface>,
@@ -69,6 +71,8 @@ pub struct Hyperdebug<T: Flavor> {
 /// Trait allowing slightly different treatment of USB devices that work almost like a
 /// HyperDebug.  E.g. C2D2 and Servo micro.
 pub trait Flavor {
+    type FlavorData;
+
     fn gpio_pin(inner: &Rc<Inner>, pinname: &str) -> Result<Rc<dyn GpioPin>>;
     fn spi_index(_inner: &Rc<Inner>, instance: &str) -> Result<(u8, u8)> {
         bail!(TransportError::InvalidInstance(
@@ -84,14 +88,34 @@ pub trait Flavor {
     }
     fn get_default_usb_vid() -> u16;
     fn get_default_usb_pid() -> u16;
-    fn load_bitstream(_bitstream: &[u8], _progress: &dyn ProgressIndicator) -> Result<()> {
+    fn load_bitstream(
+        _data: &Self::FlavorData,
+        _bitstream: &[u8],
+        _progress: &dyn ProgressIndicator,
+    ) -> Result<()> {
         Err(TransportError::UnsupportedOperation.into())
     }
-    fn clear_bitstream() -> Result<()> {
+    fn clear_bitstream(_data: &Self::FlavorData) -> Result<()> {
         Err(TransportError::UnsupportedOperation.into())
     }
     fn perform_initial_fw_check() -> bool {
         true
+    }
+    fn get_default_flavor_data() -> Self::FlavorData;
+    fn open_device(
+        usb_vid: Option<u16>,
+        usb_pid: Option<u16>,
+        usb_serial: Option<&str>,
+    ) -> Result<(Box<dyn UsbDevice>, Self::FlavorData)> {
+        let usb_context = RusbContext::new();
+        Ok((
+            usb_context.device_by_id(
+                usb_vid.unwrap_or_else(Self::get_default_usb_vid),
+                usb_pid.unwrap_or_else(Self::get_default_usb_pid),
+                usb_serial,
+            )?,
+            Self::get_default_flavor_data(),
+        ))
     }
 }
 
@@ -148,11 +172,8 @@ impl<T: Flavor> Hyperdebug<T> {
         usb_serial: Option<&str>,
         cw_usb_port_workaround: Option<u8>,
     ) -> Result<Self> {
-        let device = UsbBackend::new(
-            usb_vid.unwrap_or_else(T::get_default_usb_vid),
-            usb_pid.unwrap_or_else(T::get_default_usb_pid),
-            usb_serial,
-        )?;
+        let (device, flavor_data) = T::open_device(usb_vid, usb_pid, usb_serial)?;
+        log::debug!("Found HyperDebug: {device:?}");
 
         let path = PathBuf::from("/sys/bus/usb/devices");
 
@@ -162,8 +183,10 @@ impl<T: Flavor> Hyperdebug<T> {
         let mut cmsis_interface: Option<BulkInterface> = None;
         let mut uart_interfaces: HashMap<String, UartInterface> = HashMap::new();
 
-        let config_desc = device.active_config_descriptor()?;
-        let current_firmware_version = if let Some(idx) = config_desc.description_string_index()
+        let config = device.active_configuration()?;
+        let config_desc = config.descriptor()?;
+
+        let current_firmware_version = if let Some(idx) = config_desc.string_index()
             && let Ok(current_firmware_version) = device.read_string_descriptor_ascii(idx)
         {
             if let Some(released_firmware_version) = dfu::official_firmware_version()?
@@ -181,110 +204,107 @@ impl<T: Flavor> Hyperdebug<T> {
             None
         };
         // Iterate through each USB interface, discovering e.g. supported UARTs.
-        for interface in config_desc.interfaces() {
-            for interface_desc in interface.descriptors() {
-                let ports = device
-                    .port_numbers()?
-                    .iter()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<String>>()
-                    .join(".");
-                let interface_path = path
-                    .join(format!("{}-{}", device.bus_number(), ports))
-                    .join(format!(
-                        "{}-{}:{}.{}",
-                        device.bus_number(),
-                        ports,
-                        config_desc.number(),
-                        interface.number()
-                    ));
-                // Check the class/subclass/protocol of this USB interface.
-                if interface_desc.class_code() == Self::USB_CLASS_VENDOR
-                    && interface_desc.sub_class_code() == Self::USB_SUBCLASS_UART
-                    && interface_desc.protocol_code() == Self::USB_PROTOCOL_UART
-                {
-                    // A serial console interface, use the ascii name to determine if it is the
-                    // HyperDebug Shell, or a UART forwarding interface.
-                    let idx = match interface_desc.description_string_index() {
-                        Some(idx) => idx,
-                        None => continue,
-                    };
-                    let interface_name = match device.read_string_descriptor_ascii(idx) {
-                        Ok(interface_name) => interface_name,
-                        _ => continue,
-                    };
+        for interface in config.interface_alt_settings() {
+            let interface_desc = interface.descriptor()?;
+            // Ignore any alternate setting (should not occur in theory)
+            if interface_desc.alt_setting != 0 {
+                log::warn!("Unexpected hyperdebug interface alternate setting");
+                continue;
+            }
 
-                    if !device.kernel_driver_active(interface.number())? {
-                        device.attach_kernel_driver(interface.number())?;
-                        // Wait for udev rules to apply proper permissions to new device.
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
+            let ports = device
+                .port_numbers()?
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<String>>()
+                .join(".");
+            let interface_path = path
+                .join(format!("{}-{}", device.bus_number(), ports))
+                .join(format!(
+                    "{}-{}:{}.{}",
+                    device.bus_number(),
+                    ports,
+                    config_desc.config_val,
+                    interface_desc.intf_num,
+                ));
+            // Check the class/subclass/protocol of this USB interface.
+            if interface_desc.class == Self::USB_CLASS_VENDOR
+                && interface_desc.subclass == Self::USB_SUBCLASS_UART
+                && interface_desc.protocol == Self::USB_PROTOCOL_UART
+            {
+                // A serial console interface, use the ascii name to determine if it is the
+                // HyperDebug Shell, or a UART forwarding interface.
+                let Some(idx) = interface_desc.string_index() else {
+                    continue;
+                };
+                let interface_name = match device.read_string_descriptor_ascii(idx) {
+                    Ok(interface_name) => interface_name,
+                    _ => continue,
+                };
 
-                    if interface_name.ends_with("Shell") {
-                        // We found the "main" control interface of HyperDebug, allowing textual
-                        // commands to be sent, to e.g. manipulate GPIOs.
-                        console_tty = Some(Self::find_tty(&interface_path)?);
-                    } else {
-                        // We found an UART forwarding USB interface.
-                        let uart = UartInterface {
-                            interface: interface.number(),
-                            tty: Self::find_tty(&interface_path)?,
-                        };
-                        uart_interfaces.insert(interface_name.to_string(), uart);
-                    }
-                    continue;
+                if !device.kernel_driver_active(interface_desc.intf_num)? {
+                    device.attach_kernel_driver(interface_desc.intf_num)?;
+                    // Wait for udev rules to apply proper permissions to new device.
+                    std::thread::sleep(Duration::from_millis(100));
                 }
-                if interface_desc.class_code() == Self::USB_CLASS_VENDOR
-                    && interface_desc.sub_class_code() == Self::USB_SUBCLASS_SPI
-                    && interface_desc.protocol_code() == Self::USB_PROTOCOL_SPI
-                {
-                    // We found the SPI forwarding USB interface (this one interface allows
-                    // multiplexing physical SPI ports.)
-                    Self::find_endpoints_for_interface(
-                        &mut spi_interface,
-                        &interface,
-                        &interface_desc,
-                    )?;
-                    continue;
+
+                if interface_name.ends_with("Shell") {
+                    // We found the "main" control interface of HyperDebug, allowing textual
+                    // commands to be sent, to e.g. manipulate GPIOs.
+                    console_tty = Some(Self::find_tty(&interface_path)?);
+                } else {
+                    // We found an UART forwarding USB interface.
+                    let uart = UartInterface {
+                        interface: interface_desc.intf_num,
+                        tty: Self::find_tty(&interface_path)?,
+                    };
+                    uart_interfaces.insert(interface_name.to_string(), uart);
                 }
-                if interface_desc.class_code() == Self::USB_CLASS_VENDOR
-                    && interface_desc.sub_class_code() == Self::USB_SUBCLASS_I2C
-                    && interface_desc.protocol_code() == Self::USB_PROTOCOL_I2C
-                {
+                continue;
+            }
+            if interface_desc.class == Self::USB_CLASS_VENDOR
+                && interface_desc.subclass == Self::USB_SUBCLASS_SPI
+                && interface_desc.protocol == Self::USB_PROTOCOL_SPI
+            {
+                // We found the SPI forwarding USB interface (this one interface allows
+                // multiplexing physical SPI ports.)
+                Self::find_endpoints_for_interface(&mut spi_interface, &interface, interface_desc)?;
+                continue;
+            }
+            if interface_desc.class == Self::USB_CLASS_VENDOR
+                && interface_desc.subclass == Self::USB_SUBCLASS_I2C
+                && interface_desc.protocol == Self::USB_PROTOCOL_I2C
+            {
+                // We found the I2C forwarding USB interface (this one interface allows
+                // multiplexing physical I2C ports.)
+                Self::find_endpoints_for_interface(&mut i2c_interface, &interface, interface_desc)?;
+                continue;
+            }
+            if interface_desc.class == Self::USB_CLASS_VENDOR {
+                // A serial console interface, use the ascii name to determine if it is the
+                // HyperDebug Shell, or a UART forwarding interface.
+                let idx = match interface_desc.string_index() {
+                    Some(idx) => idx,
+                    None => continue,
+                };
+                let interface_name = match device.read_string_descriptor_ascii(idx) {
+                    Ok(interface_name) => interface_name,
+                    _ => continue,
+                };
+                if interface_name.ends_with("CMSIS-DAP") {
                     // We found the I2C forwarding USB interface (this one interface allows
                     // multiplexing physical I2C ports.)
                     Self::find_endpoints_for_interface(
-                        &mut i2c_interface,
+                        &mut cmsis_interface,
                         &interface,
-                        &interface_desc,
+                        interface_desc,
                     )?;
                     continue;
-                }
-                if interface_desc.class_code() == Self::USB_CLASS_VENDOR {
-                    // A serial console interface, use the ascii name to determine if it is the
-                    // HyperDebug Shell, or a UART forwarding interface.
-                    let idx = match interface_desc.description_string_index() {
-                        Some(idx) => idx,
-                        None => continue,
-                    };
-                    let interface_name = match device.read_string_descriptor_ascii(idx) {
-                        Ok(interface_name) => interface_name,
-                        _ => continue,
-                    };
-                    if interface_name.ends_with("CMSIS-DAP") {
-                        // We found the I2C forwarding USB interface (this one interface allows
-                        // multiplexing physical I2C ports.)
-                        Self::find_endpoints_for_interface(
-                            &mut cmsis_interface,
-                            &interface,
-                            &interface_desc,
-                        )?;
-                        continue;
-                    }
                 }
             }
         }
         let result = Hyperdebug::<T> {
+            flavor_data,
             spi_interface: spi_interface.ok_or_else(|| {
                 TransportError::CommunicationError("Missing SPI interface".to_string())
             })?,
@@ -303,7 +323,7 @@ impl<T: Flavor> Hyperdebug<T> {
                     TransportError::CommunicationError("Missing console interface".to_string())
                 })?,
                 conn: RefCell::new(None),
-                usb_device: RefCell::new(device),
+                usb_device: device,
                 selected_spi: Cell::new(0),
             }),
             current_firmware_version,
@@ -330,29 +350,30 @@ impl<T: Flavor> Hyperdebug<T> {
 
     fn find_endpoints_for_interface(
         interface_variable_output: &mut Option<BulkInterface>,
-        interface: &rusb::Interface,
-        interface_desc: &rusb::InterfaceDescriptor,
+        interface: &desc::Interface,
+        interface_desc: &desc::InterfaceDescriptor,
     ) -> Result<()> {
         let mut in_endpoint: Option<u8> = None;
         let mut out_endpoint: Option<u8> = None;
-        for endpoint_desc in interface_desc.endpoint_descriptors() {
-            if endpoint_desc.transfer_type() != rusb::TransferType::Bulk {
+        for endpoint in interface.endpoints() {
+            let endpoint_desc = endpoint.descriptor()?;
+            if endpoint_desc.transfer_type() != desc::TransferType::Bulk {
                 continue;
             }
             match endpoint_desc.direction() {
-                rusb::Direction::In => {
+                desc::Direction::In => {
                     ensure!(
                         in_endpoint.is_none(),
                         TransportError::CommunicationError("Multiple IN endpoints".to_string())
                     );
-                    in_endpoint.replace(endpoint_desc.address());
+                    in_endpoint.replace(endpoint_desc.addr);
                 }
-                rusb::Direction::Out => {
+                desc::Direction::Out => {
                     ensure!(
                         out_endpoint.is_none(),
                         TransportError::CommunicationError("Multiple OUT endpoints".to_string())
                     );
-                    out_endpoint.replace(endpoint_desc.address());
+                    out_endpoint.replace(endpoint_desc.addr);
                 }
             }
         }
@@ -363,7 +384,7 @@ impl<T: Flavor> Hyperdebug<T> {
                     TransportError::CommunicationError("Multiple identical interfaces".to_string())
                 );
                 interface_variable_output.replace(BulkInterface {
-                    interface: interface.number(),
+                    interface: interface_desc.intf_num,
                     in_endpoint,
                     out_endpoint,
                 });
@@ -387,7 +408,6 @@ impl<T: Flavor> Hyperdebug<T> {
         }
         self.inner
             .usb_device
-            .borrow_mut()
             .claim_interface(cmsis_interface.interface)?;
         let cmd = [
             Self::CMSIS_DAP_CUSTOM_COMMAND_GOOGLE_INFO,
@@ -395,13 +415,11 @@ impl<T: Flavor> Hyperdebug<T> {
         ];
         self.inner
             .usb_device
-            .borrow()
             .write_bulk(cmsis_interface.out_endpoint, &cmd)?;
         let mut resp = [0u8; 64];
         let bytecount = self
             .inner
             .usb_device
-            .borrow()
             .read_bulk(cmsis_interface.in_endpoint, &mut resp)?;
         let resp = &resp[..bytecount];
         // First byte of response is echo of the request header, second byte indicates the number
@@ -414,7 +432,6 @@ impl<T: Flavor> Hyperdebug<T> {
         self.cmsis_google_capabilities.set(Some(capabilities));
         self.inner
             .usb_device
-            .borrow_mut()
             .release_interface(cmsis_interface.interface)?;
         Ok(capabilities)
     }
@@ -426,7 +443,7 @@ impl<T: Flavor> Hyperdebug<T> {
 pub struct Inner {
     console_tty: PathBuf,
     conn: RefCell<Option<Rc<Conn>>>,
-    usb_device: RefCell<UsbBackend>,
+    usb_device: Box<dyn UsbDevice>,
     selected_spi: Cell<u8>,
 }
 
@@ -643,7 +660,8 @@ impl<T: Flavor> Transport for Hyperdebug<T> {
                 | Capability::SPI_DUAL
                 | Capability::SPI_QUAD
                 | Capability::I2C
-                | Capability::JTAG,
+                | Capability::JTAG
+                | Capability::USB,
         ))
     }
 
@@ -767,6 +785,10 @@ impl<T: Flavor> Transport for Hyperdebug<T> {
         }
     }
 
+    fn usb(&self) -> Result<Rc<dyn UsbContext>> {
+        Ok(Rc::new(RusbContext::new()))
+    }
+
     // Create GpioPin instance, or return one from a cache of previously created instances.
     fn gpio_pin(&self, pinname: &str) -> Result<Rc<dyn GpioPin>> {
         Ok(
@@ -826,10 +848,10 @@ impl<T: Flavor> Transport for Hyperdebug<T> {
 
     fn dispatch(&self, action: &dyn Any) -> Result<Option<Box<dyn erased_serde::Serialize>>> {
         if let Some(update_firmware_action) = action.downcast_ref::<UpdateFirmware>() {
-            let usb_vid = self.inner.usb_device.borrow().get_vendor_id();
-            let usb_pid = self.inner.usb_device.borrow().get_product_id();
+            let usb_vid = self.inner.usb_device.get_vendor_id();
+            let usb_pid = self.inner.usb_device.get_product_id();
             dfu::update_firmware(
-                &self.inner.usb_device.borrow(),
+                &*self.inner.usb_device,
                 self.current_firmware_version.as_deref(),
                 &update_firmware_action.firmware,
                 update_firmware_action.progress.as_ref(),
@@ -875,14 +897,16 @@ impl<T: Flavor> Transport for Hyperdebug<T> {
         );
         // Tell OpenOCD to use its CMSIS-DAP driver, and to connect to the same exact USB
         // HyperDebug device that we are.
-        let usb_device = self.inner.usb_device.borrow();
+        let usb_device = &self.inner.usb_device;
         let new_jtag = Box::new(OpenOcdJtagChain::new(
             &format!(
                 "{}; cmsis_dap_vid_pid 0x{:04x} 0x{:04x}; adapter serial \"{}\";",
                 include_str!(env!("openocd_cmsis_dap_adapter_cfg")),
                 usb_device.get_vendor_id(),
                 usb_device.get_product_id(),
-                usb_device.get_serial_number(),
+                usb_device
+                    .get_serial_number()
+                    .expect("hyperdebug with no serial number!"),
             ),
             opts,
         )?);
@@ -899,16 +923,8 @@ impl<T: Flavor> Transport for Hyperdebug<T> {
 impl<T: Flavor> Hyperdebug<T> {
     // Return the parent hub of the hyperdebug device.
     fn dut_usb_parent_hub(&self) -> Result<UsbHub> {
-        UsbHub::from_device(
-            &self
-                .inner
-                .usb_device
-                .borrow()
-                .device()
-                .get_parent()
-                .ok_or(anyhow::anyhow!("Hyperdebug device has no parent?!"))?,
-        )
-        .context("failed to open the parent hub of the hyperdebug device")
+        UsbHub::from_parent_device(&*self.inner.usb_device)
+            .context("failed to open the parent hub of the hyperdebug device")
     }
 
     fn enable_dut_usb_port(&self, en: bool) -> Result<()> {
@@ -919,9 +935,10 @@ impl<T: Flavor> Hyperdebug<T> {
             };
             let hub = self.dut_usb_parent_hub()?;
             log::info!("Powering {msg} port {port} on hyperdebug parent hub (CW USB workaround)");
-            hub.op(op, port, Duration::from_secs(1)).context(format!(
-                "failed to disable port {port} on hyperdebug parent hub (CW USB workaround)"
-            ))?;
+            hub.op(op, port, Duration::from_secs(1), true)
+                .context(format!(
+                    "failed to disable port {port} on hyperdebug parent hub (CW USB workaround)"
+                ))?;
         }
         Ok(())
     }
@@ -932,13 +949,13 @@ impl<T: Flavor> FpgaOps for Hyperdebug<T> {
         // Before loading the bitstream, we disable the USB port which corresponds to the USB OT
         // device and only re-enable it after loading.
         self.enable_dut_usb_port(false)?;
-        T::load_bitstream(bitstream, progress)?;
+        T::load_bitstream(&self.flavor_data, bitstream, progress)?;
         self.enable_dut_usb_port(true)
     }
 
     fn clear_bitstream(&self) -> Result<()> {
         self.enable_dut_usb_port(false)?;
-        T::clear_bitstream()
+        T::clear_bitstream(&self.flavor_data)
     }
 }
 
@@ -949,6 +966,10 @@ static SPI_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^ +([0-9]+) ([^ ]+) ([0-9]+) bps(?: ([hd])[^ ]*)?").unwrap());
 
 impl Flavor for StandardFlavor {
+    type FlavorData = ();
+
+    fn get_default_flavor_data() -> Self::FlavorData {}
+
     fn gpio_pin(inner: &Rc<Inner>, pinname: &str) -> Result<Rc<dyn GpioPin>> {
         Ok(Rc::new(gpio::HyperdebugGpioPin::open(inner, pinname)?))
     }
@@ -1013,7 +1034,19 @@ pub struct ChipWhispererFlavor<B: Board> {
     _phantom: PhantomData<B>,
 }
 
+impl<B: Board> ChipWhispererFlavor<B> {
+    fn open_cw(usb_serial: Option<&str>) -> Result<ChipWhisperer<B>> {
+        ChipWhisperer::<B>::new(None, None, usb_serial, &[])
+    }
+}
+
 impl<B: Board> Flavor for ChipWhispererFlavor<B> {
+    type FlavorData = ChipWhisperer<B>;
+
+    fn get_default_flavor_data() -> Self::FlavorData {
+        unimplemented!()
+    }
+
     fn gpio_pin(inner: &Rc<Inner>, pinname: &str) -> Result<Rc<dyn GpioPin>> {
         StandardFlavor::gpio_pin(inner, pinname)
     }
@@ -1029,17 +1062,115 @@ impl<B: Board> Flavor for ChipWhispererFlavor<B> {
     fn get_default_usb_pid() -> u16 {
         StandardFlavor::get_default_usb_pid()
     }
-    fn load_bitstream(bitstream: &[u8], progress: &dyn ProgressIndicator) -> Result<()> {
+    fn load_bitstream(
+        cw: &Self::FlavorData,
+        bitstream: &[u8],
+        progress: &dyn ProgressIndicator,
+    ) -> Result<()> {
         // Try to establish a connection to the native Chip Whisperer interface
         // which we will use for bitstream loading.
-        let board = ChipWhisperer::<B>::new(None, None, None, &[])?;
-        board.load_bitstream(bitstream, progress)?;
+        cw.load_bitstream(bitstream, progress)?;
         Ok(())
     }
-    fn clear_bitstream() -> Result<()> {
-        let board = ChipWhisperer::<B>::new(None, None, None, &[])?;
-        board.clear_bitstream()?;
+    fn clear_bitstream(cw: &Self::FlavorData) -> Result<()> {
+        cw.clear_bitstream()?;
         Ok(())
+    }
+    fn open_device(
+        usb_vid: Option<u16>,
+        usb_pid: Option<u16>,
+        usb_serial: Option<&str>,
+    ) -> Result<(Box<dyn UsbDevice>, Self::FlavorData)> {
+        let usb_vid = usb_vid.unwrap_or_else(Self::get_default_usb_vid);
+        let usb_pid = usb_pid.unwrap_or_else(Self::get_default_usb_pid);
+        let usb_context = RusbContext::new();
+        // We try to be smart: first look for a ChipWhisperer board and then
+        // try to find a HyperDebug under the same USB hub (or with the
+        // explicitly specified serial number).
+        // NOTE: when doing this, we reinterpret the `usb_serial` argument as
+        // either the serial number of the ChipWhisperer board or a
+        // "<cw_serial>:<hd_serial>" pair. This is more consistent since we
+        // usually identify CW+HD combinations by the CW serial.
+        let (cw_serial, hd_serial_arg) = match usb_serial {
+            Some(s) => match s.split_once(':') {
+                Some((cw, hd)) => (Some(cw), Some(hd)),
+                None => (Some(s), None),
+            },
+            None => (None, None),
+        };
+        let cw = Self::open_cw(cw_serial).with_context(|| format!("No {} found", B::BOARD_NAME))?;
+        log::debug!("Found ChipWhisperer: {cw:?}");
+        let cw_backend = cw.backend();
+        let cw_backend_borrow = cw_backend.borrow();
+        let cw_usb = cw_backend_borrow.usb_device();
+        let cw_bus = cw_usb.bus_number();
+        let mut cw_ports = cw_usb.port_numbers().context("Unable to query USB ports")?;
+        // In order to check if two devices are connected to the same hub, we need to check
+        // if their port sequence matches except for the last entry, e.g. 3.2.1 and 3.2.2 are
+        // under the same hub (3.2). Hence, we remove the last port of the list for the comparison
+        // below.
+        cw_ports.pop();
+        let mut hd_devices = usb_context.scan(Some(usb_vid), Some(usb_pid), None, hd_serial_arg)?;
+        // If only one HD device was detected, assume that this is the one the user wants.
+        if hd_devices.len() == 1 {
+            return Ok((hd_devices.remove(0), cw));
+        }
+        let simple_criterion = format!("vid:pid=0x{:04x}:0x{:04x}", usb_vid, usb_pid,);
+        if hd_devices.is_empty() {
+            return Err(TransportError::NoDevice(simple_criterion).into());
+        }
+
+        let filtered_hd_idx = hd_devices
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, dev)| {
+                if dev.bus_number() != cw_bus {
+                    return None;
+                }
+                let mut ports = match dev.port_numbers() {
+                    Ok(ports) => ports,
+                    Err(err) => {
+                        log::error!("Unable to query USB ports of {dev:?}: {err:?}");
+                        return None;
+                    }
+                };
+                ports.pop();
+                // They must be on the same hub.
+                if cw_ports == ports { Some(idx) } else { None }
+            })
+            .collect::<Vec<_>>();
+
+        if filtered_hd_idx.len() == 1 {
+            return Ok((hd_devices.remove(filtered_hd_idx[0]), cw));
+        }
+        let search_criterion = format!(
+            "are plugged on the same hub as the ChipWhisperer (bus-loc={}-{})",
+            cw_bus,
+            cw_ports
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<String>>()
+                .join(".")
+        );
+        if !filtered_hd_idx.is_empty() {
+            Err(TransportError::MultipleDevices(
+                format!(
+                    "{:?}",
+                    filtered_hd_idx
+                        .iter()
+                        .map(|idx| &hd_devices[*idx])
+                        .collect::<Vec<_>>()
+                ),
+                format!("{simple_criterion} and {search_criterion}"),
+            )
+            .into())
+        } else {
+            Err(TransportError::MultipleDevices(
+                format!("{:?}", hd_devices),
+                format!("{simple_criterion} but none {search_criterion}"),
+            )
+            .into())
+        }
     }
 }
 

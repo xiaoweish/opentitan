@@ -11,7 +11,6 @@
       io_div4: 24000000
       main: 100000000
       io: 96000000
-      io_div2: 48000000
       usb: 48000000
     }
     reqs:
@@ -21,7 +20,7 @@
         {
           name: MainPwr
           desc: main power glitch reset request
-          module: pwrmgr_aon
+          module: pwrmgr
         }
         {
           name: Esc
@@ -42,7 +41,7 @@
         {
           name: aon_timer_rst_req
           width: "1"
-          module: aon_timer_aon
+          module: aon_timer
           desc: Watchdog reset request.
           enabled_after_reset: false
         }
@@ -51,12 +50,12 @@
     power_domains:
     [
       Aon
-      "0"
+      Main
     ]
     num_rstreqs: 1
     sw_rsts:
     {
-      spi_device: io_div2
+      spi_device: io_div4
       spi_host0: io
       usb: usb
     }
@@ -72,7 +71,7 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_aon_n
+        path: rst_por_aon_n
         clock: aon
       }
       {
@@ -85,7 +84,7 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_n
+        path: rst_por_n
         parent: por_aon
         clock: main
       }
@@ -99,23 +98,9 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_io_n
+        path: rst_por_io_n
         parent: por_aon
         clock: io
-      }
-      {
-        name: por_io_div2
-        gen: true
-        type: top
-        domains:
-        [
-          Aon
-        ]
-        shadowed: false
-        sw: false
-        path: rstmgr_aon_resets.rst_por_io_div2_n
-        parent: por_aon
-        clock: io_div2
       }
       {
         name: por_io_div4
@@ -127,7 +112,7 @@
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_por_io_div4_n
+        path: rst_por_io_div4_n
         parent: por_aon
         clock: io_div4
       }
@@ -141,7 +126,7 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_usb_n
+        path: rst_por_usb_n
         parent: por_aon
         clock: usb
       }
@@ -151,11 +136,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_lc_n
+        path: rst_lc_n
         parent: lc_src
         clock: main
       }
@@ -165,12 +150,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_lc_io_div4_n
+        path: rst_lc_io_div4_n
         parent: lc_src
         clock: io_div4
       }
@@ -180,11 +165,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_sys_n
+        path: rst_sys_n
         parent: sys_src
         clock: main
       }
@@ -194,12 +179,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_sys_io_div4_n
+        path: rst_sys_io_div4_n
         parent: sys_src
         clock: io_div4
       }
@@ -209,12 +194,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_sys_aon_n
+        path: rst_sys_aon_n
         parent: sys_src
         clock: aon
       }
@@ -224,13 +209,13 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_spi_device_n
+        path: rst_spi_device_n
         parent: sys_src
-        clock: io_div2
+        clock: io_div4
       }
       {
         name: spi_host0
@@ -238,11 +223,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_spi_host0_n
+        path: rst_spi_host0_n
         parent: sys_src
         clock: io
       }
@@ -252,11 +237,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_usb_n
+        path: rst_usb_n
         parent: sys_src
         clock: usb
       }
@@ -273,7 +258,7 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_n
+        path: rst_por_n
         parent: por_aon
         clock: main
       }
@@ -287,23 +272,9 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_io_n
+        path: rst_por_io_n
         parent: por_aon
         clock: io
-      }
-      {
-        name: por_io_div2
-        gen: true
-        type: top
-        domains:
-        [
-          Aon
-        ]
-        shadowed: false
-        sw: false
-        path: rstmgr_aon_resets.rst_por_io_div2_n
-        parent: por_aon
-        clock: io_div2
       }
       {
         name: por_io_div4
@@ -315,7 +286,7 @@
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_por_io_div4_n
+        path: rst_por_io_div4_n
         parent: por_aon
         clock: io_div4
       }
@@ -329,7 +300,7 @@
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_por_usb_n
+        path: rst_por_usb_n
         parent: por_aon
         clock: usb
       }
@@ -339,11 +310,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_lc_n
+        path: rst_lc_n
         parent: lc_src
         clock: main
       }
@@ -353,12 +324,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_lc_io_div4_n
+        path: rst_lc_io_div4_n
         parent: lc_src
         clock: io_div4
       }
@@ -368,11 +339,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: true
         sw: false
-        path: rstmgr_aon_resets.rst_sys_n
+        path: rst_sys_n
         parent: sys_src
         clock: main
       }
@@ -382,12 +353,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_sys_io_div4_n
+        path: rst_sys_io_div4_n
         parent: sys_src
         clock: io_div4
       }
@@ -397,12 +368,12 @@
         type: top
         domains:
         [
-          "0"
+          Main
           Aon
         ]
         shadowed: false
         sw: false
-        path: rstmgr_aon_resets.rst_sys_aon_n
+        path: rst_sys_aon_n
         parent: sys_src
         clock: aon
       }
@@ -412,13 +383,13 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_spi_device_n
+        path: rst_spi_device_n
         parent: sys_src
-        clock: io_div2
+        clock: io_div4
       }
       {
         name: spi_host0
@@ -426,11 +397,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_spi_host0_n
+        path: rst_spi_host0_n
         parent: sys_src
         clock: io
       }
@@ -440,11 +411,11 @@
         type: top
         domains:
         [
-          "0"
+          Main
         ]
         shadowed: false
         sw: true
-        path: rstmgr_aon_resets.rst_usb_n
+        path: rst_usb_n
         parent: sys_src
         clock: usb
       }

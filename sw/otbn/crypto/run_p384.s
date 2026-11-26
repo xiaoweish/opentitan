@@ -18,7 +18,7 @@
 
 /**
  * Mode magic values generated with
- * $ ./util/design/sparse-fsm-encode.py -d 6 -m 9 -n 11 --avoid-zero -s 1654842154
+ * $ ./util/design/sparse-fsm-encode.py -d 6 -m 11 -n 11 --avoid-zero -s 1654842154
  *
  * Call the same utility with the same arguments and a higher -m to generate
  * additional value(s) without changing the others or sacrificing mutual HD.
@@ -38,6 +38,7 @@
 .equ MODE_SIDELOAD_ECDH, 0x4CB
 .equ MODE_POINTONCRV_CHECK, 0x596
 .equ MODE_BASE_POINT_MULT, 0x62E
+.equ MODE_ARITH_SHARE_SECRET_KEY, 0x167
 
 /**
  * Make the mode constants visible to Ibex.
@@ -52,6 +53,7 @@
 .globl MODE_SIDELOAD_ECDH
 .globl MODE_POINTONCRV_CHECK
 .globl MODE_BASE_POINT_MULT
+.globl MODE_ARITH_SHARE_SECRET_KEY
 
 /**
  * Hardened boolean values.
@@ -86,15 +88,20 @@ start:
   addi  x3, x0, MODE_POINTONCRV_CHECK
   beq   x2, x3, point_on_curve_check
 
-  /* Copy the caller-provided secret key shares into scratchpad memory.
+  /* Copy the caller-provided secret key shares into scratchpad memory and
+     zero the most significant 256 bits of each 96-byte share buffer.
        dmem[d0] <= dmem[d0_io]
        dmem[d1] <= dmem[d1_io] */
+  li       x11, 31
+  bn.xor   w31, w31, w31
   la       x13, d0_io
   la       x14, d0
   jal      x1, copy_share
+  bn.sid   x11, 64(x14)
   la       x13, d1_io
   la       x14, d1
   jal      x1, copy_share
+  bn.sid   x11, 64(x14)
 
   addi  x3, x0, MODE_SIGN
   beq   x2, x3, ecdsa_sign
@@ -104,6 +111,9 @@ start:
 
   addi  x3, x0, MODE_BASE_POINT_MULT
   beq   x2, x3, base_point_mult
+
+  addi  x3, x0, MODE_ARITH_SHARE_SECRET_KEY
+  beq   x2, x3, arith_share_secret_key
 
   /* Copy the caller-provided secret scalar shares into scratchpad memory.
        dmem[k0] <= dmem[k0_io]
@@ -134,7 +144,7 @@ start:
  * @param      dmem[dptr_src..dptr_src+64]: source data
  * @param[out] dmem[dptr_dst..dptr_dst+64]: copied data
  *
- * clobbered registers: x10, w10, w31
+ * clobbered registers: x10, w10
  * clobbered flag groups: none
  */
 copy_share:
@@ -147,11 +157,6 @@ copy_share:
   bn.sid   x10, 0(x14)
   bn.lid   x10, 32(x13)
   bn.sid   x10, 32(x14)
-
-  /* Write zero to the most significant 256 bits of the share. */
-  li       x10, 31
-  bn.xor   w31, w31, w31
-  bn.sid   x10, 64(x14)
   ret
 
 /**
@@ -283,7 +288,7 @@ ecdsa_sign_sideloaded:
  */
 ecdsa_verify:
   /* Validate the public key (ends the program on failure). */
-  jal      x1, p384_check_public_key
+  jal      x1, p384_check_isoncurve
 
   /* Verify the signature (compute x1). */
   jal      x1, p384_verify
@@ -294,9 +299,9 @@ ecdsa_verify:
 /**
  * Generate a shared key from a secret and public key.
  *
- * Returns the shared key, which is the affine x-coordinate of (d*Q). The
- * shared key is expressed in boolean shares x0, x1 such that the key is (x0 ^
- * x1).
+ * Returns the affine coordinates (x, y) of the shared point (d*Q). Each
+ * coordinate is expressed in boolean shares such that x = (x0 ^ x1) and
+ * y = (y0 ^ y1).
  *
  * This routine runs in constant time.
  *
@@ -305,39 +310,29 @@ ecdsa_verify:
  * @param[in]   dmem[d1]: 2nd private key share d1
  * @param[in]    dmem[x]: x-coordinate of public key
  * @param[in]    dmem[y]: y-coordinate of public key
- * @param[out]   dmem[x]: x0, first share of shared key.
- * @param[out]   dmem[y]: x1, second share of shared key.
+ * @param[out] dmem[ecdh_x0]: x0, first share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_x1]: x1, second share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_y0]: y0, first share of shared key y-coordinate.
+ * @param[out] dmem[ecdh_y1]: y1, second share of shared key y-coordinate.
  *
  * clobbered registers: x2, x3, x9 to x13, x17 to x21, x26 to x30, w0 to w30
  * clobbered flag groups: FG0
  */
 shared_key:
   /* Validate the public key (ends the program on failure). */
-  jal      x1, p384_check_public_key
+  jal      x1, p384_check_isoncurve
 
   /* If we got here the basic validity checks passed, so set `ok` to true. */
   la       x2, ok
   addi     x3, x0, HARDENED_BOOL_TRUE
   sw       x3, 0(x2)
 
-  /* Generate arithmetically masked shared key d*Q.
-     dmem[x] <= (d*Q).x - m mod p
-     dmem[y] <= m */
+  /* Generate arithmetically masked shared point d*Q.
+     dmem[ecdh_x0] <= (d*Q).x - r_x mod p
+     dmem[ecdh_x1] <= r_x
+     dmem[ecdh_y0] <= (d*Q).y - r_y mod p
+     dmem[ecdh_y1] <= r_y */
   jal       x1, p384_scalar_mult
-
-  /* Arithmetic-to-boolean conversion*/
-
-  /* load result to WDRs for a2b conversion.
-     [w12,w11] <= dmem[x] = x_m
-     [w19,w18] <= dmem[y] = m */
-  li        x2, 11
-  la        x3, x
-  bn.lid    x2++, 0(x3)
-  bn.lid    x2++, 32(x3)
-  li        x2, 18
-  la        x3, y
-  bn.lid    x2++, 0(x3)
-  bn.lid    x2, 32(x3)
 
   /* Load domain parameter.
      [w14,w13] = dmem[p384_p] */
@@ -346,14 +341,31 @@ shared_key:
   bn.lid    x2++, 0(x4)
   bn.lid    x2++, 32(x4)
 
-  jal       x1, p384_arithmetic_to_boolean_mod
+  /* Arithmetic-to-boolean conversion of both coordinates.
+     dmem[ecdh_x0] <= x0 such that x = x0 ^ dmem[ecdh_x1]
+     dmem[ecdh_y0] <= y0 such that y = y0 ^ dmem[ecdh_y1] */
+  la        x3, ecdh_x0
+  loopi     2, 13
+    /* load masked value and mask for a2b conversion.
+       [w12,w11] <= dmem[x3] = c_m
+       [w19,w18] <= dmem[x3 + 64] = r */
+    li        x2, 11
+    bn.lid    x2++, 0(x3)
+    bn.lid    x2++, 32(x3)
+    bn.xor    w31, w31, w31 /* dummy */
+    li        x2, 18
+    bn.lid    x2++, 64(x3)
+    bn.lid    x2, 96(x3)
 
-  /* Store arithmetically masked key to DMEM
-     dmem[x] <= [w21,w20] = x_m' */
-  li        x2, 20
-  la        x3, x
-  bn.sid    x2++, 0(x3)
-  bn.sid    x2++, 32(x3)
+    jal       x1, p384_arithmetic_to_boolean_mod
+
+    /* Store boolean masked value to DMEM.
+       dmem[x3] <= [w21,w20] = c_m' */
+    li        x2, 20
+    bn.sid    x2++, 0(x3)
+    bn.sid    x2++, 32(x3)
+    addi      x3, x3, 128
+    bn.xor    w31, w31, w31 /* dummy */
 
   ecall
 
@@ -364,8 +376,7 @@ shared_key:
  *
  * Returns public key Q = d*G in affine coordinates (x, y).
  *
- * This routine runs in constant time (except potentially waiting for entropy
- * from RND).
+ * This routine runs in constant time.
  *
  * @param[in]       w31: all-zero
  * @param[out] dmem[d0]: 1st private key share d0
@@ -405,16 +416,18 @@ keypair_from_seed:
  * Generate a shared key from a fresh secret key with sideloaded seed
  * and a given public key.
  *
- * Returns the shared key, which is the affine x-coordinate of (d*Q). The
- * shared key is expressed in boolean shares x0, x1 such that the key is (x0 ^
- * x1).
+ * Returns the affine coordinates (x, y) of the shared point (d*Q). Each
+ * coordinate is expressed in boolean shares such that x = (x0 ^ x1) and
+ * y = (y0 ^ y1).
  * Returns secret key d in 384-bit shares d0, d1.
  *
  * This routine runs in constant time.
  *
  * @param[in]        w31: all-zero
- * @param[out]   dmem[x]: x0, first share of shared key.
- * @param[out]   dmem[y]: x1, second share of shared key.
+ * @param[out] dmem[ecdh_x0]: x0, first share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_x1]: x1, second share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_y0]: y0, first share of shared key y-coordinate.
+ * @param[out] dmem[ecdh_y1]: y1, second share of shared key y-coordinate.
  *
  * clobbered registers: x2, x3, x9 to x13, x18 to x21, x26 to x30, w0 to w30
  * clobbered flag groups: FG0
@@ -472,5 +485,60 @@ point_on_curve_check:
  */
 base_point_mult:
   jal x1, p384_base_mult_checked
+
+  ecall
+
+/**
+ * Generate a secret key arithmetic sharing.
+ *
+ * The input is a Boolean-shared 384-bit key/seed in two 448-bit share buffers
+ * (bits at position 384 and above are ignored).
+ *
+ * This routine runs in constant time.
+ *
+ * @param[in]  dmem[d0]: d0, first share of the secret key.
+ * @param[in]  dmem[d1]: d1, second share of the secret key.
+ * @param[out] dmem[d0]: d0, first arithmetic share of the secret key.
+ * @param[out] dmem[d1]: d1, second arithmetic share of the secret key.
+ */
+arith_share_secret_key:
+  la       x13, d0_io
+  la       x14, d0
+  jal      x1, copy_share
+  la       x13, d1_io
+  la       x14, d1
+  jal      x1, copy_share
+
+  /* Load the key shares:
+     w20, w21 <= d0
+     w10, w11 <= d1. */
+  li x2, 20
+  la x3, d0
+  bn.lid x2++, 0(x3)
+  bn.lid x2++, 32(x3)
+  li x2, 10
+  la x3, d1
+  bn.lid x2++, 0(x3)
+  bn.lid x2++, 32(x3)
+
+  /* Remask the shares. */
+  bn.wsrr w0, URND
+  bn.wsrr w1, URND
+  bn.rshi w1, w31, w1 >> 128
+
+  bn.xor w20, w20, w0
+  bn.xor w21, w21, w1
+  bn.xor w31, w31, w31 /* dummy */
+  bn.xor w10, w10, w0
+  bn.xor w11, w11, w1
+
+  jal x1, p384_key_from_seed
+
+  la       x13, d0
+  la       x14, d0_io
+  jal      x1, copy_share
+  la       x13, d1
+  la       x14, d1_io
+  jal      x1, copy_share
 
   ecall

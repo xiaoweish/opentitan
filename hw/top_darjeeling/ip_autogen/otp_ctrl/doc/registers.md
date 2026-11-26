@@ -101,7 +101,7 @@
 | otp_ctrl.[`SECRET2_DIGEST_1`](#secret2_digest)                                 | 0x174    |        4 | Integrity digest for the SECRET2 partition.                                                                                                |
 | otp_ctrl.[`SECRET3_DIGEST_0`](#secret3_digest)                                 | 0x178    |        4 | Integrity digest for the SECRET3 partition.                                                                                                |
 | otp_ctrl.[`SECRET3_DIGEST_1`](#secret3_digest)                                 | 0x17c    |        4 | Integrity digest for the SECRET3 partition.                                                                                                |
-| otp_ctrl.[`SW_CFG_WINDOW`](#sw_cfg_window)                                     | 0x4000   |    16384 | Any read to this window directly maps to the corresponding offset in the creator and owner software                                        |
+| otp_ctrl.[`SW_CFG_WINDOW`](#sw_cfg_window)                                     | 0x4000   |    16384 | Any read to this window maps to the corresponding offset in an unbuffered partition.                                                       |
 
 ## INTR_STATE
 Interrupt State Register
@@ -160,23 +160,24 @@ Interrupt Test Register
 ## ALERT_TEST
 Alert Test Register
 - Offset: `0xc`
-- Reset default: `0x0`
-- Reset mask: `0x1f`
+- Reset default: `0x80000000`
+- Reset mask: `0x8000001f`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "fatal_macro_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_check_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_bus_integ_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_prim_otp_alert", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "recov_prim_otp_alert", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 27}], "config": {"lanes": 1, "fontsize": 10, "vspace": 230}}
+{"reg": [{"name": "fatal_macro_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_check_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_bus_integ_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_prim_otp_alert", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "recov_prim_otp_alert", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 26}, {"name": "regwen", "bits": 1, "attr": ["rw0c"], "rotate": -90}], "config": {"lanes": 1, "fontsize": 10, "vspace": 230}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name                  | Description                                      |
-|:------:|:------:|:-------:|:----------------------|:-------------------------------------------------|
-|  31:5  |        |         |                       | Reserved                                         |
-|   4    |   wo   |   0x0   | recov_prim_otp_alert  | Write 1 to trigger one alert event of this kind. |
-|   3    |   wo   |   0x0   | fatal_prim_otp_alert  | Write 1 to trigger one alert event of this kind. |
-|   2    |   wo   |   0x0   | fatal_bus_integ_error | Write 1 to trigger one alert event of this kind. |
-|   1    |   wo   |   0x0   | fatal_check_error     | Write 1 to trigger one alert event of this kind. |
-|   0    |   wo   |   0x0   | fatal_macro_error     | Write 1 to trigger one alert event of this kind. |
+|  Bits  |  Type  |  Reset  | Name                  | Description                                            |
+|:------:|:------:|:-------:|:----------------------|:-------------------------------------------------------|
+|   31   |  rw0c  |   0x1   | regwen                | Write 0 to disable alert testing until the next reset. |
+|  30:5  |        |         |                       | Reserved                                               |
+|   4    |   wo   |   0x0   | recov_prim_otp_alert  | Write 1 to trigger one alert event of this kind.       |
+|   3    |   wo   |   0x0   | fatal_prim_otp_alert  | Write 1 to trigger one alert event of this kind.       |
+|   2    |   wo   |   0x0   | fatal_bus_integ_error | Write 1 to trigger one alert event of this kind.       |
+|   1    |   wo   |   0x0   | fatal_check_error     | Write 1 to trigger one alert event of this kind.       |
+|   0    |   wo   |   0x0   | fatal_macro_error     | Write 1 to trigger one alert event of this kind.       |
 
 ## STATUS
 OTP status register.
@@ -1344,9 +1345,10 @@ After a reset, the digest then becomes visible in this CSR, and the correspondin
 |  31:0  |   ro   |   0x0   | SECRET3_DIGEST |               |
 
 ## SW_CFG_WINDOW
-Any read to this window directly maps to the corresponding offset in the creator and owner software
-config partitions, and triggers an OTP readout of the bytes requested. Note that the transaction
-will block until OTP readout has completed.
+Any read to this window maps to the corresponding offset in an unbuffered partition.
+It triggers an OTP readout of the bytes requested, and the transaction will block until the
+OTP readout has completed.
+Any other read returns a bus error without changing any status or error register.
 
 - Word Aligned Offset Range: `0x4000`to`0x7ffc`
 - Size (words): `4096`

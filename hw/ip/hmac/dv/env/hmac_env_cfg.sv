@@ -27,11 +27,13 @@ class hmac_env_cfg extends cip_base_env_cfg #(.RAL_T(hmac_reg_block));
 
   hmac_vif hmac_vif;
 
+  rand hmac_sideload_agent_cfg keymgr_sideload_agent_cfg;
+
   // Standard SV/UVM methods
   extern function new(string name="");
 
   // Class specific methods
-  extern function void initialize(bit [TL_AW-1:0] csr_base_addr = '1);
+  extern virtual function void initialize(bit inherit_ral_models = 1'b0);
 endclass : hmac_env_cfg
 
 
@@ -39,9 +41,9 @@ function hmac_env_cfg::new(string name="");
   super.new(name);
 endfunction : new
 
-function void hmac_env_cfg::initialize(bit [TL_AW-1:0] csr_base_addr = '1);
+function void hmac_env_cfg::initialize(bit inherit_ral_models = 1'b0);
   list_of_alerts = hmac_env_pkg::LIST_OF_ALERTS;
-  super.initialize(csr_base_addr);
+  super.initialize(inherit_ral_models);
   // set num_interrupts & num_alerts which will be used to create coverage and more
   num_interrupts = ral.intr_state.get_n_used_bits();
 
@@ -50,6 +52,10 @@ function void hmac_env_cfg::initialize(bit [TL_AW-1:0] csr_base_addr = '1);
 
   // Used to allow reset operations without waiting for CSR accesses to complete
   can_reset_with_csr_accesses = 1;
+
+  keymgr_sideload_agent_cfg = hmac_sideload_agent_cfg::type_id::create(
+                                "keymgr_sideload_agent_cfg");
+  keymgr_sideload_agent_cfg.start_default_seq = 0;
 
   void'($value$plusargs("is_nist_test=%b", is_nist_test));
 endfunction : initialize

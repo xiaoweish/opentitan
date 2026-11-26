@@ -24,8 +24,8 @@ The parameterization rules are explained in more detail in the architectural des
 
 Localparam     | Default (Max)         | This Core      | Description
 ---------------|-----------------------|----------------|---------------
-`NAlerts`      | 8 (248)               | 65    | Number of alert instances. Maximum number bounded by LFSR implementation that generates ping timing.
-`NLpg`         | 1                     | 24       | Number of unique low-power groups as determined by topgen.
+`NAlerts`      | 8 (248)               | 70    | Number of alert instances. Maximum number bounded by LFSR implementation that generates ping timing.
+`NLpg`         | 1                     | 28       | Number of unique low-power groups as determined by topgen.
 `LpgMap`       | {0}                   | see RTL        | Array mapping each alert to a unique low-power group as determined by topgen.
 `EscCntWidth`  | 32 (32)               | 32             | Width of the escalation counters in bit.
 `AccuCntWidth` | 16 (32)               | 16 | Width of the alert accumulation counters in bit.
@@ -92,12 +92,13 @@ The `crashdump_o` struct outputs a snapshot of CSRs and alert handler state bits
 ```systemverilog
   typedef struct packed {
     // alerts
-    logic    [NAlerts-1:0] alert_cause;     // alert cause bits
-    logic    [6:0]         loc_alert_cause; // local alert cause bits
+    logic    [NAlerts-1:0]           alert_cause;     // alert cause bits
+    logic    [6:0]                   loc_alert_cause; // local alert cause bits
     // class state
-    logic    [3:0][15:0]   class_accum_cnt; // current accumulator value
-    logic    [3:0][31:0]   class_esc_cnt;   // current escalation counter value
-    cstate_e [3:0]         class_esc_state; // current escalation protocol state
+    logic    [3:0][AccuCntWidth-1:0] class_accum_cnt; // current accumulator value, per class.
+    logic    [3:0][EscCntWidth-1:0]  class_esc_cnt;   // current escalation counter value, per class.
+    cstate_e [3:0]                   class_esc_state; // current escalation protocol state, per class,
+                                                      // where each `cstate_e` is 3 bits.
   } alert_crashdump_t;
 ```
 

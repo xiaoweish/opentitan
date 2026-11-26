@@ -52,9 +52,9 @@ module entropy_src_reg_top (
 
   // also check for spurious write enables
   logic reg_we_err;
-  logic [49:0] reg_we_check;
+  logic [50:0] reg_we_check;
   prim_reg_we_check #(
-    .OneHotWidth(50)
+    .OneHotWidth(51)
   ) u_prim_reg_we_check (
     .clk_i(clk_i),
     .rst_ni(rst_ni),
@@ -147,9 +147,8 @@ module entropy_src_reg_top (
   logic alert_test_we;
   logic alert_test_recov_alert_wd;
   logic alert_test_fatal_alert_wd;
-  logic me_regwen_we;
-  logic me_regwen_qs;
-  logic me_regwen_wd;
+  logic alert_test_regwen_qs;
+  logic alert_test_regwen_wd;
   logic sw_regupd_we;
   logic sw_regupd_qs;
   logic sw_regupd_wd;
@@ -177,6 +176,8 @@ module entropy_src_reg_top (
   logic [3:0] entropy_control_es_route_wd;
   logic [3:0] entropy_control_es_type_qs;
   logic [3:0] entropy_control_es_type_wd;
+  logic [3:0] entropy_control_esfinal_fifo_clear_while_disabled_qs;
+  logic [3:0] entropy_control_esfinal_fifo_clear_while_disabled_wd;
   logic entropy_data_re;
   logic [31:0] entropy_data_qs;
   logic health_test_windows_we;
@@ -203,6 +204,10 @@ module entropy_src_reg_top (
   logic adaptp_lo_threshold_we;
   logic [15:0] adaptp_lo_threshold_qs;
   logic [15:0] adaptp_lo_threshold_wd;
+  logic adaptps_threshold_re;
+  logic adaptps_threshold_we;
+  logic [15:0] adaptps_threshold_qs;
+  logic [15:0] adaptps_threshold_wd;
   logic bucket_threshold_re;
   logic bucket_threshold_we;
   logic [15:0] bucket_threshold_qs;
@@ -237,6 +242,8 @@ module entropy_src_reg_top (
   logic [31:0] adaptp_hi_total_fails_qs;
   logic adaptp_lo_total_fails_re;
   logic [31:0] adaptp_lo_total_fails_qs;
+  logic adaptps_total_fails_re;
+  logic [31:0] adaptps_total_fails_qs;
   logic bucket_total_fails_re;
   logic [31:0] bucket_total_fails_qs;
   logic markov_hi_total_fails_re;
@@ -256,12 +263,13 @@ module entropy_src_reg_top (
   logic [15:0] alert_summary_fail_counts_qs;
   logic alert_fail_counts_re;
   logic [3:0] alert_fail_counts_repcnt_fail_count_qs;
+  logic [3:0] alert_fail_counts_repcnts_fail_count_qs;
   logic [3:0] alert_fail_counts_adaptp_hi_fail_count_qs;
   logic [3:0] alert_fail_counts_adaptp_lo_fail_count_qs;
+  logic [3:0] alert_fail_counts_adaptps_fail_count_qs;
   logic [3:0] alert_fail_counts_bucket_fail_count_qs;
   logic [3:0] alert_fail_counts_markov_hi_fail_count_qs;
   logic [3:0] alert_fail_counts_markov_lo_fail_count_qs;
-  logic [3:0] alert_fail_counts_repcnts_fail_count_qs;
   logic extht_fail_counts_re;
   logic [3:0] extht_fail_counts_extht_hi_fail_count_qs;
   logic [3:0] extht_fail_counts_extht_lo_fail_count_qs;
@@ -331,6 +339,8 @@ module entropy_src_reg_top (
   logic recov_alert_sts_fips_flag_field_alert_wd;
   logic recov_alert_sts_rng_fips_field_alert_qs;
   logic recov_alert_sts_rng_fips_field_alert_wd;
+  logic recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_qs;
+  logic recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_wd;
   logic recov_alert_sts_postht_entropy_drop_alert_qs;
   logic recov_alert_sts_postht_entropy_drop_alert_wd;
   logic err_code_sfifo_esrng_err_qs;
@@ -361,6 +371,7 @@ module entropy_src_reg_top (
   ) u_intr_state_es_entropy_valid (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -388,6 +399,7 @@ module entropy_src_reg_top (
   ) u_intr_state_es_health_test_failed (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -415,6 +427,7 @@ module entropy_src_reg_top (
   ) u_intr_state_es_observe_fifo_ready (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -442,6 +455,7 @@ module entropy_src_reg_top (
   ) u_intr_state_es_fatal_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_state_we),
@@ -471,6 +485,7 @@ module entropy_src_reg_top (
   ) u_intr_enable_es_entropy_valid (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -498,6 +513,7 @@ module entropy_src_reg_top (
   ) u_intr_enable_es_health_test_failed (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -525,6 +541,7 @@ module entropy_src_reg_top (
   ) u_intr_enable_es_observe_fifo_ready (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -552,6 +569,7 @@ module entropy_src_reg_top (
   ) u_intr_enable_es_fatal_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (intr_enable_we),
@@ -642,14 +660,17 @@ module entropy_src_reg_top (
 
   // R[alert_test]: V(True)
   logic alert_test_qe;
-  logic [1:0] alert_test_flds_we;
+  logic [2:0] alert_test_flds_we;
   assign alert_test_qe = &alert_test_flds_we;
+  // Create REGWEN-gated WE signal
+  logic alert_test_gated_we;
+  assign alert_test_gated_we = alert_test_we && alert_test_regwen_qs;
   //   F[recov_alert]: 0:0
   prim_subreg_ext #(
     .DW    (1)
   ) u_alert_test_recov_alert (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_recov_alert_wd),
     .d      ('0),
     .qre    (),
@@ -665,7 +686,7 @@ module entropy_src_reg_top (
     .DW    (1)
   ) u_alert_test_fatal_alert (
     .re     (1'b0),
-    .we     (alert_test_we),
+    .we     (alert_test_gated_we),
     .wd     (alert_test_fatal_alert_wd),
     .d      ('0),
     .qre    (),
@@ -676,32 +697,32 @@ module entropy_src_reg_top (
   );
   assign reg2hw.alert_test.fatal_alert.qe = alert_test_qe;
 
-
-  // R[me_regwen]: V(False)
+  //   F[regwen]: 31:31
   prim_subreg #(
     .DW      (1),
     .SwAccess(prim_subreg_pkg::SwAccessW0C),
     .RESVAL  (1'h1),
     .Mubi    (1'b0)
-  ) u_me_regwen (
+  ) u_alert_test_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
-    .we     (me_regwen_we),
-    .wd     (me_regwen_wd),
+    .we     (alert_test_we),
+    .wd     (alert_test_regwen_wd),
 
     // from internal hardware
     .de     (1'b0),
     .d      ('0),
 
     // to internal hardware
-    .qe     (),
+    .qe     (alert_test_flds_we[2]),
     .q      (),
     .ds     (),
 
     // to register interface (read)
-    .qs     (me_regwen_qs)
+    .qs     (alert_test_regwen_qs)
   );
 
 
@@ -714,6 +735,7 @@ module entropy_src_reg_top (
   ) u_sw_regupd (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (sw_regupd_we),
@@ -742,6 +764,7 @@ module entropy_src_reg_top (
   ) u_regwen (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -762,9 +785,6 @@ module entropy_src_reg_top (
 
 
   // R[module_enable]: V(False)
-  // Create REGWEN-gated WE signal
-  logic module_enable_gated_we;
-  assign module_enable_gated_we = module_enable_we & me_regwen_qs;
   prim_subreg #(
     .DW      (4),
     .SwAccess(prim_subreg_pkg::SwAccessRW),
@@ -773,9 +793,10 @@ module entropy_src_reg_top (
   ) u_module_enable (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
-    .we     (module_enable_gated_we),
+    .we     (module_enable_we),
     .wd     (module_enable_wd),
 
     // from internal hardware
@@ -805,6 +826,7 @@ module entropy_src_reg_top (
   ) u_conf_fips_enable (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -832,6 +854,7 @@ module entropy_src_reg_top (
   ) u_conf_fips_flag (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -859,6 +882,7 @@ module entropy_src_reg_top (
   ) u_conf_rng_fips (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -886,6 +910,7 @@ module entropy_src_reg_top (
   ) u_conf_rng_bit_enable (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -913,6 +938,7 @@ module entropy_src_reg_top (
   ) u_conf_threshold_scope (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -940,6 +966,7 @@ module entropy_src_reg_top (
   ) u_conf_entropy_data_reg_enable (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -967,6 +994,7 @@ module entropy_src_reg_top (
   ) u_conf_rng_bit_sel (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (conf_gated_we),
@@ -999,6 +1027,7 @@ module entropy_src_reg_top (
   ) u_entropy_control_es_route (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (entropy_control_gated_we),
@@ -1026,6 +1055,7 @@ module entropy_src_reg_top (
   ) u_entropy_control_es_type (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (entropy_control_gated_we),
@@ -1042,6 +1072,34 @@ module entropy_src_reg_top (
 
     // to register interface (read)
     .qs     (entropy_control_es_type_qs)
+  );
+
+  //   F[esfinal_fifo_clear_while_disabled]: 11:8
+  prim_subreg #(
+    .DW      (4),
+    .SwAccess(prim_subreg_pkg::SwAccessRW),
+    .RESVAL  (4'h6),
+    .Mubi    (1'b1)
+  ) u_entropy_control_esfinal_fifo_clear_while_disabled (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
+
+    // from register interface
+    .we     (entropy_control_gated_we),
+    .wd     (entropy_control_esfinal_fifo_clear_while_disabled_wd),
+
+    // from internal hardware
+    .de     (1'b0),
+    .d      ('0),
+
+    // to internal hardware
+    .qe     (),
+    .q      (reg2hw.entropy_control.esfinal_fifo_clear_while_disabled.q),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (entropy_control_esfinal_fifo_clear_while_disabled_qs)
   );
 
 
@@ -1074,6 +1132,7 @@ module entropy_src_reg_top (
   ) u_health_test_windows_fips_window (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (health_test_windows_gated_we),
@@ -1101,6 +1160,7 @@ module entropy_src_reg_top (
   ) u_health_test_windows_bypass_window (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (health_test_windows_gated_we),
@@ -1129,6 +1189,7 @@ module entropy_src_reg_top (
   ) u_threshold_oneway (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (threshold_oneway_we),
@@ -1238,6 +1299,29 @@ module entropy_src_reg_top (
     .qs     (adaptp_lo_threshold_qs)
   );
   assign reg2hw.adaptp_lo_threshold.qe = adaptp_lo_threshold_qe;
+
+
+  // R[adaptps_threshold]: V(True)
+  logic adaptps_threshold_qe;
+  logic [0:0] adaptps_threshold_flds_we;
+  assign adaptps_threshold_qe = &adaptps_threshold_flds_we;
+  // Create REGWEN-gated WE signal
+  logic adaptps_threshold_gated_we;
+  assign adaptps_threshold_gated_we = adaptps_threshold_we & regwen_qs;
+  prim_subreg_ext #(
+    .DW    (16)
+  ) u_adaptps_threshold (
+    .re     (adaptps_threshold_re),
+    .we     (adaptps_threshold_gated_we),
+    .wd     (adaptps_threshold_wd),
+    .d      (hw2reg.adaptps_threshold.d),
+    .qre    (),
+    .qe     (adaptps_threshold_flds_we[0]),
+    .q      (reg2hw.adaptps_threshold.q),
+    .ds     (),
+    .qs     (adaptps_threshold_qs)
+  );
+  assign reg2hw.adaptps_threshold.qe = adaptps_threshold_qe;
 
 
   // R[bucket_threshold]: V(True)
@@ -1458,6 +1542,22 @@ module entropy_src_reg_top (
   );
 
 
+  // R[adaptps_total_fails]: V(True)
+  prim_subreg_ext #(
+    .DW    (32)
+  ) u_adaptps_total_fails (
+    .re     (adaptps_total_fails_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.adaptps_total_fails.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (adaptps_total_fails_qs)
+  );
+
+
   // R[bucket_total_fails]: V(True)
   prim_subreg_ext #(
     .DW    (32)
@@ -1551,6 +1651,7 @@ module entropy_src_reg_top (
   ) u_alert_threshold_alert_threshold (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (alert_threshold_gated_we),
@@ -1578,6 +1679,7 @@ module entropy_src_reg_top (
   ) u_alert_threshold_alert_threshold_inv (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (alert_threshold_gated_we),
@@ -1614,7 +1716,7 @@ module entropy_src_reg_top (
 
 
   // R[alert_fail_counts]: V(True)
-  //   F[repcnt_fail_count]: 7:4
+  //   F[repcnt_fail_count]: 3:0
   prim_subreg_ext #(
     .DW    (4)
   ) u_alert_fail_counts_repcnt_fail_count (
@@ -1627,6 +1729,21 @@ module entropy_src_reg_top (
     .q      (),
     .ds     (),
     .qs     (alert_fail_counts_repcnt_fail_count_qs)
+  );
+
+  //   F[repcnts_fail_count]: 7:4
+  prim_subreg_ext #(
+    .DW    (4)
+  ) u_alert_fail_counts_repcnts_fail_count (
+    .re     (alert_fail_counts_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.alert_fail_counts.repcnts_fail_count.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (alert_fail_counts_repcnts_fail_count_qs)
   );
 
   //   F[adaptp_hi_fail_count]: 11:8
@@ -1659,7 +1776,22 @@ module entropy_src_reg_top (
     .qs     (alert_fail_counts_adaptp_lo_fail_count_qs)
   );
 
-  //   F[bucket_fail_count]: 19:16
+  //   F[adaptps_fail_count]: 19:16
+  prim_subreg_ext #(
+    .DW    (4)
+  ) u_alert_fail_counts_adaptps_fail_count (
+    .re     (alert_fail_counts_re),
+    .we     (1'b0),
+    .wd     ('0),
+    .d      (hw2reg.alert_fail_counts.adaptps_fail_count.d),
+    .qre    (),
+    .qe     (),
+    .q      (),
+    .ds     (),
+    .qs     (alert_fail_counts_adaptps_fail_count_qs)
+  );
+
+  //   F[bucket_fail_count]: 23:20
   prim_subreg_ext #(
     .DW    (4)
   ) u_alert_fail_counts_bucket_fail_count (
@@ -1674,7 +1806,7 @@ module entropy_src_reg_top (
     .qs     (alert_fail_counts_bucket_fail_count_qs)
   );
 
-  //   F[markov_hi_fail_count]: 23:20
+  //   F[markov_hi_fail_count]: 27:24
   prim_subreg_ext #(
     .DW    (4)
   ) u_alert_fail_counts_markov_hi_fail_count (
@@ -1689,7 +1821,7 @@ module entropy_src_reg_top (
     .qs     (alert_fail_counts_markov_hi_fail_count_qs)
   );
 
-  //   F[markov_lo_fail_count]: 27:24
+  //   F[markov_lo_fail_count]: 31:28
   prim_subreg_ext #(
     .DW    (4)
   ) u_alert_fail_counts_markov_lo_fail_count (
@@ -1702,21 +1834,6 @@ module entropy_src_reg_top (
     .q      (),
     .ds     (),
     .qs     (alert_fail_counts_markov_lo_fail_count_qs)
-  );
-
-  //   F[repcnts_fail_count]: 31:28
-  prim_subreg_ext #(
-    .DW    (4)
-  ) u_alert_fail_counts_repcnts_fail_count (
-    .re     (alert_fail_counts_re),
-    .we     (1'b0),
-    .wd     ('0),
-    .d      (hw2reg.alert_fail_counts.repcnts_fail_count.d),
-    .qre    (),
-    .qe     (),
-    .q      (),
-    .ds     (),
-    .qs     (alert_fail_counts_repcnts_fail_count_qs)
   );
 
 
@@ -1765,6 +1882,7 @@ module entropy_src_reg_top (
   ) u_fw_ov_control_fw_ov_mode (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (fw_ov_control_gated_we),
@@ -1792,6 +1910,7 @@ module entropy_src_reg_top (
   ) u_fw_ov_control_fw_ov_entropy_insert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (fw_ov_control_gated_we),
@@ -1820,6 +1939,7 @@ module entropy_src_reg_top (
   ) u_fw_ov_sha3_start (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (fw_ov_sha3_start_we),
@@ -1864,6 +1984,7 @@ module entropy_src_reg_top (
   ) u_fw_ov_rd_fifo_overflow (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -1931,6 +2052,7 @@ module entropy_src_reg_top (
   ) u_observe_fifo_thresh (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (observe_fifo_thresh_gated_we),
@@ -2098,6 +2220,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_fips_enable_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2125,6 +2248,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_entropy_data_reg_en_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2152,6 +2276,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_module_enable_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2179,6 +2304,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_threshold_scope_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2206,6 +2332,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_threshold_oneway_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2233,6 +2360,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_rng_bit_enable_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2260,6 +2388,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_fw_ov_sha3_start_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2287,6 +2416,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_fw_ov_mode_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2314,6 +2444,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_fw_ov_entropy_insert_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2341,6 +2472,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_route_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2368,6 +2500,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_type_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2395,6 +2528,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_main_sm_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2422,6 +2556,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_bus_cmp_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2449,6 +2584,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_thresh_cfg_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2476,6 +2612,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_fw_ov_wr_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2503,6 +2640,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_es_fw_ov_disable_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2530,6 +2668,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_fips_flag_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2557,6 +2696,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_rng_fips_field_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2575,6 +2715,34 @@ module entropy_src_reg_top (
     .qs     (recov_alert_sts_rng_fips_field_alert_qs)
   );
 
+  //   F[esfinal_fifo_clear_while_disabled_field_alert]: 19:19
+  prim_subreg #(
+    .DW      (1),
+    .SwAccess(prim_subreg_pkg::SwAccessW0C),
+    .RESVAL  (1'h0),
+    .Mubi    (1'b0)
+  ) u_recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert (
+    .clk_i   (clk_i),
+    .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
+
+    // from register interface
+    .we     (recov_alert_sts_we),
+    .wd     (recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_wd),
+
+    // from internal hardware
+    .de     (hw2reg.recov_alert_sts.esfinal_fifo_clear_while_disabled_field_alert.de),
+    .d      (hw2reg.recov_alert_sts.esfinal_fifo_clear_while_disabled_field_alert.d),
+
+    // to internal hardware
+    .qe     (),
+    .q      (),
+    .ds     (),
+
+    // to register interface (read)
+    .qs     (recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_qs)
+  );
+
   //   F[postht_entropy_drop_alert]: 31:31
   prim_subreg #(
     .DW      (1),
@@ -2584,6 +2752,7 @@ module entropy_src_reg_top (
   ) u_recov_alert_sts_postht_entropy_drop_alert (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (recov_alert_sts_we),
@@ -2613,6 +2782,7 @@ module entropy_src_reg_top (
   ) u_err_code_sfifo_esrng_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2640,6 +2810,7 @@ module entropy_src_reg_top (
   ) u_err_code_sfifo_distr_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2667,6 +2838,7 @@ module entropy_src_reg_top (
   ) u_err_code_sfifo_observe_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2694,6 +2866,7 @@ module entropy_src_reg_top (
   ) u_err_code_sfifo_esfinal_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2721,6 +2894,7 @@ module entropy_src_reg_top (
   ) u_err_code_es_ack_sm_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2748,6 +2922,7 @@ module entropy_src_reg_top (
   ) u_err_code_es_main_sm_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2775,6 +2950,7 @@ module entropy_src_reg_top (
   ) u_err_code_es_cntr_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2802,6 +2978,7 @@ module entropy_src_reg_top (
   ) u_err_code_sha3_state_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2829,6 +3006,7 @@ module entropy_src_reg_top (
   ) u_err_code_sha3_rst_storage_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2856,6 +3034,7 @@ module entropy_src_reg_top (
   ) u_err_code_fifo_write_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2883,6 +3062,7 @@ module entropy_src_reg_top (
   ) u_err_code_fifo_read_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2910,6 +3090,7 @@ module entropy_src_reg_top (
   ) u_err_code_fifo_state_err (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2949,6 +3130,7 @@ module entropy_src_reg_top (
   ) u_err_code_test (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (err_code_test_we),
@@ -2978,6 +3160,7 @@ module entropy_src_reg_top (
   ) u_main_sm_state (
     .clk_i   (clk_i),
     .rst_ni  (rst_ni),
+    .reinit_i(1'b0),
 
     // from register interface
     .we     (1'b0),
@@ -2998,25 +3181,25 @@ module entropy_src_reg_top (
 
 
 
-  logic [49:0] addr_hit;
+  logic [50:0] addr_hit;
   always_comb begin
     addr_hit[ 0] = (reg_addr == ENTROPY_SRC_INTR_STATE_OFFSET);
     addr_hit[ 1] = (reg_addr == ENTROPY_SRC_INTR_ENABLE_OFFSET);
     addr_hit[ 2] = (reg_addr == ENTROPY_SRC_INTR_TEST_OFFSET);
     addr_hit[ 3] = (reg_addr == ENTROPY_SRC_ALERT_TEST_OFFSET);
-    addr_hit[ 4] = (reg_addr == ENTROPY_SRC_ME_REGWEN_OFFSET);
-    addr_hit[ 5] = (reg_addr == ENTROPY_SRC_SW_REGUPD_OFFSET);
-    addr_hit[ 6] = (reg_addr == ENTROPY_SRC_REGWEN_OFFSET);
-    addr_hit[ 7] = (reg_addr == ENTROPY_SRC_MODULE_ENABLE_OFFSET);
-    addr_hit[ 8] = (reg_addr == ENTROPY_SRC_CONF_OFFSET);
-    addr_hit[ 9] = (reg_addr == ENTROPY_SRC_ENTROPY_CONTROL_OFFSET);
-    addr_hit[10] = (reg_addr == ENTROPY_SRC_ENTROPY_DATA_OFFSET);
-    addr_hit[11] = (reg_addr == ENTROPY_SRC_HEALTH_TEST_WINDOWS_OFFSET);
-    addr_hit[12] = (reg_addr == ENTROPY_SRC_THRESHOLD_ONEWAY_OFFSET);
-    addr_hit[13] = (reg_addr == ENTROPY_SRC_REPCNT_THRESHOLD_OFFSET);
-    addr_hit[14] = (reg_addr == ENTROPY_SRC_REPCNTS_THRESHOLD_OFFSET);
-    addr_hit[15] = (reg_addr == ENTROPY_SRC_ADAPTP_HI_THRESHOLD_OFFSET);
-    addr_hit[16] = (reg_addr == ENTROPY_SRC_ADAPTP_LO_THRESHOLD_OFFSET);
+    addr_hit[ 4] = (reg_addr == ENTROPY_SRC_SW_REGUPD_OFFSET);
+    addr_hit[ 5] = (reg_addr == ENTROPY_SRC_REGWEN_OFFSET);
+    addr_hit[ 6] = (reg_addr == ENTROPY_SRC_MODULE_ENABLE_OFFSET);
+    addr_hit[ 7] = (reg_addr == ENTROPY_SRC_CONF_OFFSET);
+    addr_hit[ 8] = (reg_addr == ENTROPY_SRC_ENTROPY_CONTROL_OFFSET);
+    addr_hit[ 9] = (reg_addr == ENTROPY_SRC_ENTROPY_DATA_OFFSET);
+    addr_hit[10] = (reg_addr == ENTROPY_SRC_HEALTH_TEST_WINDOWS_OFFSET);
+    addr_hit[11] = (reg_addr == ENTROPY_SRC_THRESHOLD_ONEWAY_OFFSET);
+    addr_hit[12] = (reg_addr == ENTROPY_SRC_REPCNT_THRESHOLD_OFFSET);
+    addr_hit[13] = (reg_addr == ENTROPY_SRC_REPCNTS_THRESHOLD_OFFSET);
+    addr_hit[14] = (reg_addr == ENTROPY_SRC_ADAPTP_HI_THRESHOLD_OFFSET);
+    addr_hit[15] = (reg_addr == ENTROPY_SRC_ADAPTP_LO_THRESHOLD_OFFSET);
+    addr_hit[16] = (reg_addr == ENTROPY_SRC_ADAPTPS_THRESHOLD_OFFSET);
     addr_hit[17] = (reg_addr == ENTROPY_SRC_BUCKET_THRESHOLD_OFFSET);
     addr_hit[18] = (reg_addr == ENTROPY_SRC_MARKOV_HI_THRESHOLD_OFFSET);
     addr_hit[19] = (reg_addr == ENTROPY_SRC_MARKOV_LO_THRESHOLD_OFFSET);
@@ -3028,28 +3211,29 @@ module entropy_src_reg_top (
     addr_hit[25] = (reg_addr == ENTROPY_SRC_REPCNTS_TOTAL_FAILS_OFFSET);
     addr_hit[26] = (reg_addr == ENTROPY_SRC_ADAPTP_HI_TOTAL_FAILS_OFFSET);
     addr_hit[27] = (reg_addr == ENTROPY_SRC_ADAPTP_LO_TOTAL_FAILS_OFFSET);
-    addr_hit[28] = (reg_addr == ENTROPY_SRC_BUCKET_TOTAL_FAILS_OFFSET);
-    addr_hit[29] = (reg_addr == ENTROPY_SRC_MARKOV_HI_TOTAL_FAILS_OFFSET);
-    addr_hit[30] = (reg_addr == ENTROPY_SRC_MARKOV_LO_TOTAL_FAILS_OFFSET);
-    addr_hit[31] = (reg_addr == ENTROPY_SRC_EXTHT_HI_TOTAL_FAILS_OFFSET);
-    addr_hit[32] = (reg_addr == ENTROPY_SRC_EXTHT_LO_TOTAL_FAILS_OFFSET);
-    addr_hit[33] = (reg_addr == ENTROPY_SRC_ALERT_THRESHOLD_OFFSET);
-    addr_hit[34] = (reg_addr == ENTROPY_SRC_ALERT_SUMMARY_FAIL_COUNTS_OFFSET);
-    addr_hit[35] = (reg_addr == ENTROPY_SRC_ALERT_FAIL_COUNTS_OFFSET);
-    addr_hit[36] = (reg_addr == ENTROPY_SRC_EXTHT_FAIL_COUNTS_OFFSET);
-    addr_hit[37] = (reg_addr == ENTROPY_SRC_FW_OV_CONTROL_OFFSET);
-    addr_hit[38] = (reg_addr == ENTROPY_SRC_FW_OV_SHA3_START_OFFSET);
-    addr_hit[39] = (reg_addr == ENTROPY_SRC_FW_OV_WR_FIFO_FULL_OFFSET);
-    addr_hit[40] = (reg_addr == ENTROPY_SRC_FW_OV_RD_FIFO_OVERFLOW_OFFSET);
-    addr_hit[41] = (reg_addr == ENTROPY_SRC_FW_OV_RD_DATA_OFFSET);
-    addr_hit[42] = (reg_addr == ENTROPY_SRC_FW_OV_WR_DATA_OFFSET);
-    addr_hit[43] = (reg_addr == ENTROPY_SRC_OBSERVE_FIFO_THRESH_OFFSET);
-    addr_hit[44] = (reg_addr == ENTROPY_SRC_OBSERVE_FIFO_DEPTH_OFFSET);
-    addr_hit[45] = (reg_addr == ENTROPY_SRC_DEBUG_STATUS_OFFSET);
-    addr_hit[46] = (reg_addr == ENTROPY_SRC_RECOV_ALERT_STS_OFFSET);
-    addr_hit[47] = (reg_addr == ENTROPY_SRC_ERR_CODE_OFFSET);
-    addr_hit[48] = (reg_addr == ENTROPY_SRC_ERR_CODE_TEST_OFFSET);
-    addr_hit[49] = (reg_addr == ENTROPY_SRC_MAIN_SM_STATE_OFFSET);
+    addr_hit[28] = (reg_addr == ENTROPY_SRC_ADAPTPS_TOTAL_FAILS_OFFSET);
+    addr_hit[29] = (reg_addr == ENTROPY_SRC_BUCKET_TOTAL_FAILS_OFFSET);
+    addr_hit[30] = (reg_addr == ENTROPY_SRC_MARKOV_HI_TOTAL_FAILS_OFFSET);
+    addr_hit[31] = (reg_addr == ENTROPY_SRC_MARKOV_LO_TOTAL_FAILS_OFFSET);
+    addr_hit[32] = (reg_addr == ENTROPY_SRC_EXTHT_HI_TOTAL_FAILS_OFFSET);
+    addr_hit[33] = (reg_addr == ENTROPY_SRC_EXTHT_LO_TOTAL_FAILS_OFFSET);
+    addr_hit[34] = (reg_addr == ENTROPY_SRC_ALERT_THRESHOLD_OFFSET);
+    addr_hit[35] = (reg_addr == ENTROPY_SRC_ALERT_SUMMARY_FAIL_COUNTS_OFFSET);
+    addr_hit[36] = (reg_addr == ENTROPY_SRC_ALERT_FAIL_COUNTS_OFFSET);
+    addr_hit[37] = (reg_addr == ENTROPY_SRC_EXTHT_FAIL_COUNTS_OFFSET);
+    addr_hit[38] = (reg_addr == ENTROPY_SRC_FW_OV_CONTROL_OFFSET);
+    addr_hit[39] = (reg_addr == ENTROPY_SRC_FW_OV_SHA3_START_OFFSET);
+    addr_hit[40] = (reg_addr == ENTROPY_SRC_FW_OV_WR_FIFO_FULL_OFFSET);
+    addr_hit[41] = (reg_addr == ENTROPY_SRC_FW_OV_RD_FIFO_OVERFLOW_OFFSET);
+    addr_hit[42] = (reg_addr == ENTROPY_SRC_FW_OV_RD_DATA_OFFSET);
+    addr_hit[43] = (reg_addr == ENTROPY_SRC_FW_OV_WR_DATA_OFFSET);
+    addr_hit[44] = (reg_addr == ENTROPY_SRC_OBSERVE_FIFO_THRESH_OFFSET);
+    addr_hit[45] = (reg_addr == ENTROPY_SRC_OBSERVE_FIFO_DEPTH_OFFSET);
+    addr_hit[46] = (reg_addr == ENTROPY_SRC_DEBUG_STATUS_OFFSET);
+    addr_hit[47] = (reg_addr == ENTROPY_SRC_RECOV_ALERT_STS_OFFSET);
+    addr_hit[48] = (reg_addr == ENTROPY_SRC_ERR_CODE_OFFSET);
+    addr_hit[49] = (reg_addr == ENTROPY_SRC_ERR_CODE_TEST_OFFSET);
+    addr_hit[50] = (reg_addr == ENTROPY_SRC_MAIN_SM_STATE_OFFSET);
   end
 
   assign addrmiss = (reg_re || reg_we) ? ~|addr_hit : 1'b0 ;
@@ -3106,7 +3290,8 @@ module entropy_src_reg_top (
                (addr_hit[46] & (|(ENTROPY_SRC_PERMIT[46] & ~reg_be))) |
                (addr_hit[47] & (|(ENTROPY_SRC_PERMIT[47] & ~reg_be))) |
                (addr_hit[48] & (|(ENTROPY_SRC_PERMIT[48] & ~reg_be))) |
-               (addr_hit[49] & (|(ENTROPY_SRC_PERMIT[49] & ~reg_be)))));
+               (addr_hit[49] & (|(ENTROPY_SRC_PERMIT[49] & ~reg_be))) |
+               (addr_hit[50] & (|(ENTROPY_SRC_PERMIT[50] & ~reg_be)))));
   end
 
   // Generate write-enables
@@ -3142,16 +3327,15 @@ module entropy_src_reg_top (
   assign alert_test_recov_alert_wd = reg_wdata[0];
 
   assign alert_test_fatal_alert_wd = reg_wdata[1];
-  assign me_regwen_we = addr_hit[4] & reg_we & !reg_error;
 
-  assign me_regwen_wd = reg_wdata[0];
-  assign sw_regupd_we = addr_hit[5] & reg_we & !reg_error;
+  assign alert_test_regwen_wd = reg_wdata[31];
+  assign sw_regupd_we = addr_hit[4] & reg_we & !reg_error;
 
   assign sw_regupd_wd = reg_wdata[0];
-  assign module_enable_we = addr_hit[7] & reg_we & !reg_error;
+  assign module_enable_we = addr_hit[6] & reg_we & !reg_error;
 
   assign module_enable_wd = reg_wdata[3:0];
-  assign conf_we = addr_hit[8] & reg_we & !reg_error;
+  assign conf_we = addr_hit[7] & reg_we & !reg_error;
 
   assign conf_fips_enable_wd = reg_wdata[3:0];
 
@@ -3166,36 +3350,42 @@ module entropy_src_reg_top (
   assign conf_entropy_data_reg_enable_wd = reg_wdata[23:20];
 
   assign conf_rng_bit_sel_wd = reg_wdata[31:24];
-  assign entropy_control_we = addr_hit[9] & reg_we & !reg_error;
+  assign entropy_control_we = addr_hit[8] & reg_we & !reg_error;
 
   assign entropy_control_es_route_wd = reg_wdata[3:0];
 
   assign entropy_control_es_type_wd = reg_wdata[7:4];
-  assign entropy_data_re = addr_hit[10] & reg_re & !reg_error;
-  assign health_test_windows_we = addr_hit[11] & reg_we & !reg_error;
+
+  assign entropy_control_esfinal_fifo_clear_while_disabled_wd = reg_wdata[11:8];
+  assign entropy_data_re = addr_hit[9] & reg_re & !reg_error;
+  assign health_test_windows_we = addr_hit[10] & reg_we & !reg_error;
 
   assign health_test_windows_fips_window_wd = reg_wdata[15:0];
 
   assign health_test_windows_bypass_window_wd = reg_wdata[31:16];
-  assign threshold_oneway_we = addr_hit[12] & reg_we & !reg_error;
+  assign threshold_oneway_we = addr_hit[11] & reg_we & !reg_error;
 
   assign threshold_oneway_wd = reg_wdata[3:0];
-  assign repcnt_threshold_re = addr_hit[13] & reg_re & !reg_error;
-  assign repcnt_threshold_we = addr_hit[13] & reg_we & !reg_error;
+  assign repcnt_threshold_re = addr_hit[12] & reg_re & !reg_error;
+  assign repcnt_threshold_we = addr_hit[12] & reg_we & !reg_error;
 
   assign repcnt_threshold_wd = reg_wdata[15:0];
-  assign repcnts_threshold_re = addr_hit[14] & reg_re & !reg_error;
-  assign repcnts_threshold_we = addr_hit[14] & reg_we & !reg_error;
+  assign repcnts_threshold_re = addr_hit[13] & reg_re & !reg_error;
+  assign repcnts_threshold_we = addr_hit[13] & reg_we & !reg_error;
 
   assign repcnts_threshold_wd = reg_wdata[15:0];
-  assign adaptp_hi_threshold_re = addr_hit[15] & reg_re & !reg_error;
-  assign adaptp_hi_threshold_we = addr_hit[15] & reg_we & !reg_error;
+  assign adaptp_hi_threshold_re = addr_hit[14] & reg_re & !reg_error;
+  assign adaptp_hi_threshold_we = addr_hit[14] & reg_we & !reg_error;
 
   assign adaptp_hi_threshold_wd = reg_wdata[15:0];
-  assign adaptp_lo_threshold_re = addr_hit[16] & reg_re & !reg_error;
-  assign adaptp_lo_threshold_we = addr_hit[16] & reg_we & !reg_error;
+  assign adaptp_lo_threshold_re = addr_hit[15] & reg_re & !reg_error;
+  assign adaptp_lo_threshold_we = addr_hit[15] & reg_we & !reg_error;
 
   assign adaptp_lo_threshold_wd = reg_wdata[15:0];
+  assign adaptps_threshold_re = addr_hit[16] & reg_re & !reg_error;
+  assign adaptps_threshold_we = addr_hit[16] & reg_we & !reg_error;
+
+  assign adaptps_threshold_wd = reg_wdata[15:0];
   assign bucket_threshold_re = addr_hit[17] & reg_re & !reg_error;
   assign bucket_threshold_we = addr_hit[17] & reg_we & !reg_error;
 
@@ -3225,38 +3415,39 @@ module entropy_src_reg_top (
   assign repcnts_total_fails_re = addr_hit[25] & reg_re & !reg_error;
   assign adaptp_hi_total_fails_re = addr_hit[26] & reg_re & !reg_error;
   assign adaptp_lo_total_fails_re = addr_hit[27] & reg_re & !reg_error;
-  assign bucket_total_fails_re = addr_hit[28] & reg_re & !reg_error;
-  assign markov_hi_total_fails_re = addr_hit[29] & reg_re & !reg_error;
-  assign markov_lo_total_fails_re = addr_hit[30] & reg_re & !reg_error;
-  assign extht_hi_total_fails_re = addr_hit[31] & reg_re & !reg_error;
-  assign extht_lo_total_fails_re = addr_hit[32] & reg_re & !reg_error;
-  assign alert_threshold_we = addr_hit[33] & reg_we & !reg_error;
+  assign adaptps_total_fails_re = addr_hit[28] & reg_re & !reg_error;
+  assign bucket_total_fails_re = addr_hit[29] & reg_re & !reg_error;
+  assign markov_hi_total_fails_re = addr_hit[30] & reg_re & !reg_error;
+  assign markov_lo_total_fails_re = addr_hit[31] & reg_re & !reg_error;
+  assign extht_hi_total_fails_re = addr_hit[32] & reg_re & !reg_error;
+  assign extht_lo_total_fails_re = addr_hit[33] & reg_re & !reg_error;
+  assign alert_threshold_we = addr_hit[34] & reg_we & !reg_error;
 
   assign alert_threshold_alert_threshold_wd = reg_wdata[15:0];
 
   assign alert_threshold_alert_threshold_inv_wd = reg_wdata[31:16];
-  assign alert_summary_fail_counts_re = addr_hit[34] & reg_re & !reg_error;
-  assign alert_fail_counts_re = addr_hit[35] & reg_re & !reg_error;
-  assign extht_fail_counts_re = addr_hit[36] & reg_re & !reg_error;
-  assign fw_ov_control_we = addr_hit[37] & reg_we & !reg_error;
+  assign alert_summary_fail_counts_re = addr_hit[35] & reg_re & !reg_error;
+  assign alert_fail_counts_re = addr_hit[36] & reg_re & !reg_error;
+  assign extht_fail_counts_re = addr_hit[37] & reg_re & !reg_error;
+  assign fw_ov_control_we = addr_hit[38] & reg_we & !reg_error;
 
   assign fw_ov_control_fw_ov_mode_wd = reg_wdata[3:0];
 
   assign fw_ov_control_fw_ov_entropy_insert_wd = reg_wdata[7:4];
-  assign fw_ov_sha3_start_we = addr_hit[38] & reg_we & !reg_error;
+  assign fw_ov_sha3_start_we = addr_hit[39] & reg_we & !reg_error;
 
   assign fw_ov_sha3_start_wd = reg_wdata[3:0];
-  assign fw_ov_wr_fifo_full_re = addr_hit[39] & reg_re & !reg_error;
-  assign fw_ov_rd_data_re = addr_hit[41] & reg_re & !reg_error;
-  assign fw_ov_wr_data_we = addr_hit[42] & reg_we & !reg_error;
+  assign fw_ov_wr_fifo_full_re = addr_hit[40] & reg_re & !reg_error;
+  assign fw_ov_rd_data_re = addr_hit[42] & reg_re & !reg_error;
+  assign fw_ov_wr_data_we = addr_hit[43] & reg_we & !reg_error;
 
   assign fw_ov_wr_data_wd = reg_wdata[31:0];
-  assign observe_fifo_thresh_we = addr_hit[43] & reg_we & !reg_error;
+  assign observe_fifo_thresh_we = addr_hit[44] & reg_we & !reg_error;
 
   assign observe_fifo_thresh_wd = reg_wdata[5:0];
-  assign observe_fifo_depth_re = addr_hit[44] & reg_re & !reg_error;
-  assign debug_status_re = addr_hit[45] & reg_re & !reg_error;
-  assign recov_alert_sts_we = addr_hit[46] & reg_we & !reg_error;
+  assign observe_fifo_depth_re = addr_hit[45] & reg_re & !reg_error;
+  assign debug_status_re = addr_hit[46] & reg_re & !reg_error;
+  assign recov_alert_sts_we = addr_hit[47] & reg_we & !reg_error;
 
   assign recov_alert_sts_fips_enable_field_alert_wd = reg_wdata[0];
 
@@ -3294,8 +3485,10 @@ module entropy_src_reg_top (
 
   assign recov_alert_sts_rng_fips_field_alert_wd = reg_wdata[18];
 
+  assign recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_wd = reg_wdata[19];
+
   assign recov_alert_sts_postht_entropy_drop_alert_wd = reg_wdata[31];
-  assign err_code_test_we = addr_hit[48] & reg_we & !reg_error;
+  assign err_code_test_we = addr_hit[49] & reg_we & !reg_error;
 
   assign err_code_test_wd = reg_wdata[4:0];
 
@@ -3305,19 +3498,19 @@ module entropy_src_reg_top (
     reg_we_check[1] = intr_enable_we;
     reg_we_check[2] = intr_test_we;
     reg_we_check[3] = alert_test_we;
-    reg_we_check[4] = me_regwen_we;
-    reg_we_check[5] = sw_regupd_we;
-    reg_we_check[6] = 1'b0;
-    reg_we_check[7] = module_enable_gated_we;
-    reg_we_check[8] = conf_gated_we;
-    reg_we_check[9] = entropy_control_gated_we;
-    reg_we_check[10] = 1'b0;
-    reg_we_check[11] = health_test_windows_gated_we;
-    reg_we_check[12] = threshold_oneway_we;
-    reg_we_check[13] = repcnt_threshold_gated_we;
-    reg_we_check[14] = repcnts_threshold_gated_we;
-    reg_we_check[15] = adaptp_hi_threshold_gated_we;
-    reg_we_check[16] = adaptp_lo_threshold_gated_we;
+    reg_we_check[4] = sw_regupd_we;
+    reg_we_check[5] = 1'b0;
+    reg_we_check[6] = module_enable_we;
+    reg_we_check[7] = conf_gated_we;
+    reg_we_check[8] = entropy_control_gated_we;
+    reg_we_check[9] = 1'b0;
+    reg_we_check[10] = health_test_windows_gated_we;
+    reg_we_check[11] = threshold_oneway_we;
+    reg_we_check[12] = repcnt_threshold_gated_we;
+    reg_we_check[13] = repcnts_threshold_gated_we;
+    reg_we_check[14] = adaptp_hi_threshold_gated_we;
+    reg_we_check[15] = adaptp_lo_threshold_gated_we;
+    reg_we_check[16] = adaptps_threshold_gated_we;
     reg_we_check[17] = bucket_threshold_gated_we;
     reg_we_check[18] = markov_hi_threshold_gated_we;
     reg_we_check[19] = markov_lo_threshold_gated_we;
@@ -3334,23 +3527,24 @@ module entropy_src_reg_top (
     reg_we_check[30] = 1'b0;
     reg_we_check[31] = 1'b0;
     reg_we_check[32] = 1'b0;
-    reg_we_check[33] = alert_threshold_gated_we;
-    reg_we_check[34] = 1'b0;
+    reg_we_check[33] = 1'b0;
+    reg_we_check[34] = alert_threshold_gated_we;
     reg_we_check[35] = 1'b0;
     reg_we_check[36] = 1'b0;
-    reg_we_check[37] = fw_ov_control_gated_we;
-    reg_we_check[38] = fw_ov_sha3_start_we;
-    reg_we_check[39] = 1'b0;
+    reg_we_check[37] = 1'b0;
+    reg_we_check[38] = fw_ov_control_gated_we;
+    reg_we_check[39] = fw_ov_sha3_start_we;
     reg_we_check[40] = 1'b0;
     reg_we_check[41] = 1'b0;
-    reg_we_check[42] = fw_ov_wr_data_we;
-    reg_we_check[43] = observe_fifo_thresh_gated_we;
-    reg_we_check[44] = 1'b0;
+    reg_we_check[42] = 1'b0;
+    reg_we_check[43] = fw_ov_wr_data_we;
+    reg_we_check[44] = observe_fifo_thresh_gated_we;
     reg_we_check[45] = 1'b0;
-    reg_we_check[46] = recov_alert_sts_we;
-    reg_we_check[47] = 1'b0;
-    reg_we_check[48] = err_code_test_we;
-    reg_we_check[49] = 1'b0;
+    reg_we_check[46] = 1'b0;
+    reg_we_check[47] = recov_alert_sts_we;
+    reg_we_check[48] = 1'b0;
+    reg_we_check[49] = err_code_test_we;
+    reg_we_check[50] = 1'b0;
   end
 
   // Read data return
@@ -3381,25 +3575,22 @@ module entropy_src_reg_top (
       addr_hit[3]: begin
         reg_rdata_next[0] = '0;
         reg_rdata_next[1] = '0;
+        reg_rdata_next[31] = alert_test_regwen_qs;
       end
 
       addr_hit[4]: begin
-        reg_rdata_next[0] = me_regwen_qs;
-      end
-
-      addr_hit[5]: begin
         reg_rdata_next[0] = sw_regupd_qs;
       end
 
-      addr_hit[6]: begin
+      addr_hit[5]: begin
         reg_rdata_next[0] = regwen_qs;
       end
 
-      addr_hit[7]: begin
+      addr_hit[6]: begin
         reg_rdata_next[3:0] = module_enable_qs;
       end
 
-      addr_hit[8]: begin
+      addr_hit[7]: begin
         reg_rdata_next[3:0] = conf_fips_enable_qs;
         reg_rdata_next[7:4] = conf_fips_flag_qs;
         reg_rdata_next[11:8] = conf_rng_fips_qs;
@@ -3409,38 +3600,43 @@ module entropy_src_reg_top (
         reg_rdata_next[31:24] = conf_rng_bit_sel_qs;
       end
 
-      addr_hit[9]: begin
+      addr_hit[8]: begin
         reg_rdata_next[3:0] = entropy_control_es_route_qs;
         reg_rdata_next[7:4] = entropy_control_es_type_qs;
+        reg_rdata_next[11:8] = entropy_control_esfinal_fifo_clear_while_disabled_qs;
       end
 
-      addr_hit[10]: begin
+      addr_hit[9]: begin
         reg_rdata_next[31:0] = entropy_data_qs;
       end
 
-      addr_hit[11]: begin
+      addr_hit[10]: begin
         reg_rdata_next[15:0] = health_test_windows_fips_window_qs;
         reg_rdata_next[31:16] = health_test_windows_bypass_window_qs;
       end
 
-      addr_hit[12]: begin
+      addr_hit[11]: begin
         reg_rdata_next[3:0] = threshold_oneway_qs;
       end
 
-      addr_hit[13]: begin
+      addr_hit[12]: begin
         reg_rdata_next[15:0] = repcnt_threshold_qs;
       end
 
-      addr_hit[14]: begin
+      addr_hit[13]: begin
         reg_rdata_next[15:0] = repcnts_threshold_qs;
       end
 
-      addr_hit[15]: begin
+      addr_hit[14]: begin
         reg_rdata_next[15:0] = adaptp_hi_threshold_qs;
       end
 
-      addr_hit[16]: begin
+      addr_hit[15]: begin
         reg_rdata_next[15:0] = adaptp_lo_threshold_qs;
+      end
+
+      addr_hit[16]: begin
+        reg_rdata_next[15:0] = adaptps_threshold_qs;
       end
 
       addr_hit[17]: begin
@@ -3488,83 +3684,88 @@ module entropy_src_reg_top (
       end
 
       addr_hit[28]: begin
-        reg_rdata_next[31:0] = bucket_total_fails_qs;
+        reg_rdata_next[31:0] = adaptps_total_fails_qs;
       end
 
       addr_hit[29]: begin
-        reg_rdata_next[31:0] = markov_hi_total_fails_qs;
+        reg_rdata_next[31:0] = bucket_total_fails_qs;
       end
 
       addr_hit[30]: begin
-        reg_rdata_next[31:0] = markov_lo_total_fails_qs;
+        reg_rdata_next[31:0] = markov_hi_total_fails_qs;
       end
 
       addr_hit[31]: begin
-        reg_rdata_next[31:0] = extht_hi_total_fails_qs;
+        reg_rdata_next[31:0] = markov_lo_total_fails_qs;
       end
 
       addr_hit[32]: begin
-        reg_rdata_next[31:0] = extht_lo_total_fails_qs;
+        reg_rdata_next[31:0] = extht_hi_total_fails_qs;
       end
 
       addr_hit[33]: begin
+        reg_rdata_next[31:0] = extht_lo_total_fails_qs;
+      end
+
+      addr_hit[34]: begin
         reg_rdata_next[15:0] = alert_threshold_alert_threshold_qs;
         reg_rdata_next[31:16] = alert_threshold_alert_threshold_inv_qs;
       end
 
-      addr_hit[34]: begin
+      addr_hit[35]: begin
         reg_rdata_next[15:0] = alert_summary_fail_counts_qs;
       end
 
-      addr_hit[35]: begin
-        reg_rdata_next[7:4] = alert_fail_counts_repcnt_fail_count_qs;
+      addr_hit[36]: begin
+        reg_rdata_next[3:0] = alert_fail_counts_repcnt_fail_count_qs;
+        reg_rdata_next[7:4] = alert_fail_counts_repcnts_fail_count_qs;
         reg_rdata_next[11:8] = alert_fail_counts_adaptp_hi_fail_count_qs;
         reg_rdata_next[15:12] = alert_fail_counts_adaptp_lo_fail_count_qs;
-        reg_rdata_next[19:16] = alert_fail_counts_bucket_fail_count_qs;
-        reg_rdata_next[23:20] = alert_fail_counts_markov_hi_fail_count_qs;
-        reg_rdata_next[27:24] = alert_fail_counts_markov_lo_fail_count_qs;
-        reg_rdata_next[31:28] = alert_fail_counts_repcnts_fail_count_qs;
+        reg_rdata_next[19:16] = alert_fail_counts_adaptps_fail_count_qs;
+        reg_rdata_next[23:20] = alert_fail_counts_bucket_fail_count_qs;
+        reg_rdata_next[27:24] = alert_fail_counts_markov_hi_fail_count_qs;
+        reg_rdata_next[31:28] = alert_fail_counts_markov_lo_fail_count_qs;
       end
 
-      addr_hit[36]: begin
+      addr_hit[37]: begin
         reg_rdata_next[3:0] = extht_fail_counts_extht_hi_fail_count_qs;
         reg_rdata_next[7:4] = extht_fail_counts_extht_lo_fail_count_qs;
       end
 
-      addr_hit[37]: begin
+      addr_hit[38]: begin
         reg_rdata_next[3:0] = fw_ov_control_fw_ov_mode_qs;
         reg_rdata_next[7:4] = fw_ov_control_fw_ov_entropy_insert_qs;
       end
 
-      addr_hit[38]: begin
+      addr_hit[39]: begin
         reg_rdata_next[3:0] = fw_ov_sha3_start_qs;
       end
 
-      addr_hit[39]: begin
+      addr_hit[40]: begin
         reg_rdata_next[0] = fw_ov_wr_fifo_full_qs;
       end
 
-      addr_hit[40]: begin
+      addr_hit[41]: begin
         reg_rdata_next[0] = fw_ov_rd_fifo_overflow_qs;
       end
 
-      addr_hit[41]: begin
+      addr_hit[42]: begin
         reg_rdata_next[31:0] = fw_ov_rd_data_qs;
       end
 
-      addr_hit[42]: begin
+      addr_hit[43]: begin
         reg_rdata_next[31:0] = '0;
       end
 
-      addr_hit[43]: begin
+      addr_hit[44]: begin
         reg_rdata_next[5:0] = observe_fifo_thresh_qs;
       end
 
-      addr_hit[44]: begin
+      addr_hit[45]: begin
         reg_rdata_next[5:0] = observe_fifo_depth_qs;
       end
 
-      addr_hit[45]: begin
+      addr_hit[46]: begin
         reg_rdata_next[1:0] = debug_status_entropy_fifo_depth_qs;
         reg_rdata_next[5:3] = debug_status_sha3_fsm_qs;
         reg_rdata_next[6] = debug_status_sha3_block_pr_qs;
@@ -3575,7 +3776,7 @@ module entropy_src_reg_top (
         reg_rdata_next[17] = debug_status_main_sm_boot_done_qs;
       end
 
-      addr_hit[46]: begin
+      addr_hit[47]: begin
         reg_rdata_next[0] = recov_alert_sts_fips_enable_field_alert_qs;
         reg_rdata_next[1] = recov_alert_sts_entropy_data_reg_en_field_alert_qs;
         reg_rdata_next[2] = recov_alert_sts_module_enable_field_alert_qs;
@@ -3594,10 +3795,11 @@ module entropy_src_reg_top (
         reg_rdata_next[16] = recov_alert_sts_es_fw_ov_disable_alert_qs;
         reg_rdata_next[17] = recov_alert_sts_fips_flag_field_alert_qs;
         reg_rdata_next[18] = recov_alert_sts_rng_fips_field_alert_qs;
+        reg_rdata_next[19] = recov_alert_sts_esfinal_fifo_clear_while_disabled_field_alert_qs;
         reg_rdata_next[31] = recov_alert_sts_postht_entropy_drop_alert_qs;
       end
 
-      addr_hit[47]: begin
+      addr_hit[48]: begin
         reg_rdata_next[0] = err_code_sfifo_esrng_err_qs;
         reg_rdata_next[1] = err_code_sfifo_distr_err_qs;
         reg_rdata_next[2] = err_code_sfifo_observe_err_qs;
@@ -3612,11 +3814,11 @@ module entropy_src_reg_top (
         reg_rdata_next[30] = err_code_fifo_state_err_qs;
       end
 
-      addr_hit[48]: begin
+      addr_hit[49]: begin
         reg_rdata_next[4:0] = err_code_test_qs;
       end
 
-      addr_hit[49]: begin
+      addr_hit[50]: begin
         reg_rdata_next[8:0] = main_sm_state_qs;
       end
 

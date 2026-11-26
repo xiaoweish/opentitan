@@ -58,8 +58,8 @@ module prim_ram_2p_async_adv import prim_ram_2p_pkg::*; #(
   output logic [1:0]       b_rerror_o, // Bit1: Uncorrectable, Bit0: Correctable
 
   // config
-  input  ram_2p_cfg_t      cfg_i,
-  output ram_2p_cfg_rsp_t  cfg_rsp_o
+  input  ram_2p_cfg_req_t  cfg_i,
+  output ram_2p_cfg_rsp_t  cfg_o
 );
 
 
@@ -131,7 +131,7 @@ module prim_ram_2p_async_adv import prim_ram_2p_pkg::*; #(
     .b_rdata_o  (b_rdata_sram),
 
     .cfg_i,
-    .cfg_rsp_o
+    .cfg_o
   );
 
   always_ff @(posedge clk_a_i or negedge rst_a_ni) begin
@@ -173,10 +173,12 @@ module prim_ram_2p_async_adv import prim_ram_2p_pkg::*; #(
     `ASSERT_INIT(SecDecWidth_A, Width inside {32})
 
     // the wmask is constantly set to 1 in this case
-    `ASSERT(OnlyWordWritePossibleWithEccPortA_A, a_req_i |->
-        a_wmask_i == {Width{1'b1}}, clk_a_i, rst_a_ni)
-    `ASSERT(OnlyWordWritePossibleWithEccPortB_A, b_req_i |->
-        b_wmask_i == {Width{1'b1}}, clk_b_i, rst_b_ni)
+    `ASSERT(OnlyWordWritePossibleWithEccPortA_A,
+            a_req_i |-> a_wmask_i == {Width{1'b1}},
+            clk_a_i, !rst_a_ni)
+    `ASSERT(OnlyWordWritePossibleWithEccPortB_A,
+            b_req_i |-> b_wmask_i == {Width{1'b1}},
+            clk_b_i, !rst_b_ni)
 
     assign a_wmask_d = {TotalWidth{1'b1}};
     assign b_wmask_d = {TotalWidth{1'b1}};

@@ -28,7 +28,7 @@ In addition, it instantiates the following interfaces, connects them to the DUT 
 * [TileLink host interface](../../../../dv/sv/tl_agent/README.md)
 * OTP_CTRL IOs
 * Interrupts ([`pins_if`](../../../../dv/sv/common_ifs/README.md))
-* Alerts ([`alert_esc_if`](../../../../dv/sv/alert_esc_agent/README.md))
+* Alerts ([`alert_if`](../../../../dv/sv/alert_agent/README.md))
 
 ${"###"} Common DV utility components
 The following utilities provide generic helper tasks and functions to perform activities that are common across the project:
@@ -59,7 +59,7 @@ ${"###"} TL_agent
 OTP_CTRL testbench instantiates (already handled in CIP base env) [tl_agent](../../../../dv/sv/tl_agent/README.md), which provides the ability to drive and independently monitor random traffic via TL host interface into OTP_CTRL device.
 
 ${"###"} Alert_agents
-OTP_CTRL testbench instantiates (already handled in CIP base env) two [alert_agents](../../../../dv/sv/alert_esc_agent/README.md):
+OTP_CTRL testbench instantiates (already handled in CIP base env) two [alert agents](../../../../dv/sv/alert_agent/README.md):
 fatal_check_alert and fatal_macro_alert.
 The alert_agents provide the ability to drive and independently monitor alert handshakes via alert interfaces in OTP_CTRL device.
 
@@ -134,14 +134,14 @@ To avoid mismatches, scoreboard utilizes flags `dai_wr_ip` and `dai_digest_ip` t
 ${"####"} Assertions
 * TLUL assertions: The `tb/otp_ctrl_bind.sv` binds the `tlul_assert` [assertions](../../../../ip/tlul/doc/TlulProtocolChecker.md) to the IP to ensure TileLink interface protocol compliance.
 * Unknown checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset.
-* OTP_CTRL_IF assertions: This interface has assertions to ensure certain OTP_CTRL's outputs (such as: otp_broadcast_o, keymgr_key_o) are stable after OTP initialization.
+* OTP_CTRL_IF assertions: This interface has assertions to ensure certain OTP_CTRL's outputs (such as: otp_broadcast_o, keymgr_creator_root_key_o, keymgr_creator_seed_o, keymgr_owner_seed_o) are stable after OTP initialization.
 
 ${"##"} Building and running tests
-We are using our in-house developed [regression tool](../../../../../util/dvsim/README.md) for building and running our tests and regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 Please take a look at the link for detailed information on the usage, capabilities, features and known issues.
 Here's how to run a smoke test:
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/top_${topname}/ip_autogen/otp_ctrl/dv/otp_ctrl_sim_cfg.hjson -i otp_ctrl_smoke
+$ dvsim $REPO_TOP/hw/top_${topname}/ip_autogen/otp_ctrl/dv/otp_ctrl_sim_cfg.hjson -i otp_ctrl_smoke
 ```
 
 ${"##"} Testplan

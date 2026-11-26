@@ -4,15 +4,21 @@
 
 #include "sw/device/tests/penetrationtests/firmware/fi/cryptolib_fi_sym_impl.h"
 
+#include "sw/device/lib/base/hardened_memory.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/base/status.h"
-#include "sw/device/lib/crypto/impl/keyblob.h"
+#include "sw/device/lib/crypto/impl/status.h"
 #include "sw/device/lib/crypto/include/aes.h"
 #include "sw/device/lib/crypto/include/aes_gcm.h"
+#include "sw/device/lib/crypto/include/cmac.h"
+#include "sw/device/lib/crypto/include/cmac_kdf.h"
+#include "sw/device/lib/crypto/include/cryptolib_build_info.h"
 #include "sw/device/lib/crypto/include/datatypes.h"
 #include "sw/device/lib/crypto/include/drbg.h"
+#include "sw/device/lib/crypto/include/entropy_src.h"
 #include "sw/device/lib/crypto/include/hmac.h"
 #include "sw/device/lib/crypto/include/integrity.h"
+#include "sw/device/lib/crypto/include/key_transport.h"
 #include "sw/device/lib/runtime/log.h"
 #include "sw/device/lib/testing/test_framework/check.h"
 #include "sw/device/lib/testing/test_framework/ujson_ottf.h"
@@ -91,34 +97,41 @@ status_t cryptolib_fi_aes_impl(cryptolib_fi_sym_aes_in_t uj_input,
 
   // Build the key configuration.
   otcrypto_key_config_t config = {
-      .version = kOtcryptoLibVersion1,
+      .version = otcrypto_lib_version(),
       .key_mode = key_mode,
       .key_length = uj_input.key_len,
       .hw_backed = kHardenedBoolFalse,
       .security_level = kOtcryptoKeySecurityLevelHigh,
   };
 
-  // Create buffer to store key.
+  size_t key_words =
+      (uj_input.key_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+
   uint32_t key_buf[kPentestAesMaxKeyWords];
   memset(key_buf, 0, AES_CMD_MAX_KEY_BYTES);
-  memcpy(key_buf, uj_input.key, uj_input.key_len);
-  // Create keyblob.
-  uint32_t keyblob[keyblob_num_words(config)];
-  // Create blinded key.
+
   uint32_t aes_key_mask[kPentestAesMaxKeyWords];
   memset(aes_key_mask, 0, AES_CMD_MAX_KEY_BYTES);
-  for (size_t it = 0; it < kPentestAesMaxKeyWords; it++) {
-    aes_key_mask[it] = pentest_ibex_rnd32_read();
-  }
-  HARDENED_TRY(
-      keyblob_from_key_and_mask(key_buf, aes_key_mask, config, keyblob));
+  hardened_memshred(aes_key_mask, kPentestAesMaxKeyWords);
+  hardened_xor((uint32_t *)uj_input.key, aes_key_mask, key_words, key_buf);
+
+  otcrypto_const_word32_buf_t share0 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, key_buf, key_words);
+  otcrypto_const_word32_buf_t share1 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, aes_key_mask, key_words);
+
+  uint32_t keyblob[2 * kPentestAesMaxKeyWords];
   otcrypto_blinded_key_t key = {
       .config = config,
-      .keyblob_length = sizeof(keyblob),
+      .keyblob_length = 2 * key_words * sizeof(uint32_t),
       .keyblob = keyblob,
   };
-  key.checksum = integrity_blinded_checksum(&key);
 
+  otcrypto_status_t import_status =
+      otcrypto_import_blinded_key(&share0, &share1, &key);
+  if (import_status.value != kOtcryptoStatusValueOk) {
+    return INTERNAL(import_status.value);
+  }
   size_t padded_len_bytes;
   otcrypto_aes_padded_plaintext_length(uj_input.data_len, padding,
                                        &padded_len_bytes);
@@ -137,11 +150,14 @@ status_t cryptolib_fi_aes_impl(cryptolib_fi_sym_aes_in_t uj_input,
   pentest_set_trigger_low();
   PENTEST_MARKER_LABEL(PENTEST_MARKER_AES_END);
 
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&output));
+
   // Return data back to host.
   uj_output->data_len = padded_len_bytes;
   uj_output->cfg = 0;
   memset(uj_output->data, 0, AES_CMD_MAX_MSG_BYTES);
-  memcpy(uj_output->data, output_buf, uj_output->data_len);
+  memcpy(uj_output->data, output.data, uj_output->data_len);
+  uj_output->magic = kOutputComplete;
 
   return OK_STATUS();
 }
@@ -172,10 +188,13 @@ status_t cryptolib_fi_drbg_generate_impl(
     PENTEST_MARKER_LABEL(PENTEST_MARKER_DRBG_GENERATE_END);
   }
 
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&output));
+
   // Return data back to host.
   uj_output->cfg = 0;
   memset(uj_output->data, 0, DRBG_CMD_MAX_OUTPUT_BYTES);
-  memcpy(uj_output->data, output_data, uj_input.data_len);
+  memcpy(uj_output->data, output.data, output.len);
+  uj_output->magic = kOutputComplete;
 
   return OK_STATUS();
 }
@@ -203,6 +222,26 @@ status_t cryptolib_fi_drbg_reseed_impl(
 
   // Return data back to host.
   uj_output->cfg = 0;
+  uj_output->magic = kOutputComplete;
+
+  return OK_STATUS();
+}
+
+status_t cryptolib_fi_trng_init_impl(
+    cryptolib_fi_sym_trng_init_in_t uj_input,
+    cryptolib_fi_sym_trng_init_out_t *uj_output) {
+  // Trigger window 0.
+  if (uj_input.trigger & kPentestTrigger1) {
+    pentest_set_trigger_high();
+  }
+  HARDENED_TRY(otcrypto_entropy_init());
+  if (uj_input.trigger & kPentestTrigger1) {
+    pentest_set_trigger_low();
+  }
+
+  // Return data back to host.
+  uj_output->cfg = 0;
+  uj_output->magic = kOutputComplete;
 
   return OK_STATUS();
 }
@@ -211,39 +250,41 @@ status_t cryptolib_fi_gcm_impl(cryptolib_fi_sym_gcm_in_t uj_input,
                                cryptolib_fi_sym_gcm_out_t *uj_output) {
   // Construct the blinded key configuration.
   otcrypto_key_config_t config = {
-      .version = kOtcryptoLibVersion1,
+      .version = otcrypto_lib_version(),
       .key_mode = kOtcryptoKeyModeAesGcm,
       .key_length = uj_input.key_len,
       .hw_backed = kHardenedBoolFalse,
       .security_level = kOtcryptoKeySecurityLevelHigh,
   };
 
-  // Construct blinded key from the key and testing mask.
+  size_t key_words =
+      (uj_input.key_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+
   uint32_t key_buf[kPentestAesMaxKeyWords];
   memset(key_buf, 0, AES_CMD_MAX_KEY_BYTES);
-  memcpy(key_buf, uj_input.key, uj_input.key_len);
 
-  // Create random mask.
   uint32_t aes_key_mask[kPentestAesMaxKeyWords];
   memset(aes_key_mask, 0, AES_CMD_MAX_KEY_BYTES);
-  for (size_t it = 0; it < kPentestAesMaxKeyWords; it++) {
-    aes_key_mask[it] = pentest_ibex_rnd32_read();
-  }
+  hardened_memshred(aes_key_mask, kPentestAesMaxKeyWords);
+  hardened_xor((uint32_t *)uj_input.key, aes_key_mask, key_words, key_buf);
 
-  uint32_t keyblob[keyblob_num_words(config)];
-  HARDENED_TRY(
-      keyblob_from_key_and_mask(key_buf, aes_key_mask, config, keyblob));
+  otcrypto_const_word32_buf_t share0 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, key_buf, key_words);
+  otcrypto_const_word32_buf_t share1 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, aes_key_mask, key_words);
 
-  // Construct the blinded key.
+  uint32_t keyblob[2 * kPentestAesMaxKeyWords];
   otcrypto_blinded_key_t key = {
       .config = config,
-      .keyblob_length = sizeof(keyblob),
+      .keyblob_length = 2 * key_words * sizeof(uint32_t),
       .keyblob = keyblob,
-      .checksum = 0,
   };
 
-  // Set the checksum.
-  key.checksum = integrity_blinded_checksum(&key);
+  otcrypto_status_t import_status =
+      otcrypto_import_blinded_key(&share0, &share1, &key);
+  if (import_status.value != kOtcryptoStatusValueOk) {
+    return INTERNAL(import_status.value);
+  }
 
   // Prepare the input buffers.
   size_t iv_num_words = 4;
@@ -286,23 +327,27 @@ status_t cryptolib_fi_gcm_impl(cryptolib_fi_sym_gcm_in_t uj_input,
   }
 
   // Trigger window.
-  PENTEST_MARKER_LABEL(PENTEST_MARKER_GCM_ENCRYPT_START);
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_GCM_START);
   pentest_set_trigger_high();
   HARDENED_TRY(otcrypto_aes_gcm_encrypt(&key, &plaintext, &iv, &aad, tag_len,
                                         &actual_ciphertext, &actual_tag));
   pentest_set_trigger_low();
-  PENTEST_MARKER_LABEL(PENTEST_MARKER_GCM_ENCRYPT_END);
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_GCM_END);
+
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&actual_ciphertext));
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&actual_tag));
 
   // Return data back to host.
   uj_output->cfg = 0;
   // Ciphertext.
-  uj_output->data_len = uj_input.data_len;
+  uj_output->data_len = actual_ciphertext.len;
   memset(uj_output->data, 0, AES_CMD_MAX_MSG_BYTES);
-  memcpy(uj_output->data, actual_ciphertext_data, uj_output->data_len);
+  memcpy(uj_output->data, actual_ciphertext.data, uj_output->data_len);
   // Tag.
-  uj_output->tag_len = uj_input.tag_len;
+  uj_output->tag_len = actual_tag.len * sizeof(uint32_t);
   memset(uj_output->tag, 0, AES_CMD_MAX_MSG_BYTES);
-  memcpy(uj_output->tag, actual_tag_data, uj_output->tag_len);
+  memcpy(uj_output->tag, actual_tag.data, uj_output->tag_len);
+  uj_output->magic = kOutputComplete;
 
   return OK_STATUS();
 }
@@ -332,33 +377,41 @@ status_t cryptolib_fi_hmac_impl(cryptolib_fi_sym_hmac_in_t uj_input,
 
   // Build the key configuration.
   otcrypto_key_config_t config = {
-      .version = kOtcryptoLibVersion1,
+      .version = otcrypto_lib_version(),
       .key_mode = key_mode,
       .key_length = uj_input.key_len,
       .hw_backed = kHardenedBoolFalse,
       .security_level = kOtcryptoKeySecurityLevelHigh,
   };
 
-  // Create buffer to store key.
+  size_t key_words =
+      (uj_input.key_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+
   uint32_t key_buf[kPentestHmacMaxKeyWords];
   memset(key_buf, 0, HMAC_CMD_MAX_KEY_BYTES);
-  memcpy(key_buf, uj_input.key, uj_input.key_len);
-  // Create keyblob.
-  uint32_t keyblob[keyblob_num_words(config)];
-  // Create blinded key.
+
   uint32_t hmac_key_mask[kPentestHmacMaxKeyWords];
   memset(hmac_key_mask, 0, HMAC_CMD_MAX_KEY_BYTES);
-  for (size_t it = 0; it < kPentestHmacMaxKeyWords; it++) {
-    hmac_key_mask[it] = pentest_ibex_rnd32_read();
-  }
-  HARDENED_TRY(
-      keyblob_from_key_and_mask(key_buf, hmac_key_mask, config, keyblob));
+  hardened_memshred(hmac_key_mask, kPentestHmacMaxKeyWords);
+  hardened_xor((uint32_t *)uj_input.key, hmac_key_mask, key_words, key_buf);
+
+  otcrypto_const_word32_buf_t share0 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, key_buf, key_words);
+  otcrypto_const_word32_buf_t share1 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, hmac_key_mask, key_words);
+
+  uint32_t keyblob[2 * kPentestHmacMaxKeyWords];
   otcrypto_blinded_key_t key = {
       .config = config,
-      .keyblob_length = sizeof(keyblob),
+      .keyblob_length = 2 * key_words * sizeof(uint32_t),
       .keyblob = keyblob,
   };
-  key.checksum = integrity_blinded_checksum(&key);
+
+  otcrypto_status_t import_status =
+      otcrypto_import_blinded_key(&share0, &share1, &key);
+  if (import_status.value != kOtcryptoStatusValueOk) {
+    return INTERNAL(import_status.value);
+  }
 
   // Create input message.
   uint8_t msg_buf[uj_input.data_len];
@@ -378,11 +431,196 @@ status_t cryptolib_fi_hmac_impl(cryptolib_fi_sym_hmac_in_t uj_input,
   pentest_set_trigger_low();
   PENTEST_MARKER_LABEL(PENTEST_MARKER_HMAC_END);
 
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&tag));
+
   // Return data back to host.
-  uj_output->data_len = tag_bytes;
+  uj_output->data_len = tag.len * sizeof(uint32_t);
   uj_output->cfg = 0;
   memset(uj_output->data, 0, HMAC_CMD_MAX_TAG_BYTES);
   memcpy(uj_output->data, tag_buf, uj_output->data_len);
+  uj_output->magic = kOutputComplete;
+
+  return OK_STATUS();
+}
+
+status_t cryptolib_fi_cmac_impl(cryptolib_fi_sym_cmac_in_t uj_input,
+                                cryptolib_fi_sym_cmac_out_t *uj_output) {
+  // Build the key configuration.
+  otcrypto_key_config_t config = {
+      .version = otcrypto_lib_version(),
+      .key_mode = kOtcryptoKeyModeAesCmac,
+      .key_length = uj_input.key_len,
+      .hw_backed = kHardenedBoolFalse,
+      .security_level = kOtcryptoKeySecurityLevelHigh,
+  };
+
+  size_t key_words =
+      (uj_input.key_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+
+  uint32_t key_buf[kPentestAesMaxKeyWords];
+  memset(key_buf, 0, AES_CMD_MAX_KEY_BYTES);
+
+  uint32_t cmac_key_mask[kPentestAesMaxKeyWords];
+  memset(cmac_key_mask, 0, AES_CMD_MAX_KEY_BYTES);
+  hardened_memshred(cmac_key_mask, kPentestAesMaxKeyWords);
+  hardened_xor((uint32_t *)uj_input.key, cmac_key_mask, key_words, key_buf);
+
+  otcrypto_const_word32_buf_t share0 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, key_buf, key_words);
+  otcrypto_const_word32_buf_t share1 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, cmac_key_mask, key_words);
+
+  uint32_t keyblob[2 * kPentestAesMaxKeyWords];
+  otcrypto_blinded_key_t key = {
+      .config = config,
+      .keyblob_length = 2 * key_words * sizeof(uint32_t),
+      .keyblob = keyblob,
+  };
+
+  otcrypto_status_t import_status =
+      otcrypto_import_blinded_key(&share0, &share1, &key);
+  if (import_status.value != kOtcryptoStatusValueOk) {
+    return INTERNAL(import_status.value);
+  }
+
+  // Create input message.
+  uint8_t msg_buf[uj_input.data_len];
+  memcpy(msg_buf, uj_input.data, uj_input.data_len);
+  otcrypto_const_byte_buf_t input_message =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_byte_buf_t, msg_buf, uj_input.data_len);
+
+  // CMAC generates a 128 bit tag for AES.
+  size_t tag_bytes = 16;
+  uint32_t tag_buf[kPentestAesBlockWords];
+  otcrypto_word32_buf_t tag = OTCRYPTO_MAKE_BUF(otcrypto_word32_buf_t, tag_buf,
+                                                tag_bytes / sizeof(uint32_t));
+
+  // Trigger window.
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_CMAC_START);
+  pentest_set_trigger_high();
+  HARDENED_TRY(otcrypto_cmac(&key, &input_message, &tag));
+  pentest_set_trigger_low();
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_CMAC_END);
+
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&tag));
+
+  // Return data back to host.
+  uj_output->data_len = tag_bytes;
+  uj_output->cfg = uj_input.cfg;
+  memset(uj_output->data, 0, AES_CMD_MAX_MSG_BYTES);
+  memcpy(uj_output->data, tag_buf, uj_output->data_len);
+  uj_output->magic = kOutputComplete;
+
+  return OK_STATUS();
+}
+
+status_t cryptolib_fi_cmac_kdf_impl(
+    cryptolib_fi_sym_cmac_kdf_in_t uj_input,
+    cryptolib_fi_sym_cmac_kdf_out_t *uj_output) {
+  if (uj_input.key_len > AES_CMD_MAX_KEY_BYTES ||
+      uj_input.label_len > AES_CMD_MAX_MSG_BYTES ||
+      uj_input.context_len > AES_CMD_MAX_MSG_BYTES || uj_input.out_len == 0 ||
+      uj_input.out_len > AES_CMD_MAX_KEY_BYTES) {
+    return OUT_OF_RANGE();
+  }
+
+  // Build the key derivation key configuration.
+  otcrypto_key_config_t config = {
+      .version = otcrypto_lib_version(),
+      .key_mode = kOtcryptoKeyModeAesCmac,
+      .key_length = uj_input.key_len,
+      .hw_backed = kHardenedBoolFalse,
+      .security_level = kOtcryptoKeySecurityLevelHigh,
+  };
+
+  size_t key_words =
+      (uj_input.key_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+
+  uint32_t key_buf[kPentestAesMaxKeyWords];
+  memset(key_buf, 0, AES_CMD_MAX_KEY_BYTES);
+
+  uint32_t cmac_key_mask[kPentestAesMaxKeyWords];
+  memset(cmac_key_mask, 0, AES_CMD_MAX_KEY_BYTES);
+  hardened_memshred(cmac_key_mask, kPentestAesMaxKeyWords);
+  hardened_xor((uint32_t *)uj_input.key, cmac_key_mask, key_words, key_buf);
+
+  otcrypto_const_word32_buf_t share0 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, key_buf, key_words);
+  otcrypto_const_word32_buf_t share1 =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_word32_buf_t, cmac_key_mask, key_words);
+
+  uint32_t keyblob[2 * kPentestAesMaxKeyWords];
+  otcrypto_blinded_key_t key = {
+      .config = config,
+      .keyblob_length = 2 * key_words * sizeof(uint32_t),
+      .keyblob = keyblob,
+  };
+
+  otcrypto_status_t import_status =
+      otcrypto_import_blinded_key(&share0, &share1, &key);
+  if (import_status.value != kOtcryptoStatusValueOk) {
+    return INTERNAL(import_status.value);
+  }
+
+  // Create label and context buffers.
+  uint8_t label_buf[uj_input.label_len];
+  memcpy(label_buf, uj_input.label, uj_input.label_len);
+  otcrypto_const_byte_buf_t label = OTCRYPTO_MAKE_BUF(
+      otcrypto_const_byte_buf_t, label_buf, uj_input.label_len);
+
+  uint8_t context_buf[uj_input.context_len];
+  memcpy(context_buf, uj_input.context, uj_input.context_len);
+  otcrypto_const_byte_buf_t context = OTCRYPTO_MAKE_BUF(
+      otcrypto_const_byte_buf_t, context_buf, uj_input.context_len);
+
+  // Create destination for derived output key material.
+  size_t out_key_words =
+      (uj_input.out_len + sizeof(uint32_t) - 1) / sizeof(uint32_t);
+  uint32_t out_keyblob[2 * kPentestAesMaxKeyWords];
+  memset(out_keyblob, 0, sizeof(out_keyblob));
+  otcrypto_blinded_key_t out_key = {
+      .config =
+          {
+              .version = otcrypto_lib_version(),
+              .key_mode = kOtcryptoKeyModeAesCtr,
+              .key_length = uj_input.out_len,
+              .hw_backed = kHardenedBoolFalse,
+              .exportable = kHardenedBoolTrue,
+              .security_level = kOtcryptoKeySecurityLevelHigh,
+          },
+      .keyblob_length = 2 * out_key_words * sizeof(uint32_t),
+      .keyblob = out_keyblob,
+  };
+
+  // Trigger window.
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_CMAC_KDF_START);
+  pentest_set_trigger_high();
+  HARDENED_TRY(otcrypto_cmac_kdf(&key, &label, &context, &out_key));
+  pentest_set_trigger_low();
+  PENTEST_MARKER_LABEL(PENTEST_MARKER_CMAC_KDF_END);
+
+  uint32_t out_share0[kPentestAesMaxKeyWords];
+  uint32_t out_share1[kPentestAesMaxKeyWords];
+  otcrypto_word32_buf_t out_share0_buf =
+      OTCRYPTO_MAKE_BUF(otcrypto_word32_buf_t, out_share0, out_key_words);
+  otcrypto_word32_buf_t out_share1_buf =
+      OTCRYPTO_MAKE_BUF(otcrypto_word32_buf_t, out_share1, out_key_words);
+  HARDENED_TRY(
+      otcrypto_export_blinded_key(&out_key, &out_share0_buf, &out_share1_buf));
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&out_share0_buf));
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(&out_share1_buf));
+
+  uint32_t unmasked_out[kPentestAesMaxKeyWords];
+  for (size_t i = 0; i < out_key_words; i++) {
+    unmasked_out[i] = out_share0[i] ^ out_share1[i];
+  }
+
+  // Return data back to host.
+  uj_output->data_len = uj_input.out_len;
+  uj_output->cfg = uj_input.cfg;
+  memset(uj_output->data, 0, AES_CMD_MAX_KEY_BYTES);
+  memcpy(uj_output->data, unmasked_out, uj_output->data_len);
+  uj_output->magic = kOutputComplete;
 
   return OK_STATUS();
 }

@@ -10,6 +10,10 @@ on:
         type: string
       design_suffix:
         type: string
+      branch:
+        default: "${{ github.ref }}"
+        type: string
+        description: Branch to checkout
       vivado_version:
         default: "2021.1"
         type: string
@@ -20,8 +24,9 @@ jobs:
     runs-on: ubuntu-22.04-bitstream
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.branch }}
           fetch-depth: 0 # Required by get-bitstream-strategy.sh
       - name: Prepare environment
         uses: ./.github/actions/prepare-env
@@ -43,6 +48,7 @@ jobs:
             ':!/*.md' \
             ':!/.github/' \
             ':!/hw/**/dv/*' \
+            ':!/hw/**/generic_dv/*' \
             ':!/hw/dv/'
 
       - name: Extract cached bitstream
@@ -56,7 +62,7 @@ jobs:
           bitstream_archive=$(./bazelisk.sh outquery "${cached_archive}")
           cp -Lv ${bitstream_archive} build-bin.tar
 
-      - name: Build and splice bitstream with Vivado
+      - name: Build base bitstream with Vivado
         if: steps.strategy.outputs.bitstreamStrategy != 'cached'
         run: |
           bazel_package=//hw/bitstream/vivado
@@ -99,14 +105,14 @@ jobs:
           cat $OBJ_DIR/hw/top_${{ inputs.top_name }}/${design_name}/${vlnv_path}.runs/impl_1/${design_name}_timing_summary_routed.rpt || true
 
       - name: Upload step outputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: partial-build-bin-chip_${{ inputs.top_name }}_${{ inputs.design_suffix }}
           path: build-bin.tar
 
       - name: Upload artifacts if build failed
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: chip_${{ inputs.top_name }}_${{ inputs.design_suffix }}-build-out
           path: build-out

@@ -17,12 +17,16 @@ package lc_ctrl_env_pkg;
   import lc_ctrl_state_pkg::*;
   import otp_ctrl_pkg::*;
   import push_pull_agent_pkg::*;
-  import alert_esc_agent_pkg::*;
+  import alert_agent_pkg::*;
+  import esc_agent_pkg::*;
   import jtag_riscv_agent_pkg::*;
   import kmac_app_agent_pkg::*;
   import lc_ctrl_dv_utils_pkg::*;
   import prim_mubi_pkg::MuBi8True;
   import sec_cm_pkg::*;
+
+  import jtag_agent_pkg::jtag_dtm_reg_block;
+  import jtag_agent_pkg::create_jtag_dtm_reg_block;
 
   // macro includes
   `include "uvm_macros.svh"

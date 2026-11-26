@@ -8,11 +8,14 @@ from collections import OrderedDict, defaultdict
 from copy import deepcopy
 from itertools import chain
 from math import ceil, log2
-from typing import Dict, List, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 from basegen.typing import ConfigT
 from raclgen.lib import parse_racl_config, parse_racl_mapping
+from reggen.alert import Alert
+from reggen.clocking import ClockingItem
 from reggen.ip_block import IpBlock
+from reggen.lib import PART_PRIMARY, PART_SECONDARY
 from reggen.params import (LocalParam, MemSizeParameter, Parameter,
                            RandParameter)
 from reggen.validate import check_bool
@@ -20,7 +23,7 @@ from topgen import lib
 from topgen.secure_prng import SecurePrngFactory
 from topgen.typing import IpBlocksT
 
-from .clocks import Clocks, UnmanagedClocks
+from .clocks import Clocks, Group, ModuleClockRef, UnmanagedClocks
 from .resets import Resets, UnmanagedResets
 
 
@@ -78,6 +81,11 @@ def elaborate_instance(instance, block: IpBlock):
     # create an empty dict if nothing is there
     if "param_decl" not in instance:
         instance["param_decl"] = {}
+
+    # Let topgen/validate know if it is a split IP.
+    # TODO: should we always forward this?
+    if block.is_split_ip:
+        instance["is_split_ip"] = True
 
     mod_name = instance["name"]
     cc_mod_name = lib.Name.from_snake_case(mod_name).as_camel_case()
@@ -245,16 +253,21 @@ def elaborate_instance(instance, block: IpBlock):
             log.error(f'Instance {instance["name"]} has both a base_addr '
                       'and a base_addrs field.')
 
-        # Since the instance already has a base_addrs field, make sure that
-        # it's got the same set of keys as the name of the interfaces in the
-        # block.
+        # The base_addrs field for the instance might not have an entry for
+        # every one of the block's interfaces: some of those interfaces might
+        # be disabled through a parameter and thus we don't want to wire them
+        # up.
+        #
+        # But we do expect that every interface that *is* given a base address
+        # has an associated reg_block or memory in the block.
         inst_if_names = set(base_addrs.keys())
         block_if_names = set(block.reg_blocks.keys()) | set(block.memories.keys())
-        if block_if_names != inst_if_names:
-            log.error('Instance {!r} has a base_addrs field with keys {} '
-                      'but the block it instantiates ({!r}) has device '
-                      'interfaces {}.'.format(instance['name'], inst_if_names,
-                                              block.name, block_if_names))
+
+        if inst_if_names - block_if_names:
+            log.error(f"Instance {instance['name']} has a base_addrs field "
+                      f"that defines base addresses for interfaces not named "
+                      f"in the block itself. Extra items: "
+                      f"{list(inst_if_names - block_if_names)}")
 
     if 'base_addr' in instance:
         del instance['base_addr']
@@ -436,8 +449,21 @@ def xbar_adddevice(top: ConfigT, name_to_block: IpBlocksT, xbar: ConfigT,
     # If we get here, inst points an instance of some block or memory. It
     # shouldn't point at a crossbar (because that would imply a naming clash)
     assert device_base not in other_xbars
-    base_addrs, size_byte = lib.get_base_and_size(name_to_block, inst,
-                                                  device_ifname)
+
+    block = name_to_block.get(inst['type'])
+    if block is None:
+        raise RuntimeError(f"No block defined for instance "
+                           f"type {inst['type']} (with name "
+                           f"{inst['name']})")
+
+    bases_size = lib.get_base_and_size(block, inst, device_ifname)
+    if bases_size is None:
+        # If get_base_and_size returned None, that means the instance doesn't
+        # actually connect with this interface and thus doesn't connect to this
+        # crossbar. Nothing more to do.
+        return
+
+    base_addrs, size_byte = bases_size
     addr_range = {
         "base_addrs":
         {asid: hex(base_addr)
@@ -638,6 +664,166 @@ def is_unmanaged_reset(top: ConfigT, reset: str):
     return reset in top['unmanaged_resets']
 
 
+def _pre_validate_split_ip(end_point: ConfigT) -> bool:
+    '''Check if an endpoint is a split IP and validate its configuration.
+
+    If any secondary key exists the secondary information must be consistent.
+    Returns True if the end point seems to be a split IP, False otherwise.
+    Raises an error if the configuration is invalid.
+    '''
+    # Extract whether secondary keys are defined.
+    domain_2nd_exists = lib.secondary_key('domain') in end_point
+    # Detect which partitioned keys are present and which carry secondary
+    # information. A key is partitioned if it is a dict with a PART_PRIMARY key,
+    # and carries secondary information if it also has a PART_SECONDARY key.
+    partitioned_keys = []
+    keys_with_2nd_info = []
+    for key in lib.PARTITIONED_KEYS:
+        val = end_point.get(key)
+        if isinstance(val, dict) and PART_PRIMARY in val:
+            partitioned_keys.append(key)
+            if val.get(PART_SECONDARY):
+                keys_with_2nd_info.append(key)
+
+    if not domain_2nd_exists and not partitioned_keys:
+        # It seems this is not a split IP. We will check against the IP
+        # definition when validating the elaborated configuration.
+        return False
+
+    # If at least one partitioned key is defined, the IP is assumed to be
+    # split. Thus, a secondary domain must be defined.
+    if not domain_2nd_exists:
+        raise ValueError(f"Endpoint {end_point['name']} defines "
+                         "secondary clocking information but no "
+                         "secondary domain is specified.")
+
+    # We know a secondary domain is defined. Thus all partitioned keys must be
+    # defined as well and have a primary key.
+    for key in lib.PARTITIONED_KEYS:
+        if key not in partitioned_keys:
+            raise ValueError(f"Endpoint {end_point['name']} defines a "
+                             f"secondary domain, but {key} is not specified "
+                             "per partition.")
+
+    # A split IP's secondary partition must be clocked and thus must have all
+    # keys.
+    for key in lib.PARTITIONED_KEYS:
+        if key not in keys_with_2nd_info:
+            raise ValueError(f"Endpoint {end_point['name']} has a secondary "
+                             "partition but no secondary information is "
+                             f"specified for {key}.")
+
+    # This is a valid split IP configuration.
+    return True
+
+
+def normalize_partition_connections(topcfg: ConfigT) -> None:
+    '''Validates and flattens a split IP's dicts into primary / secondary keys.
+
+    Split IPs must define dicts for keys in PARTITIONED_KEYS. These dicts are
+    split into 'key' and 'key_secondary' for the primary and secondary
+    partitions, respectively.
+    '''
+    for end_point in topcfg['module'] + topcfg['xbar']:
+        is_split_ip = _pre_validate_split_ip(end_point)
+
+        if not is_split_ip:
+            continue
+        # Flatten the partitioned keys if the end point is a split IP.
+        # Anything else is already normalized, absent, or a value shared by
+        # both partitions.
+        for key in lib.PARTITIONED_KEYS:
+            val = end_point.get(key)
+            if isinstance(val, dict) and PART_PRIMARY in val:
+                end_point[key] = val[PART_PRIMARY]
+                if PART_SECONDARY in val:
+                    end_point[lib.secondary_key(key)] = val[PART_SECONDARY]
+
+
+def _elaborate_clock_srcs(top: ConfigT,
+                          ep_name: str,
+                          clock_srcs: ConfigT,
+                          ep_grp: str,
+                          ep_domain: str,
+                          export_if: List[str],
+                          exported_clks: ConfigT) -> ConfigT:
+    '''Build the clock connections for one partition of an endpoint.
+
+    Adds the endpoint's clocks to their groups, records exported clocks in
+    `exported_clks`, and returns the {port: net} clock_connections dict.
+    '''
+    clocks = top['clocks']
+    clock_connections = OrderedDict()
+
+    # prefixes for all clocks of this endpoint partition
+    prefixes = lib.get_clock_prefixes(top, ep_domain)
+
+    for port, clk in clock_srcs.items():
+        group_name, src_name = _get_clock_group_name(clk, ep_grp)
+
+        if is_unmanaged_clock(top, src_name):
+            # Unmanaged clocks have a simpler connection without clock groups
+            clock_connections[port] = top['unmanaged_clocks']._asdict(
+            )[src_name].signal_name
+        else:
+            if group_name not in clocks.groups:
+                raise ValueError(
+                    f"Endpoint {ep_name} references clock group {group_name} "
+                    f"for port {port}, but that group is not defined in the "
+                    "top-level clocks configuration.")
+            group = clocks.groups[group_name]
+
+            name = ''
+            hier_name = prefixes[group.src]
+
+            if group.src == 'ext':
+                name = "{}_i".format(src_name)
+
+            elif group.unique:
+                # new unique clock name
+                name = "{}_{}".format(src_name, ep_name)
+
+            else:
+                # new group clock name
+                name = "{}_{}".format(src_name, group_name)
+
+            clk_name = "clk_" + name
+
+            # add clock to a particular group
+            clk_sig = clocks.add_clock_to_group(group, clk_name, src_name)
+            clk_sig.add_endpoint(ep_name, port)
+
+            src_clk = clocks.all_srcs.get(src_name)
+            if group.src == 'ext' and src_clk is not None and src_clk.module is not None:
+                # This clock is generated by an IP inside the top rather than supplied from outside
+                # the top. The producing module's IpBlock isn't available yet at this point in the
+                # pipeline. We defer resolution to a later pass, once `elab_intermodule` has run.
+                clock_connections[port] = ModuleClockRef(src_clk.module,
+                                                         src_clk.signal,
+                                                         src_clk.partition,
+                                                         ep_domain)
+            else:
+                # add clock connections
+                clock_connections[port] = hier_name + clk_name
+
+            # clocks for this module are exported
+            for intf in export_if:
+                log.info("{} export clock name is {}".format(ep_name, name))
+
+                # create dict entry if it does not exit
+                if intf not in exported_clks:
+                    exported_clks[intf] = OrderedDict()
+
+                # if first time encounter end point, declare
+                if ep_name not in exported_clks[intf]:
+                    exported_clks[intf][ep_name] = []
+
+                # append clocks
+                exported_clks[intf][ep_name].append(name)
+
+    return clock_connections
+
+
 def extract_clocks(top: ConfigT):
     '''Add clock exports to top and connections to endpoints
 
@@ -651,15 +837,13 @@ def extract_clocks(top: ConfigT):
     '''
     if not isinstance(top['clocks'], Clocks):
         top['clocks'] = Clocks(top['clocks'])
-    clocks = top['clocks']
     if not isinstance(top['unmanaged_clocks'], UnmanagedClocks):
         top['unmanaged_clocks'] = UnmanagedClocks(top['unmanaged_clocks'])
 
     exported_clks = OrderedDict()
+    default_domain = top['power']['default']
 
     for ep in top['module'] + top['xbar']:
-        clock_connections = OrderedDict()
-
         # Ensure each module has a default case
         export_if = ep.get('clock_reset_export', [])
 
@@ -670,68 +854,41 @@ def extract_clocks(top: ConfigT):
         # different groups inside clock_srcs.  This is generally not
         # recommended as it is better to stay consistent.  However
         # if needed, the method is available.
-        ep['clock_group'] = 'secure' if 'clock_group' not in ep else ep[
-            'clock_group']
-        ep_grp = ep['clock_group']
+        #
+        # Write value to dict in case it was unset before
+        ep['clock_group'] = ep.get('clock_group', 'secure')
 
         # end point names and clocks
         ep_name = ep['name']
 
-        for port, clk in ep['clock_srcs'].items():
-            group_name, src_name = _get_clock_group_name(clk, ep_grp)
+        ep['clock_connections'] = _elaborate_clock_srcs(
+            top, ep_name, ep['clock_srcs'], ep['clock_group'],
+            ep.get('domain', default_domain), export_if, exported_clks)
 
-            if is_unmanaged_clock(top, src_name):
-                # Unmanaged clocks have a simpler connection without clock
-                # groups
-                clock_connections[port] = top['unmanaged_clocks']._asdict(
-                )[src_name].signal_name
-            else:
-                group = clocks.groups[group_name]
-
-                name = ''
-                hier_name = clocks.hier_paths[group.src]
-
-                if group.src == 'ext':
-                    name = "{}_i".format(src_name)
-
-                elif group.unique:
-                    # new unique clock name
-                    name = "{}_{}".format(src_name, ep_name)
-
-                else:
-                    # new group clock name
-                    name = "{}_{}".format(src_name, group_name)
-
-                clk_name = "clk_" + name
-
-                # add clock to a particular group
-                clk_sig = clocks.add_clock_to_group(group, clk_name, src_name)
-                clk_sig.add_endpoint(ep_name, port)
-
-                # add clock connections
-                clock_connections[port] = hier_name + clk_name
-
-                # clocks for this module are exported
-                for intf in export_if:
-                    log.info("{} export clock name is {}".format(
-                        ep_name, name))
-
-                    # create dict entry if it does not exit
-                    if intf not in exported_clks:
-                        exported_clks[intf] = OrderedDict()
-
-                    # if first time encounter end point, declare
-                    if ep_name not in exported_clks[intf]:
-                        exported_clks[intf][ep_name] = []
-
-                    # append clocks
-                    exported_clks[intf][ep_name].append(name)
-
-        # Add to endpoint structure
-        ep['clock_connections'] = clock_connections
+        # A split instance's secondary partition is elaborated on its own, in
+        # its own clock group and power domain. Its clocking is validated
+        # upfront by _pre_validate_split_ip / check_power_domains, so the
+        # secondary keys are guaranteed to be present here.
+        if lib.secondary_key('clock_srcs') in ep:
+            ep[lib.secondary_key('clock_connections')] = _elaborate_clock_srcs(
+                top, ep_name, ep[lib.secondary_key('clock_srcs')],
+                ep[lib.secondary_key('clock_group')],
+                ep[lib.secondary_key('domain')],
+                export_if, exported_clks)
 
     # add entry to top level json
     top['exported_clks'] = exported_clks
+
+
+def _partition_qualify(ref: str, partition: str, is_split: bool) -> str:
+    """Qualify an auto-generated inter-module reference with its partition.
+
+    Wakeups, reset requests and idle hints are connected to pwrmgr/clkmgr by an
+    auto-generated `<module>.<signal>` reference. A split IP's inter-module
+    names are only unique per partition, so its references must carry the
+    partition.
+    """
+    return f"{ref}.{partition}" if is_split else ref
 
 
 def connect_clocks(top: ConfigT, name_to_block: IpBlocksT):
@@ -781,9 +938,12 @@ def connect_clocks(top: ConfigT, name_to_block: IpBlocksT):
         # Walk through the clocking items for the block to find the one that
         # defines each of the ports.
         idle_signal = None
+        idle_partition = None
         for ep_name, ep_port in sig.endpoints:
             ep_idle = None
-            for item in ip_block.clocking.items:
+            # For split IPs a hint clock may belong to the secondary partition,
+            # so search the clocking items of all partitions.
+            for item in ip_block.clocking.items_for(None):
                 if item.clock != ep_port:
                     continue
                 if item.idle is None:
@@ -800,6 +960,7 @@ def connect_clocks(top: ConfigT, name_to_block: IpBlocksT):
                                      f'this clocking item has an idle signal '
                                      f'called {item.idle}.')
                 ep_idle = item.idle
+                idle_partition = item.partition
                 break
             if ep_idle is None:
                 raise ValueError(f'Cannot connect the {sig.name} clock to '
@@ -817,7 +978,8 @@ def connect_clocks(top: ConfigT, name_to_block: IpBlocksT):
                              f'"_o" suffix.')
         idle_signal = idle_signal[:-2]
 
-        clkmgr_idle.append(ep_name + '.' + idle_signal)
+        clkmgr_idle.append(_partition_qualify(
+            ep_name + '.' + idle_signal, idle_partition, ip_block.is_split_ip))
 
     top['inter_module']['connect']['{}.idle'.format(clkmgr["name"])] = clkmgr_idle
 
@@ -860,12 +1022,15 @@ def amend_resets(top: ConfigT,
                 top_resets.mark_reset_shadowed(primary_reset['name'])
 
         log.info("in module {}".format(module["name"]))
-        for r in block.clocking.items:
-            if r.reset:
-                reset = module['reset_connections'][r.reset]
-                if is_unmanaged_reset(top, reset['name']):
-                    continue
-                top_resets.add_reset_domain(reset['name'], reset['domain'])
+        # Register the reset domains of every partition.
+        for partition, reset_connections in lib.get_conns_for(
+                module, 'reset_connections'):
+            for r in block.clocking.items_for(partition):
+                if r.reset:
+                    reset = reset_connections[r.reset]
+                    if is_unmanaged_reset(top, reset['name']):
+                        continue
+                    top_resets.add_reset_domain(reset['name'], reset['domain'])
 
         # This code is here to ensure if amend_clocks/resets switched order
         # everything would still work
@@ -878,7 +1043,10 @@ def amend_resets(top: ConfigT,
                 exported_rsts[intf] = OrderedDict()
 
             # grab directly from reset_connections definition
-            rsts = [rst for rst in module['reset_connections'].values()]
+            rsts = [rst
+                    for _, conns in lib.get_conns_for(module,
+                                                      'reset_connections')
+                    for rst in conns.values()]
             exported_rsts[intf][module['name']] = rsts
 
     # ensure xbar resets are also covered.
@@ -915,6 +1083,87 @@ def get_alerts_with_unique_lpg_idx(incoming_alerts: List[Dict]):
     return result
 
 
+def _make_lpg_entry(top: ConfigT,
+                    clock_groups: Dict[str, Group],
+                    module: ConfigT,
+                    block_clock: ClockingItem,
+                    clock_connections: ConfigT,
+                    reset_connections: ConfigT) -> ConfigT:
+    '''Build the LPG descriptor for one partition of a module.
+
+    The alert senders of a (partition of a) block are attached to that
+    partition's primary clock and reset.
+    For the purposes of alert handler LPGs, we need to know:
+      1) the clock group of the primary clock
+      2) the primary reset name
+      3) the domain of the primary reset
+
+    The LPG identifier is the concatenation of those three, prefixed with the
+    module name if the clock group is a unique one.
+    '''
+    primary_reset = reset_connections[block_clock.reset]
+    # 1) figure out the clock group assignment of the primary clock
+    # Get the full clock name and split the hierarchy path, getting the
+    # last element
+    clk = clock_connections[block_clock.clock]
+    if isinstance(clk, ModuleClockRef):
+        # Note, only raw clocks (clocks driving the clkmgr) can be of type
+        # ModuleClockRef. All other clocks are resolved at this time.
+        raise ValueError(
+            f"Module {module['name']!r}s primary clock {block_clock.clock!r} "
+            f"is sourced by the raw clock '{clk.module}.{clk.signal}'. This "
+            "is not supported for alerts. Alerts can only be driven by clocks "
+            "managed by the clkmgr as they require the proper clock gating."
+            "Set this module's primary clock to a clkmgr-managed clock group "
+            "instead.")
+    # Unmanaged clocks are not part of the LPGs. Unmanaged clocks have the
+    # input signal identifier ('_i') directly in the signal name. Determine
+    # if that clock name is an unmanaged clock.
+    unmanaged_clock = False
+    for clock in top['unmanaged_clocks']._asdict().values():
+        if clock.signal_name == clk:
+            unmanaged_clock = True
+            break
+
+    # 2-3) get reset info
+    reset_name = primary_reset['name']
+    reset_domain = primary_reset['domain']
+
+    if unmanaged_clock:
+        lpg_name = '_'.join([clk, reset_name, reset_domain])
+        clock_group = None
+    else:
+        # Discover what clock group we are related to.
+        clock_group = clock_groups[clk.split(".")[-1]]
+        if clock_group.src == 'ext':
+            raise ValueError(
+                f"Module {module['name']!r}s primary clock {block_clock.clock!r} "
+                f"is sourced by the external clock '{clk}'. This is not "
+                "supported for alerts. Alerts can only be driven by clocks "
+                "managed by the clkmgr as they require the proper clock gating. "
+                "Set this module's primary clock to a clkmgr-managed clock group "
+                "instead.")
+        # using this info, we can create an LPG identifier and uniquify it via
+        # a dict.
+        lpg_name = '_'.join([clock_group.name, reset_name, reset_domain])
+
+        # if clock group is "unique", add some uniquification to the tag
+        if clock_group.unique and clock_group.sw_cg != "no":
+            lpg_name = f"{module['name']}_{lpg_name}"
+
+    # since the alert handler can tolerate timing delays on LPG indication
+    # signals, we can just use the clock / reset signals of the first block
+    # that belongs to a new unique LPG.
+    return {
+        'name': lpg_name,
+        'clock_group': None if unmanaged_clock else clock_group,
+        'clock_connection': clk,
+        'unmanaged_clock': unmanaged_clock,
+        'unmanaged_reset': is_unmanaged_reset(top, reset_name),
+        'reset_connection': primary_reset,
+    }
+
+
 def create_alert_lpgs(top: ConfigT, name_to_block: IpBlocksT):
     '''Loop over modules and determine number of unique LPGs'''
     lpg_dict = {}
@@ -925,96 +1174,82 @@ def create_alert_lpgs(top: ConfigT, name_to_block: IpBlocksT):
     # ensure the object is already generated before we attempt to use it
     assert isinstance(top['clocks'], Clocks)
     clock_groups = top['clocks'].make_clock_to_group()
+
     for module in top["module"]:
-        # the alert senders are attached to the primary clock of this block,
-        # so let's start by getting that primary clock port of an IP (we need
-        # that to look up the clock connection at the top-level).
         block = name_to_block[module['type']]
-        block_clock = block.get_primary_clock()
-        primary_reset = module['reset_connections'][block_clock.reset]
-
-        # for the purposes of alert handler LPGs, we need to know:
-        #   1) the clock group of the primary clock
-        #   2) the primary reset name
-        #   3) the domain of the primary reset
-        #
-        # 1) figure out the clock group assignment of the primary clock
-        # Get the full clock name and split the hierarchy path, getting the
-        # last element
-        clk = module['clock_connections'][block_clock.clock]
-        # Unmanaged clocks are not part of the LPGs. Unmanaged clocks have the
-        # input signal identifier ('_i') directly in the signal name. Determine
-        # if that clock name is an
-        # unmanaged clock
-        unmanaged_clock = False
-        for clock in top['unmanaged_clocks']._asdict().values():
-            if clock.signal_name == clk:
-                unmanaged_clock = True
-                break
-
-        # 2-3) get reset info
-        reset_name = primary_reset['name']
-        reset_domain = primary_reset['domain']
-
-        if unmanaged_clock:
-            lpg_name = '_'.join([clk, reset_name, reset_domain])
-            unique_cg = False
-        else:
-            clk = clk.split(".")[-1]
-
-            # Discover what clock group we are related to
-            clock_group = clock_groups[clk]
-
-            # using this info, we can create an LPG identifier
-            # and uniquify it via a dict.
-            lpg_name = '_'.join([clock_group.name, reset_name, reset_domain])
-            unique_cg = clock_group.unique and clock_group.sw_cg != "no"
-
-        # if clock group is "unique", add some uniquification to the tag
-        lpg_name = f"{module['name']}_{lpg_name}" if unique_cg else lpg_name
-
-        def append_to_lpg_dict(lpg_dict):
-            # since the alert handler can tolerate timing delays on LPG
-            # indication signals, we can just use the clock / reset signals
-            # of the first block that belongs to a new unique LPG.
-            clock = module['clock_connections'][block_clock.clock]
-            lpg_dict.append({
-                'name':
-                lpg_name,
-                'clock_group':
-                None if unmanaged_clock else clock_group,
-                'clock_connection':
-                clock,
-                'unmanaged_clock':
-                unmanaged_clock,
-                'unmanaged_reset':
-                is_unmanaged_reset(top, reset_name),
-                'reset_connection':
-                primary_reset
-            })
-
         alert_group = module.get('outgoing_alert')
-        if alert_group is not None:
-            if lpg_name not in outgoing_lpg_dict[alert_group]:
-                outgoing_lpg_dict[alert_group][lpg_name] = len(
-                    outgoing_lpg_dict[alert_group])
-                append_to_lpg_dict(top['outgoing_alert_lpgs'][alert_group])
-        else:
-            if lpg_name not in lpg_dict:
-                lpg_dict[lpg_name] = len(lpg_dict)
-                append_to_lpg_dict(top['alert_lpgs'])
 
-        # annotate all alerts of this module to use this LPG
+        # Compute an LPG per partition: each has its own primary clock and
+        # reset, in a potentially different clock group and reset domain. Each
+        # alert then joins the LPG of its owning partition. A non-split block
+        # has a single 'primary' partition, so this is one LPG as before.
+        lpg_names = {}
+        for partition, clock_connections in lib.get_conns_for(
+                module, 'clock_connections'):
+            reset_connections = module.get(
+                lib.partition_key('reset_connections', partition))
+            if (reset_connections is None or
+                    not block.clocking.has_partition(partition)):
+                continue
+
+            lpg_entry = _make_lpg_entry(top, clock_groups, module,
+                                        block.get_primary_clock(partition),
+                                        clock_connections, reset_connections)
+            lpg_name = lpg_entry['name']
+            lpg_names[partition] = lpg_name
+
+            if alert_group is not None:
+                if lpg_name not in outgoing_lpg_dict[alert_group]:
+                    outgoing_lpg_dict[alert_group][lpg_name] = len(
+                        outgoing_lpg_dict[alert_group])
+                    top['outgoing_alert_lpgs'][alert_group].append(lpg_entry)
+            elif lpg_name not in lpg_dict:
+                lpg_dict[lpg_name] = len(lpg_dict)
+                top['alert_lpgs'].append(lpg_entry)
+
+        # annotate all alerts of this module to use the LPG of their partition
         for alert in top['alert']:
             if alert['module_name'] == module['name']:
+                partition = alert.get('partition', PART_PRIMARY)
+                lpg_name = lpg_names.get(partition,
+                                         lpg_names.get(PART_PRIMARY))
                 alert['lpg_name'] = lpg_name
                 alert['lpg_idx'] = lpg_dict[lpg_name]
-        for alert_group, alerts in top['outgoing_alert'].items():
+        for _, alerts in top['outgoing_alert'].items():
             for alert in alerts:
                 if alert['module_name'] == module['name']:
+                    partition = alert.get('partition', PART_PRIMARY)
+                    lpg_name = lpg_names.get(partition,
+                                             lpg_names.get(PART_PRIMARY))
                     alert['lpg_name'] = lpg_name
                     alert['lpg_idx'] = outgoing_lpg_dict[
                         module['outgoing_alert']][lpg_name]
+
+    # Create chiplevel signal definitions for outgoing LPG indication signals
+    sigdefs = []
+    for alert_group, lpgs in top['outgoing_alert_lpgs'].items():
+        if not lpgs:
+            continue
+        for prefix in ("outgoing_lpg_cg_en", "outgoing_lpg_rst_en"):
+            sigdefs.append(
+                OrderedDict([('package', 'prim_mubi_pkg'),
+                             ('struct', 'mubi4'),
+                             ('domain', 'chip'),
+                             ('signame', f"{prefix}_{alert_group}"),
+                             ('width', len(lpgs)),
+                             ('type', 'uni'),
+                             ('special', 'alert'),
+                             ('end_idx', -1),
+                             ('act', 'req'),
+                             ('suffix', ''),
+                             ('default', 'prim_mubi_pkg::MuBi4True')]))
+
+    # Add to inter-pd definitions, avoid duplicates
+    topdefs = top.setdefault("inter_pd",
+                             defaultdict()).setdefault("definitions", [])
+    for sd in sigdefs:
+        if sd["signame"] not in [td["signame"] for td in topdefs]:
+            topdefs.append(sd)
 
 
 def get_interrupt_modules(top: ConfigT,
@@ -1095,6 +1330,7 @@ def amend_interrupt(top: ConfigT,
     default_plic = top.get("default_plic", None)
     interrupts = []
     outgoing_interrupts = defaultdict(list)
+    plic_info = {}
     for m in modules + list(chain(*outgoing_modules.values())):
         ips = list(filter(lambda module: module["name"] == m, top["module"]))
         if len(ips) == 0:
@@ -1114,6 +1350,11 @@ def amend_interrupt(top: ConfigT,
             qual["intr_type"] = signal.intr_type
             qual["default_val"] = signal.default_val
             qual["incoming"] = False
+            # Add power domain info. For split IPs the interrupt is emitted
+            # from the power domain of its owning partition.
+            module_dict = lib.get_module_by_name(top, m)
+            qual["domain"] = lib.get_domain_of_partition(
+                module_dict, signal.partition, top["power"]["default"])
             plic = ip.get("plic", default_plic)
             if plic is not None:
                 qual["plic"] = plic
@@ -1138,8 +1379,56 @@ def amend_interrupt(top: ConfigT,
             qual_irq["outgoing"] = False
             interrupts.append(qual_irq)
 
+    # Determine PLIC info
+    plics = lib.find_modules(top["module"], "rv_plic", use_base_template_type=True)
+    for plic in plics:
+        domain = plic.get("domain", top["power"]["default"])
+        # Interrupt source 0 is tied to 0 to conform to the RISC-V PLIC spec.
+        # The total number of interrupts is the sum of the widths of each entry
+        # in the list over all power domains, plus 1.
+        p_info = {"domain": domain, "count_tot": 1, "count_pd": {}}
+        for pd in top["power"]["domains"]:
+            p_info["count_pd"][pd] = 0
+
+        # Add schaffold to dict
+        plic_info[plic["name"]] = p_info
+
+    # Populate counts
+    for irq in interrupts:
+        if irq["outgoing"]:
+            continue
+        plic_info[irq["plic"]]["count_tot"] += irq.get("width", 1)
+        plic_info[irq["plic"]]["count_pd"][irq["domain"]] += irq.get("width", 1)
+
     top["interrupt"] = interrupts
     top["outgoing_interrupt"] = outgoing_interrupts
+    top["plic_info"] = plic_info
+
+    # Create chiplevel signal definitions
+    sigdefs = []
+    for plic, info in plic_info.items():
+        plic_str = plic + "_" if len(plic_info) > 1 else ""
+        for pd in top["power"]["domains"]:
+            if pd != info["domain"] and info["count_pd"][pd] > 0:
+                sig_name = f"intr_vector{plic_str}_pd_{pd.lower()}"
+                sigdefs.append(
+                    OrderedDict([('package', ''),
+                                 ('struct', 'logic'),
+                                 ('domain', 'chip'),
+                                 ('signame', sig_name),
+                                 ('width', info["count_pd"][pd]),
+                                 ('type', 'uni'),
+                                 ('special', 'interrupt'),
+                                 ('end_idx', -1),
+                                 ('act', 'req'),
+                                 ('suffix', ''),
+                                 ('default', "'0")]))
+
+    # Add to inter-pd definitions
+    topdefs = top.setdefault("inter_pd", defaultdict()).setdefault("definitions", [])
+    for sd in sigdefs:
+        if sd["signame"] not in [td["signame"] for td in topdefs]:
+            topdefs.append(sd)
 
 
 def get_alert_modules(top: ConfigT,
@@ -1177,10 +1466,98 @@ def alert_handler_signals(handler):
     return (f"alert{suffix}_tx", f"alert{suffix}_rx")
 
 
-def get_alert_connections(top: ConfigT,
-                          name_to_block: IpBlocksT,
-                          allow_missing_blocks=False) -> List[str]:
-    """Return an existing top['alert_connections'] or generate one.
+def _make_alert_connection(module: ConfigT, alerts_group: List[Alert],
+                           m_domain: str, handler: Optional[str],
+                           a_domain: str, alert_handler_info: ConfigT,
+                           alert_idx: Dict[str, int],
+                           outgoing_alert_idx: Dict[str, int]) -> ConfigT:
+    '''Build the alert connection for one group of a module's alerts.
+
+    `alerts_group` is sliced out of `m_domain` as one contiguous bus and
+    counted into its handler, so the alert indices in `alert_idx` /
+    `outgoing_alert_idx` and the per-domain counts in `alert_handler_info`
+    advance by the size of the group.
+    '''
+    outgoing = "outgoing_alert" in module
+    alert_comments = []
+    # Generate slices
+    w = len(alerts_group)
+    if outgoing:
+        outgoing_group = module["outgoing_alert"]
+        lo_async = outgoing_alert_idx[outgoing_group]
+        lo = alert_handler_info[outgoing_group]["count_pd"][m_domain]
+        if w > 1:
+            slice = f"{lo + w - 1}:{lo}"
+            slice_async = f"{lo_async + w - 1}:{lo_async}"
+        else:
+            slice = lo
+            slice_async = lo_async
+        async_expr = f"AsyncOnOutgoingAlert{outgoing_group.capitalize()}[{slice_async}]"
+        alert_tx_expr = f"outgoing_alert_{outgoing_group}_tx_o[{slice}]"
+        alert_rx_expr = f"outgoing_alert_{outgoing_group}_rx_i[{slice}]"
+
+        # Increase counts
+        alert_handler_info[outgoing_group]["count_tot"] += w
+        alert_handler_info[outgoing_group]["count_pd"][m_domain] += w
+    else:
+        len_tot = alert_idx[handler]
+        len_pd = alert_handler_info[handler]["count_pd"][m_domain]
+        if m_domain != a_domain:
+            for i in range(w):
+                conn_info = {"src_pd": m_domain, "idx": len_pd + i}
+                alert_handler_info[handler]["connect_pd"][len_tot + i] = conn_info
+
+        alert_tx, alert_rx = alert_handler_signals(handler)
+        lo_async = alert_idx[handler]
+        # Suffixes and indices for alerts to handlers in other domains
+        if m_domain != a_domain:
+            alert_tx += "_o"
+            alert_rx += "_i"
+            lo = alert_handler_info[handler]["count_pd"][m_domain]
+        else:
+            lo = alert_idx[handler]
+
+        if w > 1:
+            slice = f"{lo + w - 1}:{lo}"
+            slice_async = f"{lo_async + w - 1}:{lo_async}"
+        else:
+            slice = lo
+            slice_async = lo_async
+        async_expr = f"{handler}_reg_pkg::AsyncOn[{slice_async}]"
+        alert_tx_expr = f"{alert_tx}[{slice}]"
+        alert_rx_expr = f"{alert_rx}[{slice}]"
+
+        # Increase counts
+        alert_handler_info[handler]["count_tot"] += w
+        alert_handler_info[handler]["count_pd"][m_domain] += w
+
+    # Generate comments, and increment the applicable alert indices
+    for a in alerts_group:
+        if outgoing:
+            alert_comments.append(f"External alert group \"{module['outgoing_alert']}\" "
+                                  f"[{outgoing_alert_idx[module['outgoing_alert']]}]: "
+                                  f"{a.name}")
+            outgoing_alert_idx[module["outgoing_alert"]] += 1
+        else:
+            alert_comments.append(f"{handler}[{alert_idx[handler]}]: {a.name}")
+            alert_idx[handler] += 1
+
+    return {
+        "tx_expr": alert_tx_expr,
+        "rx_expr": alert_rx_expr,
+        "async_expr": async_expr,
+        "comments": alert_comments,
+    }
+
+
+def commit_alert_connections(top: ConfigT,
+                             name_to_block: IpBlocksT,
+                             allow_missing_blocks=False):
+    """Populate alert-related connection information in top
+
+    This function populates top['alert_connections'] and top['alert_handler_info'],
+    and adds the required chip-level signals to connect alert handlers with alert
+    sources in different power domains.
     """
     if "alert_connections" in top:
         return top["alert_connections"]
@@ -1188,7 +1565,33 @@ def get_alert_connections(top: ConfigT,
     default_handler = top.get("default_alert_handler", None)
     connections = defaultdict(list)
 
-    # Construct the connection information here
+    alert_handler_info = defaultdict()
+
+    # Construct info dicts for internal alert handlers
+    alert_handlers = lib.find_modules(top["module"], "alert_handler")
+    for ah in alert_handlers:
+        domain = ah.get("domain", top["power"]["default"])
+        ah_info = {"domain": domain, "count_tot": 0, "count_pd": {}, "connect_pd": {}}
+        for pd in top["power"]["domains"]:
+            ah_info["count_pd"][pd] = 0
+
+        # Add scaffold to dict
+        alert_handler_info[ah["name"]] = ah_info
+
+    # Construct info dicts for external alert handlers
+    alert_handlers = top["outgoing_alert"]
+    for ah in alert_handlers:
+        ah_info = {"domain": "external", "count_tot": 0, "count_pd": {}}
+        for pd in top["power"]["domains"]:
+            ah_info["count_pd"][pd] = 0
+
+        # Add scaffold to dict
+        alert_handler_info[ah] = ah_info
+
+    # Construct the connection information here. For split IPs a module's
+    # alerts are grouped by partition and each partition connects from its own power
+    # domain. The primary partition has the key "module_<name>", the secondary has
+    # "module_<name>_secondary".
     alert_idx = defaultdict(int)
     outgoing_alert_idx = defaultdict(int)
     for module in top["module"]:
@@ -1196,49 +1599,32 @@ def get_alert_connections(top: ConfigT,
         block = name_to_block.get(module["type"])
         if block is None and allow_missing_blocks:
             continue
-        if block.alerts:
-            alert_comments = []
-            handler = module.get("alert_handler", default_handler)
+        if not block.alerts:
+            continue
 
-            # Checking whether there is a handler is done in validation
-            if not outgoing and not handler:
+        handler = module.get("alert_handler", default_handler)
+        if handler is not None:
+            a_domain = alert_handler_info[handler]["domain"]
+        else:
+            a_domain = top["power"]["default"]
+
+        # Checking whether there is a handler is done in validation
+        if not outgoing and not handler:
+            continue
+
+        # Each partition of a split IP is a module of its own with its own
+        # alert bus, so its alerts are sliced and counted into the handler
+        # separately, from that partition's power domain. block.partitions is
+        # ordered primary-first, which keeps the alert indices stable.
+        for partition in block.partitions:
+            alerts_group = block.alerts_for(partition)
+            if not alerts_group:
                 continue
-
-            # Generate slices
-            w = len(block.alerts)
-            if outgoing:
-                outgoing_group = module["outgoing_alert"]
-                lo = outgoing_alert_idx[outgoing_group]
-                slice = f"{lo+w-1}:{lo}"
-                async_expr = f"AsyncOnOutgoingAlert{outgoing_group.capitalize()}[{slice}]"
-                alert_tx_expr = f"outgoing_alert_{outgoing_group}_tx_o[{slice}]"
-                alert_rx_expr = f"outgoing_alert_{outgoing_group}_rx_i[{slice}]"
-            else:
-                alert_tx, alert_rx = alert_handler_signals(handler)
-                lo = alert_idx[handler]
-                slice = f"{lo+w-1}:{lo}"
-                async_expr = f"{handler}_reg_pkg::AsyncOn[{slice}]"
-                alert_tx_expr = f"{alert_tx}[{slice}]"
-                alert_rx_expr = f"{alert_rx}[{slice}]"
-
-            # Generate comments, and increment the applicable alert indices
-            for a in block.alerts:
-                if outgoing:
-                    alert_comments.append(f"External alert group \"{module['outgoing_alert']}\" "
-                                          f"[{outgoing_alert_idx[module['outgoing_alert']]}]: "
-                                          f"{a.name}")
-                    outgoing_alert_idx[module["outgoing_alert"]] += 1
-                else:
-                    alert_comments.append(f"{handler}[{alert_idx[handler]}]: {a.name}")
-                    alert_idx[handler] += 1
-
-            alert_info = {
-                "tx_expr": alert_tx_expr,
-                "rx_expr": alert_rx_expr,
-                "async_expr": async_expr,
-                "comments": alert_comments
-            }
-            connections["module_" + module["name"]] = alert_info
+            pd = lib.get_domain_of_partition(module, partition, top["power"]["default"])
+            conn_key = lib.alert_conn_key(module["name"], partition)
+            connections[conn_key] = _make_alert_connection(
+                module, alerts_group, pd, handler, a_domain,
+                alert_handler_info, alert_idx, outgoing_alert_idx)
 
     # Process incoming alerts
     for alert_group, alerts in top.get("incoming_alert", {}).items():
@@ -1249,7 +1635,7 @@ def get_alert_connections(top: ConfigT,
         w = len(alerts)
         alert_tx, alert_rx = alert_handler_signals(handler)
         lo = alert_idx[handler]
-        slice = f"{lo+w-1}:{lo}"
+        slice = f"{lo + w - 1}:{lo}"
         alert_tx_expr = f"{alert_tx}[{slice}]"
         alert_rx_expr = f"{alert_rx}[{slice}]"
 
@@ -1266,17 +1652,52 @@ def get_alert_connections(top: ConfigT,
         }
         connections["incoming_" + alert_group] = alert_info
 
-    return connections
+    # Create chiplevel signal definitions
+    sigdefs = []
+    proto = OrderedDict([('package', 'prim_alert_pkg'),
+                        ('struct', ''),
+                        ('domain', 'chip'),
+                        ('signame', ''),
+                        ('width', -1),
+                        ('type', 'uni'),
+                        ('special', 'alert'),
+                        ('end_idx', -1),
+                        ('act', 'req'),
+                        ('suffix', ''),
+                        ('default', "'0")])
+
+    for name, info in alert_handler_info.items():
+        signals = alert_handler_signals(name)
+        for pd in top["power"]["domains"]:
+            width = info["count_pd"][pd]
+            if pd != info["domain"] and width > 0:
+                sig_names = (signals[0] + f"_pd_{pd.lower()}",
+                             signals[1] + f"_pd_{pd.lower()}")
+                sig_tx = proto.copy()
+                sig_rx = proto.copy()
+                sig_tx["struct"] = 'alert_tx'
+                sig_rx["struct"] = 'alert_rx'
+                sig_tx["signame"] = sig_names[0]
+                sig_rx["signame"] = sig_names[1]
+                sig_tx["width"] = width
+                sig_rx["width"] = width
+
+                sigdefs.append(sig_tx)
+                sigdefs.append(sig_rx)
+
+    # Add to inter-pd dict, create if nonexistent, avoid duplicates
+    topdefs = top.setdefault("inter_pd", defaultdict()).setdefault("definitions", [])
+    for sd in sigdefs:
+        if sd["signame"] not in [td["signame"] for td in topdefs]:
+            topdefs.append(sd)
+
+    top['alert_connections'] = connections
+    top['alert_handler_info'] = alert_handler_info
 
 
 def commit_alert_modules(top: ConfigT, name_to_block: IpBlocksT):
     """Make sure top['alert_module'] is populated in the final config."""
     top['alert_module'] = get_alert_modules(top, name_to_block)
-
-
-def commit_alert_connections(top: ConfigT, name_to_block: IpBlocksT):
-    """Make sure top['alert_connections'] is populated in the final config."""
-    top['alert_connections'] = get_alert_connections(top, name_to_block)
 
 
 def get_outgoing_alert_modules(top: ConfigT,
@@ -1373,6 +1794,7 @@ def amend_wkup(topcfg: ConfigT,
 
     # create list of wakeup signals
     wakeups = []
+    signal_names = []
     for m in topcfg["module"]:
         block = name_to_block.get(m['type'])
         if block is None and allow_missing_blocks:
@@ -1385,15 +1807,16 @@ def amend_wkup(topcfg: ConfigT,
                 'width': str(signal.bits.width()),
                 'module': m["name"]
             })
+            # Reference the wakeup's inter-module signal, qualified by partition
+            # for a split IP.
+            signal_names.append(_partition_qualify(
+                f"{m['name'].lower()}.{signal.name.lower()}",
+                signal.partition, block.is_split_ip))
     topcfg["wakeups"] = wakeups
 
     pwrmgr = lib.find_module(topcfg['module'], 'pwrmgr')
     if pwrmgr:
         # add wakeup signals to pwrmgr connections if there is one
-        signal_names = [
-            f"{s['module'].lower()}.{s['name'].lower()}"
-            for s in topcfg["wakeups"]
-        ]
         topcfg["inter_module"]["connect"][f"{pwrmgr['name']}.wakeups"] = (
             signal_names)
         log.info("Intermodule signals: {}".format(
@@ -1410,6 +1833,7 @@ def amend_reset_request(topcfg: ConfigT,
 
     # create list of reset signals
     reset_signals = []
+    signal_names = []
     for m in topcfg["module"]:
         log.info("Adding reset requests from module %s" % m["name"])
         block = name_to_block.get(m['type'])
@@ -1424,15 +1848,16 @@ def amend_reset_request(topcfg: ConfigT,
                 'desc': signal.desc,
                 'enabled_after_reset': signal.enabled_after_reset
             })
+            # Reference the reset request's inter-module signal, qualified by
+            # partition for a split IP.
+            signal_names.append(_partition_qualify(
+                "{}.{}".format(m["name"].lower(), signal.name.lower()),
+                signal.partition, block.is_split_ip))
     topcfg["reset_requests"]["peripheral"] = reset_signals
 
     pwrmgr = lib.find_module(topcfg['module'], 'pwrmgr')
     if pwrmgr:
         # add reset requests to pwrmgr connections if there is one
-        signal_names = [
-            "{}.{}".format(s["module"].lower(), s["name"].lower())
-            for s in topcfg["reset_requests"]["peripheral"]
-        ]
         topcfg["inter_module"]["connect"][f"{pwrmgr['name']}.rstreqs"] = (
             signal_names)
     log.info("Intermodule signals: {}".format(
@@ -1487,6 +1912,17 @@ def get_index_and_incr(ctrs: Dict, connection: str, io_dir: str) -> Dict:
     return result
 
 
+def get_pinmux_sig_pads(sig: Dict) -> Tuple[str, ...]:
+    '''Get the pads of a pinmux signal.
+
+    Only the types are checked, if a pad is a valid choice is deferred to the validate step.
+    '''
+    pads = sig.get('pads')
+    if isinstance(pads, list) and all(isinstance(pad, str) for pad in pads):
+        return tuple(pads)
+    return ()
+
+
 def amend_pinmux_io(top: ConfigT,
                     name_to_block: IpBlocksT,
                     allow_missing_blocks=False):
@@ -1501,6 +1937,110 @@ def amend_pinmux_io(top: ConfigT,
     temp['inputs'] = []
     temp['outputs'] = []
 
+    # Port and signal prototypes for cross-PD connections
+    pd_default = top["power"]["default"]
+    m_pinmux = lib.find_module(top["module"], "pinmux")
+    pd_pinmux = m_pinmux.get("domain", pd_default)
+
+    port_proto = OrderedDict([('package', ''),
+                              ('struct', 'logic'),
+                              ('domain', ''),
+                              ('inter_pd', True),
+                              ('signame', ''),
+                              ('signame_chip', ''),
+                              ('width', -1),
+                              ('type', 'uni'),
+                              ('default', "'0"),
+                              ('direction', 'invalid'),
+                              ('conn_type', False),
+                              ('index', -1),
+                              ('netname', '')])
+
+    sig_proto = OrderedDict([('package', ''),
+                             ('struct', 'logic'),
+                             ('domain', 'chip'),
+                             ('signame', ''),
+                             ('width', -1),
+                             ('type', 'uni'),
+                             ('end_idx', -1),
+                             ('act', ''),
+                             ('suffix', ''),
+                             ('default', "'0")])
+
+    inter_pd_ports = []
+    chiplevel_sigs = []
+
+    # Helper function
+    def add_inter_pd_port_and_sig(sig_name, width, pd_mod, stem, mod_dir):
+        """Create ports for both PDs and a chiplevel signal for one IO signal.
+
+        mod_dir is the module port direction ('in' or 'out'); the pinmux port
+        gets the opposite direction. Port signames are stem + '_o'/'_i' to
+        match their respective directions.
+        """
+        pinm_dir = 'in' if mod_dir == 'out' else 'out'
+        mod_sfx = '_o' if mod_dir == 'out' else '_i'
+        pinm_sfx = '_i' if mod_dir == 'out' else '_o'
+
+        port_mod = port_proto.copy()
+        port_mod["domain"] = pd_mod
+        port_mod["signame"] = sig_name + stem + mod_sfx
+        port_mod["netname"] = sig_name + stem
+        port_mod["width"] = width
+        port_mod["direction"] = mod_dir
+
+        port_pinm = port_mod.copy()
+        port_pinm["domain"] = pd_pinmux
+        port_pinm["signame"] = sig_name + stem + pinm_sfx
+        port_pinm["direction"] = pinm_dir
+
+        chip_sig = sig_proto.copy()
+        chip_sig["signame"] = sig_name + stem
+        chip_sig["width"] = width
+
+        inter_pd_ports.append(port_mod)
+        inter_pd_ports.append(port_pinm)
+        chiplevel_sigs.append(chip_sig)
+
+    for m in top["module"]:
+        block = name_to_block.get(m['type'])
+        if block is None and allow_missing_blocks:
+            continue
+
+        for sig in block.get_signals_as_list_of_dicts(m.get('param_decl')):
+            # Each CIO belongs to the power domain of its owning partition.
+            pd_sig = lib.get_domain_of_partition(
+                m, sig.get('partition', PART_PRIMARY), pd_default)
+            # Skip all modules that are in the same PD as the pinmux.
+            if pd_sig == pd_pinmux:
+                continue
+
+            sig_name = f"cio_{m['name']}_{sig['name']}"
+
+            # Required objects to be created:
+            # 1) Ports for both PDs
+            # 2) Chiplevel signal
+            if sig["type"] in ['output', 'inout']:
+                add_inter_pd_port_and_sig(sig_name, sig['width'],
+                                          pd_sig, '_d2p', 'out')
+                add_inter_pd_port_and_sig(sig_name, sig['width'],
+                                          pd_sig, '_en_d2p', 'out')
+
+            if sig["type"] in ['input', 'inout']:
+                add_inter_pd_port_and_sig(sig_name, sig['width'],
+                                          pd_sig, '_p2d', 'in')
+
+    # Bring signame_chip into the expected dict format
+    for p in inter_pd_ports:
+        signame_chip = {}
+        for tgt in top["targets"]:
+            signame_chip[tgt["name"]] = p["netname"]
+        p["signame_chip"] = signame_chip
+
+    pinmux.setdefault("inter_pd", defaultdict())
+    pinmux["inter_pd"]["ports"] = inter_pd_ports
+    pinmux["inter_pd"]["definitions"] = chiplevel_sigs
+
     for sig in pinmux['signals']:
         # Get the signal information from the IP block type of this instance/
         mod_name = sig['instance']
@@ -1512,7 +2052,15 @@ def amend_pinmux_io(top: ConfigT,
         block = name_to_block.get(m['type'])
         if block is None and allow_missing_blocks:
             continue
-        sig_attr = sig.get('attr', 'BidirStd')
+        # Fields of the pinmux signal entry added to each of its IOs.
+        sig_fields = {
+            'pads': get_pinmux_sig_pads(sig),
+            'attr': sig.get('attr', 'BidirStd'),
+            'connection': sig['connection'],
+            'desc': sig['desc']
+        }
+        if 'default' in sig:
+            sig_fields['default'] = sig['default']
         # If the signal is explicitly named.
         if sig['port'] != '':
 
@@ -1525,7 +2073,7 @@ def amend_pinmux_io(top: ConfigT,
                 idx = -1
                 sig_name = sig['port']
 
-            sig_inst = deepcopy(block.get_signal_by_name_as_dict(sig_name))
+            sig_inst = deepcopy(block.get_signal_by_name_as_dict(sig_name, m.get('param_decl')))
 
             if idx >= 0 and idx >= sig_inst['width']:
                 raise SystemExit(f"Index {idx} is out of bounds for signal "
@@ -1533,56 +2081,56 @@ def amend_pinmux_io(top: ConfigT,
                                  "{}.".format(sig_inst['width']))
             if idx == -1 and sig_inst['width'] != 1:
                 raise SystemExit(f"Bus signal {sig_name} requires an index.")
+            if idx >= 0 and sig_inst['width'] == 1:
+                raise SystemExit(f"Signal {mod_name}.{sig_name} is not a bus "
+                                 "and must not have an index.")
 
             # If we got this far we know that the signal is valid and exists.
             # Augment this signal instance with additional information.
-            sig_inst.update({
-                'idx': idx,
-                'pad': sig['pad'],
-                'attr': sig_attr,
-                'connection': sig['connection'],
-                'desc': sig['desc']
-            })
+            sig_inst.update({'idx': idx, **sig_fields})
             sig_inst['name'] = mod_name + '_' + sig_inst['name']
+            sig_inst['domain'] = lib.get_domain_of_partition(
+                m, sig_inst.get('partition', PART_PRIMARY), pd_default)
             append_io_signal(temp, sig_inst)
 
         # Otherwise the name is a wildcard for selecting all available IO
         # signals of this block and we need to extract them here one by one
         # signals here.
         else:
-            sig_list = deepcopy(block.get_signals_as_list_of_dicts())
+            sig_list = deepcopy(block.get_signals_as_list_of_dicts(m.get('param_decl')))
 
             for sig_inst in sig_list:
                 # If this is a multibit signal, unroll the bus and
                 # generate a single bit IO signal entry for each one.
+                pd_sig = lib.get_domain_of_partition(
+                    m, sig_inst.get('partition', PART_PRIMARY), pd_default)
                 if sig_inst['width'] > 1:
                     for idx in range(sig_inst['width']):
                         sig_inst_copy = deepcopy(sig_inst)
-                        sig_inst_copy.update({
-                            'idx': idx,
-                            'pad': sig['pad'],
-                            'attr': sig_attr,
-                            'connection': sig['connection'],
-                            'desc': sig['desc']
-                        })
+                        sig_inst_copy.update({'idx': idx, **sig_fields})
                         sig_inst_copy['name'] = sig[
                             'instance'] + '_' + sig_inst_copy['name']
+                        sig_inst_copy['domain'] = pd_sig
                         append_io_signal(temp, sig_inst_copy)
                 else:
-                    sig_inst.update({
-                        'idx': -1,
-                        'pad': sig['pad'],
-                        'attr': sig_attr,
-                        'connection': sig['connection'],
-                        'desc': sig['desc']
-                    })
+                    sig_inst.update({'idx': -1, **sig_fields})
                     sig_inst['name'] = sig['instance'] + '_' + sig_inst['name']
+                    sig_inst['domain'] = pd_sig
                     append_io_signal(temp, sig_inst)
 
     # Now that we've collected all input and output signals,
     # we can go through once again and stack them into one unified
     # list, and calculate MIO/DIO global indices.
     pinmux['ios'] = (temp['inouts'] + temp['inputs'] + temp['outputs'])
+
+    # Each IO must be covered by exactly one pinmux signal entry.
+    known_ios = set()
+    for sig in pinmux['ios']:
+        key = (sig['name'], sig['idx'])
+        if key in known_ios:
+            name = sig['name'] if sig['idx'] < 0 else f"{sig['name']}[{sig['idx']}]"
+            raise SystemExit(f"Pinmux IO {name} is covered by multiple pinmux signal entries.")
+        known_ios.add(key)
 
     # Remember these counts to facilitate the RTL generation
     pinmux['io_counts'] = {
@@ -1625,13 +2173,15 @@ def amend_pinmux_io(top: ConfigT,
 
     known_mapped_dio_pads = {}
     for sig in pinmux['ios']:
-        if sig['connection'] in ['muxed', 'manual']:
+        # An invalid pads list of a direct signal is reported by validate.
+        if sig['connection'] != 'direct' or len(sig['pads']) != 1:
             continue
-        if sig['pad'] in known_mapped_dio_pads:
+        padname = sig['pads'][0]
+        if padname in known_mapped_dio_pads:
             raise SystemExit(
                 'Cannot have multiple IOs mapped to the same DIO pad {}'.
-                format(sig['pad']))
-        known_mapped_dio_pads[sig['pad']] = sig
+                format(padname))
+        known_mapped_dio_pads[padname] = sig
 
     for target in targets:
         for entry in target['pinmux']['special_signals']:

@@ -13,7 +13,7 @@ package otbn_reg_pkg;
   parameter int BlockAw = 16;
 
   // Number of registers for every interface
-  parameter int NumRegs = 11;
+  parameter int NumRegs = 15;
 
   // Alert indices
   typedef enum int {
@@ -55,8 +55,18 @@ package otbn_reg_pkg;
   } otbn_reg2hw_cmd_reg_t;
 
   typedef struct packed {
-    logic        q;
-    logic        qe;
+    struct packed {
+      logic        q;
+      logic        qe;
+    } urnd_ctrl_enabled;
+    struct packed {
+      logic        q;
+      logic        qe;
+    } wfi_enabled;
+    struct packed {
+      logic        q;
+      logic        qe;
+    } software_errs_fatal;
   } otbn_reg2hw_ctrl_reg_t;
 
   typedef struct packed {
@@ -92,6 +102,10 @@ package otbn_reg_pkg;
       logic        q;
       logic        qe;
     } imem_intg_violation;
+    struct packed {
+      logic        q;
+      logic        qe;
+    } mai_software_error;
     struct packed {
       logic        q;
       logic        qe;
@@ -142,7 +156,15 @@ package otbn_reg_pkg;
   } otbn_hw2reg_intr_state_reg_t;
 
   typedef struct packed {
-    logic        d;
+    struct packed {
+      logic        d;
+    } urnd_ctrl_enabled;
+    struct packed {
+      logic        d;
+    } wfi_enabled;
+    struct packed {
+      logic        d;
+    } software_errs_fatal;
   } otbn_hw2reg_ctrl_reg_t;
 
   typedef struct packed {
@@ -175,6 +197,9 @@ package otbn_reg_pkg;
     struct packed {
       logic        d;
     } imem_intg_violation;
+    struct packed {
+      logic        d;
+    } mai_software_error;
     struct packed {
       logic        d;
     } rnd_fips_chk_fail;
@@ -246,23 +271,23 @@ package otbn_reg_pkg;
 
   // Register -> HW type
   typedef struct packed {
-    otbn_reg2hw_intr_state_reg_t intr_state; // [116:116]
-    otbn_reg2hw_intr_enable_reg_t intr_enable; // [115:115]
-    otbn_reg2hw_intr_test_reg_t intr_test; // [114:113]
-    otbn_reg2hw_alert_test_reg_t alert_test; // [112:109]
-    otbn_reg2hw_cmd_reg_t cmd; // [108:100]
-    otbn_reg2hw_ctrl_reg_t ctrl; // [99:98]
-    otbn_reg2hw_err_bits_reg_t err_bits; // [97:66]
+    otbn_reg2hw_intr_state_reg_t intr_state; // [122:122]
+    otbn_reg2hw_intr_enable_reg_t intr_enable; // [121:121]
+    otbn_reg2hw_intr_test_reg_t intr_test; // [120:119]
+    otbn_reg2hw_alert_test_reg_t alert_test; // [118:115]
+    otbn_reg2hw_cmd_reg_t cmd; // [114:106]
+    otbn_reg2hw_ctrl_reg_t ctrl; // [105:100]
+    otbn_reg2hw_err_bits_reg_t err_bits; // [99:66]
     otbn_reg2hw_insn_cnt_reg_t insn_cnt; // [65:33]
     otbn_reg2hw_load_checksum_reg_t load_checksum; // [32:0]
   } otbn_reg2hw_t;
 
   // HW -> register type
   typedef struct packed {
-    otbn_hw2reg_intr_state_reg_t intr_state; // [107:106]
-    otbn_hw2reg_ctrl_reg_t ctrl; // [105:105]
-    otbn_hw2reg_status_reg_t status; // [104:96]
-    otbn_hw2reg_err_bits_reg_t err_bits; // [95:80]
+    otbn_hw2reg_intr_state_reg_t intr_state; // [110:109]
+    otbn_hw2reg_ctrl_reg_t ctrl; // [108:106]
+    otbn_hw2reg_status_reg_t status; // [105:97]
+    otbn_hw2reg_err_bits_reg_t err_bits; // [96:80]
     otbn_hw2reg_fatal_alert_cause_reg_t fatal_alert_cause; // [79:64]
     otbn_hw2reg_insn_cnt_reg_t insn_cnt; // [63:32]
     otbn_hw2reg_load_checksum_reg_t load_checksum; // [31:0]
@@ -280,17 +305,24 @@ package otbn_reg_pkg;
   parameter logic [BlockAw-1:0] OTBN_FATAL_ALERT_CAUSE_OFFSET = 16'h 20;
   parameter logic [BlockAw-1:0] OTBN_INSN_CNT_OFFSET = 16'h 24;
   parameter logic [BlockAw-1:0] OTBN_LOAD_CHECKSUM_OFFSET = 16'h 28;
+  parameter logic [BlockAw-1:0] OTBN_SCRATCH_0_OFFSET = 16'h 2000;
+  parameter logic [BlockAw-1:0] OTBN_SCRATCH_1_OFFSET = 16'h 2004;
+  parameter logic [BlockAw-1:0] OTBN_SCRATCH_2_OFFSET = 16'h 2008;
+  parameter logic [BlockAw-1:0] OTBN_SCRATCH_3_OFFSET = 16'h 200c;
 
   // Reset values for hwext registers and their fields
   parameter logic [0:0] OTBN_INTR_TEST_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_INTR_TEST_DONE_RESVAL = 1'h 0;
-  parameter logic [1:0] OTBN_ALERT_TEST_RESVAL = 2'h 0;
+  parameter logic [31:0] OTBN_ALERT_TEST_RESVAL = 32'h 80000000;
   parameter logic [0:0] OTBN_ALERT_TEST_FATAL_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ALERT_TEST_RECOV_RESVAL = 1'h 0;
+  parameter logic [0:0] OTBN_ALERT_TEST_REGWEN_RESVAL = 1'h 1;
   parameter logic [7:0] OTBN_CMD_RESVAL = 8'h 0;
   parameter logic [7:0] OTBN_CMD_CMD_RESVAL = 8'h 0;
-  parameter logic [0:0] OTBN_CTRL_RESVAL = 1'h 0;
+  parameter logic [2:0] OTBN_CTRL_RESVAL = 3'h 0;
   parameter logic [0:0] OTBN_CTRL_SOFTWARE_ERRS_FATAL_RESVAL = 1'h 0;
+  parameter logic [0:0] OTBN_CTRL_WFI_ENABLED_RESVAL = 1'h 0;
+  parameter logic [0:0] OTBN_CTRL_URND_CTRL_ENABLED_RESVAL = 1'h 0;
   parameter logic [23:0] OTBN_ERR_BITS_RESVAL = 24'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_BAD_DATA_ADDR_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_BAD_INSN_ADDR_RESVAL = 1'h 0;
@@ -300,6 +332,7 @@ package otbn_reg_pkg;
   parameter logic [0:0] OTBN_ERR_BITS_KEY_INVALID_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_RND_REP_CHK_FAIL_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_RND_FIPS_CHK_FAIL_RESVAL = 1'h 0;
+  parameter logic [0:0] OTBN_ERR_BITS_MAI_SOFTWARE_ERROR_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_IMEM_INTG_VIOLATION_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_DMEM_INTG_VIOLATION_RESVAL = 1'h 0;
   parameter logic [0:0] OTBN_ERR_BITS_REG_INTG_VIOLATION_RESVAL = 1'h 0;
@@ -333,22 +366,30 @@ package otbn_reg_pkg;
     OTBN_ERR_BITS,
     OTBN_FATAL_ALERT_CAUSE,
     OTBN_INSN_CNT,
-    OTBN_LOAD_CHECKSUM
+    OTBN_LOAD_CHECKSUM,
+    OTBN_SCRATCH_0,
+    OTBN_SCRATCH_1,
+    OTBN_SCRATCH_2,
+    OTBN_SCRATCH_3
   } otbn_id_e;
 
   // Register width information to check illegal writes
-  parameter logic [3:0] OTBN_PERMIT [11] = '{
+  parameter logic [3:0] OTBN_PERMIT [15] = '{
     4'b 0001, // index[ 0] OTBN_INTR_STATE
     4'b 0001, // index[ 1] OTBN_INTR_ENABLE
     4'b 0001, // index[ 2] OTBN_INTR_TEST
-    4'b 0001, // index[ 3] OTBN_ALERT_TEST
+    4'b 1111, // index[ 3] OTBN_ALERT_TEST
     4'b 0001, // index[ 4] OTBN_CMD
     4'b 0001, // index[ 5] OTBN_CTRL
     4'b 0001, // index[ 6] OTBN_STATUS
     4'b 0111, // index[ 7] OTBN_ERR_BITS
     4'b 0001, // index[ 8] OTBN_FATAL_ALERT_CAUSE
     4'b 1111, // index[ 9] OTBN_INSN_CNT
-    4'b 1111  // index[10] OTBN_LOAD_CHECKSUM
+    4'b 1111, // index[10] OTBN_LOAD_CHECKSUM
+    4'b 1111, // index[11] OTBN_SCRATCH_0
+    4'b 1111, // index[12] OTBN_SCRATCH_1
+    4'b 1111, // index[13] OTBN_SCRATCH_2
+    4'b 1111  // index[14] OTBN_SCRATCH_3
   };
 
 endpackage

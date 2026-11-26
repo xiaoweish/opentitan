@@ -38,7 +38,7 @@ In addition, it instantiates the following interfaces, connects them to the DUT 
 * [TileLink host interface](../../../dv/sv/tl_agent/README.md)
 * SYSRST_CTRL IOs
 * Interrupts ([`pins_if`](../../../dv/sv/common_ifs/README.md))
-* Alerts ([`alert_esc_if`](../../../dv/sv/alert_esc_agent/README.md))
+* Alerts ([`alert_if`](../../../dv/sv/alert_agent/README.md))
 
 ### Common DV utility components
 The following utilities provide generic helper tasks and functions to perform activities that are common across the project:
@@ -57,14 +57,14 @@ The SYSRST_CTRL testbench instantiates (already handled in CIP base env) [tl_age
 This provides the ability to drive and independently monitor random traffic via the TL host interface into the SYSRST_CTRL device.
 
 ### Alert_agents
-SYSRST_CTRL testbench instantiates (already handled in CIP base env) [alert_agents](../../../dv/sv/alert_esc_agent/README.md):
+SYSRST_CTRL testbench instantiates (already handled in CIP base env) [alert_agents](../../../dv/sv/alert_agent/README.md):
 [list alert names].
 The alert_agents provide the ability to drive and independently monitor alert handshakes via alert interfaces in SYSRST_CTRL device.
 
 ### UVM RAL Model
 The SYSRST_CTRL RAL model is created with the [`ralgen`](../../../dv/tools/ralgen/README.md) FuseSoC generator script automatically when the simulation is at the build stage.
 
-It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md):
+It can be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md).
 
 ### Stimulus strategy
 #### Test sequences
@@ -107,11 +107,11 @@ The `sysrst_ctrl_scoreboard` is primarily used for end to end checking.
 * CheckEcPwrOnRst: Checks ec_rst_l_o is asserted active low when it is in reset.
 
 ## Building and running tests
-We are using our in-house developed [regression tool](../../../../util/dvsim/README.md) for building and running our tests and regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 Please take a look at the link for detailed information on the usage, capabilities, features and known issues.
 Here's how to run a smoke test:
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/ip/sysrst_ctrl/dv/sysrst_ctrl_sim_cfg.hjson -i sysrst_ctrl_smoke
+$ dvsim $REPO_TOP/hw/ip/sysrst_ctrl/dv/sysrst_ctrl_sim_cfg.hjson -i sysrst_ctrl_smoke
 ```
 
 ## Testplan

@@ -19,17 +19,14 @@
     rst_mbx_ni:
     {
       name: lc
-      domain: "0"
+      domain: Main
     }
   }
+  domain: Main
   clock_connections:
   {
-    clk_mbx_i: clkmgr_aon_clocks.clk_main_infra
+    clk_mbx_i: clkmgr_clocks_i.clk_main_infra
   }
-  domain:
-  [
-    "0"
-  ]
   connections:
   {
     mbx:
@@ -323,9 +320,9 @@
       width: 1
       default: ""
       external: true
-      top_signame: mbx_tl
       conn_type: false
       index: -1
+      top_signame: mbx_tl
     }
     {
       name: tl_mbx0__soc
@@ -336,6 +333,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx0_soc_tl_d
       index: -1
     }
@@ -348,6 +346,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx1_soc_tl_d
       index: -1
     }
@@ -360,6 +359,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx2_soc_tl_d
       index: -1
     }
@@ -372,6 +372,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx3_soc_tl_d
       index: -1
     }
@@ -384,6 +385,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx4_soc_tl_d
       index: -1
     }
@@ -396,6 +398,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx5_soc_tl_d
       index: -1
     }
@@ -408,6 +411,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx6_soc_tl_d
       index: -1
     }
@@ -420,6 +424,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx_pcie0_soc_tl_d
       index: -1
     }
@@ -432,6 +437,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: mbx_pcie1_soc_tl_d
       index: -1
     }
@@ -444,6 +450,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: racl_ctrl_tl
       index: -1
     }
@@ -456,6 +463,7 @@
       inst_name: mbx
       width: 1
       default: ""
+      domain: Main
       top_signame: ac_range_check_tl
       index: -1
     }

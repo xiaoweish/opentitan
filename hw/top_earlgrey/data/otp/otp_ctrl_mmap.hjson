@@ -16,7 +16,7 @@
 {
     otp: {
         width: "2", // bytes
-        depth: "1024"
+        depth: "1128"
     }
 
     // Definition of scrambling and digest constants and keys.
@@ -35,6 +35,10 @@
             }
             {
                 name:  "Secret2Key",
+                value: "<random>",
+            }
+            {
+                name:  "Secret3Key",
                 value: "<random>",
             }
         ]
@@ -81,6 +85,7 @@
             integrity:      false, // Do not use integrity (ECC) on this partition.
             bkout_type:     false, // Do not generate a breakout type for this partition.
             skip_sw_header: true,
+            zeroizable:     false,
             items: [
                 {
                     name: "SCRATCH",
@@ -107,10 +112,11 @@
             key_sel:    "NoKey",
             integrity:  true,  // Use integrity (ECC) on this partition.
             bkout_type: false, // Do not generate a breakout type for this partition.
+            zeroizable: false,
             items: [
                 {
                     name: "CREATOR_SW_CFG_AST_CFG",
-                    size: "156",
+                    size: "216",
                     desc: '''
                     AST configuration data. These values get blindly copied to
                     the AST CSRs during ROM execution.
@@ -146,35 +152,36 @@
                     '''
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_DATA_DEFAULT_CFG",
+                    name: "CREATOR_SW_CFG_NVM_DATA_DEFAULT_CFG",
                     size: "4",
                     desc: '''
                     The default scrambling, ECC, and high endurance
-                    configuration settings for flash data pages set during ROM
-                    execution.
+                    configuration settings for NVM (flash or RRAM) data pages
+                    set during ROM execution.
                     '''
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_INFO_BOOT_DATA_CFG",
+                    name: "CREATOR_SW_CFG_NVM_INFO_BOOT_DATA_CFG",
                     size: "4",
                     desc: '''
                     The scrambling, ECC, and high endurance configuration
-                    settings for the boot data flash info pages set during ROM
-                    execution.
+                    settings for the boot data NVM (flash or RRAM) info pages
+                    set during ROM execution.
                     '''
                 }
                 {
-                    name: "CREATOR_SW_CFG_FLASH_HW_INFO_CFG_OVERRIDE",
+                    name: "CREATOR_SW_CFG_NVM_HW_INFO_CFG_OVERRIDE",
                     size: "4",
                     desc: '''
                     Scrambling and ECC configuration overrides (set by the ROM)
-                    for the Creator and OwnerSeed flash info pages (pages 1 and
-                    2 in partition 0) that are hardwired to the keygmr. By
-                    default, scrambling and ECC on these flash info pages must
-                    be enabled in order to successfully crank the keygmr (in the
-                    ROM_EXT). However, values of kMultiBitBool4True for each
-                    subfield in this field will disable this requirement. See
-                    the HW_INFO_CFG_OVERRIDE flash_ctrl CSR for more details.
+                    for the Creator and OwnerSeed NVM (flash or RRAM) info
+                    pages that are hardwired to the keygmr. By default,
+                    scrambling and ECC on these info pages must be enabled in
+                    order to successfully crank the keygmr (in the ROM_EXT).
+                    However, values of kMultiBitBool4True for each subfield in
+                    this field will disable this requirement. See the
+                    HW_INFO_CFG_OVERRIDE flash_ctrl/rram_ctrl CSR for more
+                    details.
                     '''
                 }
                 {
@@ -337,6 +344,19 @@
                     '''
                 }
                 {
+                    name: "CREATOR_SW_CFG_RNG_ADAPTPS_THRESHOLDS",
+                    size: "4",
+                    desc: '''
+                    The adaptive proportion symbol health test thresholds to
+                    enable entropy_src with during ROM execution.
+                    This must be configured if CREATOR_SW_CFG_RNG_EN is true.
+                    The LSBs contain the boot-time / bypass mode threshold
+                    value.
+                    The MSBs contain the value for the FIPS / CC compliant mode.
+                    See entropy_src documentation for more details.
+                    '''
+                }
+                {
                     name: "CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS",
                     size: "4",
                     desc: '''
@@ -477,18 +497,10 @@
                     '''
                 }
                 {
-                    name: "CREATOR_SW_CFG_IMMUTABLE_ROM_EXT_SHA256_HASH",
-                    size: "32",
+                    name: "CREATOR_SW_CFG_IMMUTABLE_ROM_EXT_SHA384_HASH",
+                    size: "48",
                     desc: '''
-                    SHA256 hash of the immutable ROM_EXT section.
-                    '''
-                }
-                {
-                    name: "CREATOR_SW_CFG_RESERVED",
-                    size: "32",
-                    desc: '''
-                    Unused bits in the CREATOR_SW_CFG OTP partition. These can
-                    be claimed by software as needed.
+                    SHA384 hash of the immutable ROM_EXT section.
                     '''
                 }
             ],
@@ -509,6 +521,7 @@
             key_sel:    "NoKey",
             integrity:  true,
             bkout_type: false,
+            zeroizable: false,
             items: [
                 {
                     name: "OWNER_SW_CFG_ROM_ERROR_REPORTING",
@@ -801,24 +814,24 @@
                 {
                     // Datatype: hardened_bool_t
                     // True enables, all other values default behavior.
-                    name: "OWNER_SW_CFG_ROM_FLASH_ECC_EXC_HANDLER_EN",
+                    name: "OWNER_SW_CFG_ROM_NVM_ECC_EXC_HANDLER_EN",
                     size: "4",
                     desc: '''
-                    Whether or not the ROM should use the flash ECC exception
-                    handler during execution. A value of kHardenedBoolTrue
-                    allows the ROM to use an the exception handler that recovers
-                    gracefully and continues the boot process if a flash ECC
-                    error is encountered during verification of a specific
-                    ROM_EXT slot. This enables the ROM to attempt booting the
-                    next ROM_EXT slot if the first slot attempted has been
-                    corrupted. All other values trigger default ROM exception
-                    handling, which is all exceptions trigger a chip shutdown
-                    and reset.
+                    Whether or not the ROM should use the NVM (flash or RRAM)
+                    ECC exception handler during execution. A value of
+                    kHardenedBoolTrue allows the ROM to use the exception
+                    handler that recovers gracefully and continues the boot
+                    process if an NVM ECC error is encountered during
+                    verification of a specific ROM_EXT slot. This enables the
+                    ROM to attempt booting the next ROM_EXT slot if the first
+                    slot attempted has been corrupted. All other values
+                    trigger default ROM exception handling, which is all
+                    exceptions trigger a chip shutdown and reset.
                     '''
                 }
                 {
                     name: "OWNER_SW_CFG_RESERVED",
-                    size: "128",
+                    size: "96",
                     desc: '''
                     Unused bits in the OWNER_SW_CFG OTP partition. These can be
                     claimed by software as needed.
@@ -843,6 +856,7 @@
                     key_sel:    "NoKey",
                     integrity:  true,
                     bkout_type: false,
+                    zeroizable: false,
                     items: [
                         {
                             name: "ROT_CREATOR_AUTH_CODESIGN_ECDSA_KEY_TYPE0",
@@ -949,6 +963,7 @@
                     key_sel:    "NoKey",
                     integrity:  true,
                     bkout_type: false,
+                    zeroizable: false,
                     items: [
                         {
                             name: "ROT_CREATOR_AUTH_STATE_ECDSA_KEY0",
@@ -1011,6 +1026,7 @@
             integrity:      true,
             bkout_type:     true,
             skip_sw_header: true,
+            zeroizable:     false,
             items: [
                 {
                     name:        "DEVICE_ID",
@@ -1051,6 +1067,7 @@
             integrity:      true,
             bkout_type:     true,
             skip_sw_header: true,
+            zeroizable:     false,
             items: [
                 {
                     name:        "EN_SRAM_IFETCH",
@@ -1061,18 +1078,6 @@
                     Enablement of execute from SRAM switch in the sram_ctrl (see
                     EXEC CSR). A kMultiBitBool8True value enables, while all
                     other values disable.
-                    '''
-                },
-                {
-                    name:        "EN_CSRNG_SW_APP_READ",
-                    size:        "1",
-                    ismubi:      true,
-                    inv_default: false,
-                    desc: '''
-                    Enablement of CSRNG software application interface. A
-                    kMultiBitBool8True value enables, while all other values
-                    disable. Enablement is required to extract output from
-                    CSRNG via software.
                     '''
                 },
                 {
@@ -1106,6 +1111,7 @@
             integrity:      true,
             bkout_type:     false,
             skip_sw_header: true,
+            zeroizable:     true,
             items: [
                 {
                     name: "TEST_UNLOCK_TOKEN",
@@ -1138,6 +1144,7 @@
             integrity:      true,
             bkout_type:     false,
             skip_sw_header: true,
+            zeroizable:     true,
             items: [
                 {
                     name: "NVM_ADDR_KEY_SEED",
@@ -1172,6 +1179,7 @@
             integrity:      true,
             bkout_type:     false,
             skip_sw_header: true,
+            zeroizable:     true,
             items: [
                 {
                     name: "RMA_TOKEN",
@@ -1180,19 +1188,61 @@
                 }
                 {
                     name: "CREATOR_ROOT_KEY_SHARE0",
+                    // Key shares can be reduced to 256 bit if the top selects
+                    // KdfEngineSel==`KdfEngineKmac` for the keymgr_dpe. In addition, the
+                    // parameter `InternalKeyWidth` must be set to 256b.
                     inv_default: "<random>",
-                    size: "32",
+                    size: "48",
                     iskeymgr_creator: true
                 }
                 {
                     name: "CREATOR_ROOT_KEY_SHARE1",
                     inv_default: "<random>",
-                    size: "32"
+                    size: "48"
                     iskeymgr_creator: true
                 }
             ],
             desc: '''Secret partition 2.
             This contains RMA unlock token, creator root key, and creator seed.
+            '''
+        }
+        {
+            name:           "SECRET3",
+            variant:        "Buffered",
+            secret:         true,
+            sw_digest:      false,
+            hw_digest:      true,
+            write_lock:     "Digest",
+            read_lock:      "Digest",
+            ignore_read_lock_in_rma: true,
+            key_sel:        "Secret3Key",
+            integrity:      true,
+            bkout_type:     false,
+            skip_sw_header: true,
+            zeroizable:     true,
+            items: [
+                {
+                    name: "FIELD_ENTROPY",
+                    // If this partition is not provisioned or the `FIELD_ENTROPY` is all-zeros, then
+                    // the keymgr_dpe will fall back to a netlist secret for the `FIELD_ENTROPY`.
+                    inv_default: "<random>",
+                    size: "32"
+                }
+                {
+                    name: "SECONDARY_ROOT_KEY_SHARE0",
+                    // Even if the partition is provisioned, an all-zeros value in either share will
+                    // invalidate the secondary root key.
+                    inv_default: "<random>",
+                    size: "48"
+                }
+                {
+                    name: "SECONDARY_ROOT_KEY_SHARE1",
+                    inv_default: "<random>",
+                    size: "48"
+                }
+            ],
+            desc: '''Secret partition 3.
+            This contains the field entropy and the secondary root key, both consumed by the keymgr_dpe.
             '''
         }
         {
@@ -1207,6 +1257,7 @@
             integrity:      true,
             bkout_type:     false,
             skip_sw_header: true,
+            zeroizable:     false,
             items: [
                 // The life cycle transition count is specified
                 // first such that any programming attempt of the life cycle

@@ -18,12 +18,10 @@ class clkmgr_env_cfg extends cip_base_env_cfg #(
   virtual clk_rst_if     io_clk_rst_vif;
   virtual clk_rst_if     main_clk_rst_vif;
   virtual clk_rst_if     usb_clk_rst_vif;
-  virtual clk_rst_if     io_div2_clk_rst_vif;
   virtual clk_rst_if     io_div4_clk_rst_vif;
 
   virtual clk_rst_if root_main_clk_rst_vif;
   virtual clk_rst_if root_io_clk_rst_vif;
-  virtual clk_rst_if root_io_div2_clk_rst_vif;
   virtual clk_rst_if root_io_div4_clk_rst_vif;
   virtual clk_rst_if root_usb_clk_rst_vif;
 
@@ -32,9 +30,14 @@ class clkmgr_env_cfg extends cip_base_env_cfg #(
 
   `uvm_object_new
 
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
+  // The primary clock `clk_i` runs at the frequency of its source clock, io_div4.
+  constraint clk_freq_mhz_c {
+    clk_freq_mhz == IoDiv4ClkHz / 1_000_000;
+  }
+
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
     list_of_alerts = clkmgr_env_pkg::LIST_OF_ALERTS;
-    super.initialize(csr_base_addr);
+    super.initialize(inherit_ral_models);
 
     // This is for the integrity error test.
     tl_intg_alert_name = "fatal_fault";

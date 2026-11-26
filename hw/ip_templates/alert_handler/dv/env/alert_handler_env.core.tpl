@@ -9,6 +9,7 @@ filesets:
     depend:
       - lowrisc:dv:ralgen
       - lowrisc:dv:cip_lib
+      - lowrisc:dv:esc_agent
       - ${instance_vlnv(f"lowrisc:ip:{module_instance_name}_pkg:0.1")}
       - lowrisc:prim:mubi_pkg
       - ${instance_vlnv("lowrisc:constants:top_pkg")}
@@ -51,4 +52,4 @@ targets:
     filesets:
       - files_dv
     generate:
-      - ral
+      - "!chip_level ? (ral)"

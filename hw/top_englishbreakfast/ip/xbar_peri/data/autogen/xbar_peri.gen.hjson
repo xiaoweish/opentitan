@@ -21,44 +21,41 @@
     rst_peri_ni:
     {
       name: sys_io_div4
-      domain: "0"
+      domain: Main
     }
     rst_spi_host0_ni:
     {
       name: spi_host0
-      domain: "0"
+      domain: Main
     }
     rst_usb_ni:
     {
       name: usb
-      domain: "0"
+      domain: Main
     }
   }
+  domain: Main
   clock_connections:
   {
-    clk_peri_i: clkmgr_aon_clocks.clk_io_div4_infra
-    clk_spi_host0_i: clkmgr_aon_clocks.clk_io_infra
-    clk_usb_i: clkmgr_aon_clocks.clk_usb_infra
+    clk_peri_i: clkmgr_clocks_i.clk_io_div4_infra
+    clk_spi_host0_i: clkmgr_clocks_i.clk_io_infra
+    clk_usb_i: clkmgr_clocks_i.clk_usb_infra
   }
-  domain:
-  [
-    "0"
-  ]
   connections:
   {
     main:
     [
       uart0
       uart1
-      gpio
+      gpio0
       spi_device
       spi_host0
       rv_timer
       usbdev
-      pwrmgr_aon
-      rstmgr_aon
-      clkmgr_aon
-      pinmux_aon
+      pwrmgr
+      rstmgr
+      clkmgr
+      pinmux
       ast
     ]
   }
@@ -120,7 +117,7 @@
       req_fifo_pass: true
     }
     {
-      name: gpio
+      name: gpio0
       type: device
       clock: clk_peri_i
       reset: rst_peri_ni
@@ -225,7 +222,7 @@
       req_fifo_pass: true
     }
     {
-      name: pwrmgr_aon
+      name: pwrmgr
       type: device
       clock: clk_peri_i
       reset: rst_peri_ni
@@ -246,7 +243,7 @@
       req_fifo_pass: true
     }
     {
-      name: rstmgr_aon
+      name: rstmgr
       type: device
       clock: clk_peri_i
       reset: rst_peri_ni
@@ -267,7 +264,7 @@
       req_fifo_pass: true
     }
     {
-      name: clkmgr_aon
+      name: clkmgr
       type: device
       clock: clk_peri_i
       reset: rst_peri_ni
@@ -288,7 +285,7 @@
       req_fifo_pass: true
     }
     {
-      name: pinmux_aon
+      name: pinmux
       type: device
       clock: clk_peri_i
       reset: rst_peri_ni
@@ -347,6 +344,7 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: main_tl_peri
       index: -1
     }
@@ -359,6 +357,7 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: uart0_tl
       index: -1
     }
@@ -371,11 +370,12 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: uart1_tl
       index: -1
     }
     {
-      name: tl_gpio
+      name: tl_gpio0
       struct: tl
       package: tlul_pkg
       type: req_rsp
@@ -383,7 +383,8 @@
       inst_name: peri
       width: 1
       default: ""
-      top_signame: gpio_tl
+      domain: Main
+      top_signame: gpio0_tl
       index: -1
     }
     {
@@ -395,6 +396,7 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: spi_device_tl
       index: -1
     }
@@ -407,6 +409,7 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: spi_host0_tl
       index: -1
     }
@@ -419,6 +422,7 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: rv_timer_tl
       index: -1
     }
@@ -431,11 +435,12 @@
       inst_name: peri
       width: 1
       default: ""
+      domain: Main
       top_signame: usbdev_tl
       index: -1
     }
     {
-      name: tl_pwrmgr_aon
+      name: tl_pwrmgr
       struct: tl
       package: tlul_pkg
       type: req_rsp
@@ -443,11 +448,14 @@
       inst_name: peri
       width: 1
       default: ""
-      top_signame: pwrmgr_aon_tl
+      domain: Main
+      top_signame: pwrmgr_tl
       index: -1
+      external: true
+      conn_type: false
     }
     {
-      name: tl_rstmgr_aon
+      name: tl_rstmgr
       struct: tl
       package: tlul_pkg
       type: req_rsp
@@ -455,11 +463,14 @@
       inst_name: peri
       width: 1
       default: ""
-      top_signame: rstmgr_aon_tl
+      domain: Main
+      top_signame: rstmgr_tl
       index: -1
+      external: true
+      conn_type: false
     }
     {
-      name: tl_clkmgr_aon
+      name: tl_clkmgr
       struct: tl
       package: tlul_pkg
       type: req_rsp
@@ -467,11 +478,14 @@
       inst_name: peri
       width: 1
       default: ""
-      top_signame: clkmgr_aon_tl
+      domain: Main
+      top_signame: clkmgr_tl
       index: -1
+      external: true
+      conn_type: false
     }
     {
-      name: tl_pinmux_aon
+      name: tl_pinmux
       struct: tl
       package: tlul_pkg
       type: req_rsp
@@ -479,7 +493,8 @@
       inst_name: peri
       width: 1
       default: ""
-      top_signame: pinmux_aon_tl
+      domain: Main
+      top_signame: pinmux_tl
       index: -1
     }
     {
@@ -492,9 +507,9 @@
       width: 1
       default: ""
       external: true
-      top_signame: ast_tl
       conn_type: false
       index: -1
+      top_signame: ast_tl
     }
   ]
 }

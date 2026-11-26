@@ -38,7 +38,7 @@ The following interfaces are also used, which the testbench instantiates, connec
 - An interface `usb20_block_if` representing the USB interface between the `usb20_agent` and the DUT.
 This interface carries additional signals that are not part of the USB.
 This additionally both permits the testing of all bus configurations and presently aids the operation of the usb20_monitor which requires knowledge of whether the USB is being driven by the agent or the DUT.
-- An [alert interface](../../../dv/sv/alert_esc_agent/README.md)
+- An [alert interface](../../../dv/sv/alert_agent/README.md)
 - Interrupts, modeled with the basic [`pins_if`](../../../dv/sv/common_ifs/README.md) interface.
 - An interface `usbdev_osc_tuning_if` which provides access to the timing reference information of the DUT, allowing the USBDEV clock to be adjusted to track the signaling frequency of the USB host controller.
 - A final interface 'host_clk_rst_if' is also situated within the testbench, which allows the clock frequency of the `usb20_agent` or USB DPI model to be varied to simulate a frequency mismatch between the host controller and the DUT.
@@ -108,11 +108,11 @@ These are supplied to the functional model by the scoreboard to capture the expe
 * Unknown checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset.
 
 ## Building and running tests
-We are using our in-house developed [regression tool](../../../../util/dvsim/README.md) for building and running our tests and regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 Please take a look at the link for detailed information on the usage, capabilities, features and known issues.
 Here's how to run a smoke test:
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/ip/usbdev/dv/usbdev_sim_cfg.hjson -i usbdev_smoke
+$ dvsim $REPO_TOP/hw/ip/usbdev/dv/usbdev_sim_cfg.hjson -i usbdev_smoke
 ```
 
 ## Testplan

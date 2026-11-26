@@ -18,7 +18,6 @@ class rstmgr_env_cfg extends cip_base_env_cfg #(
 
   virtual clk_rst_if aon_clk_rst_vif;
   virtual clk_rst_if io_clk_rst_vif;
-  virtual clk_rst_if io_div2_clk_rst_vif;
   virtual clk_rst_if io_div4_clk_rst_vif;
   virtual clk_rst_if main_clk_rst_vif;
   virtual clk_rst_if usb_clk_rst_vif;
@@ -26,9 +25,9 @@ class rstmgr_env_cfg extends cip_base_env_cfg #(
   virtual rstmgr_cascading_sva_if rstmgr_cascading_sva_vif;
   virtual rstmgr_if rstmgr_vif;
 
-  virtual function void initialize(bit [31:0] csr_base_addr = '1);
+  virtual function void initialize(bit inherit_ral_models = 1'b0);
     list_of_alerts = rstmgr_env_pkg::LIST_OF_ALERTS;
-    super.initialize(csr_base_addr);
+    super.initialize(inherit_ral_models);
 
     tl_intg_alert_fields[ral.err_code.reg_intg_err] = 1;
     m_tl_agent_cfg.max_outstanding_req = 1;

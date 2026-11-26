@@ -32,7 +32,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
   bit observe_fifo_overflow = 0;
   int overflow_read_cnt     = 0;
 
-  string es_delayed_enable_path = "tb.dut.u_entropy_src_core.es_delayed_enable";
+  string es_delayed_enable_path;
   bit dut_pipeline_enabled = 0;
   bit regwen_pending = 0;
   bit ht_fips_mode = 0;
@@ -46,7 +46,18 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
   // This scoreboard is not capable of anticipating with single-cycle accuracy whether the observe
   // and entropy data FIFOs are empty.  However, we can note when they have been explicitly cleared
   // and use that to anticipate any alerts that may come about background disable events
-  bit fifos_cleared = 1;
+  bit observe_fifo_cleared = 1;
+  bit esfinal_fifo_cleared = 1;
+
+  // This scoreboard separates the HT and the seed verification: Independend ot the HT status,
+  // seeds are pushed into the entropy_data_q and fips_csrng_q queues whereas the DUT only pushes
+  // seeds into the esfinal FIFO if the HTs pass.
+  // When observing a seed on the hardware interface, all seeds in fips_csrng_q are thus compared
+  // against this seed. In contrast, when reading the entropy_data CSR, we must not try to match
+  // the received data against entropy_data_q if the esfinal FIFO is actually empty.
+  int esfinal_fifo_depth = 0;
+  int esfinal_fifo_depth_prev = 0;
+  bit esfinal_fifo_empty = 1'b0;
 
   // Queue of RNG data for health testing
   queue_of_rng_val_t               health_test_data_q;
@@ -161,8 +172,8 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
   int precon_fifo_cnt = 0;
   bit sha3_msg_ready = 0;
   bit predict_fw_ov_wr_fifo_full = 0;
-  string pad_st_path = "tb.dut.u_entropy_src_core.u_sha3.u_pad.st[6:0]";
-  string pad_st_d_path = "tb.dut.u_entropy_src_core.u_sha3.u_pad.st_d[6:0]";
+  string pad_st_path;
+  string pad_st_d_path;
 
   // Variables used to model entropy propagating through the pipeline.
   int                       post_ht_drops = 0;
@@ -225,6 +236,10 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
 
   function void connect_phase(uvm_phase phase);
     super.connect_phase(phase);
+
+    es_delayed_enable_path = {cfg.entropy_src_path_vif.core_path, ".es_delayed_enable"};
+    pad_st_path = {cfg.entropy_src_path_vif.core_path, ".u_sha3.u_pad.st[6:0]"};
+    pad_st_d_path = {cfg.entropy_src_path_vif.core_path, ".u_sha3.u_pad.st_d[6:0]"};
   endfunction
 
   task run_phase(uvm_phase phase);
@@ -361,6 +376,21 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     end
   endfunction
 
+  function int calc_adaptps_test(queue_of_rng_val_t window);
+    rng_val_t cur_symbol = window[0];
+    int result = 1;
+    for (int i = 1; i < window.size(); i++) begin
+      if (window[i] == cur_symbol) begin
+        result++;
+      end
+    end
+    // Saturation
+    if (result > {HALF_REG_WIDTH{1'b1}}) begin
+      result = {HALF_REG_WIDTH{1'b1}};
+    end
+    return result;
+  endfunction
+
   function bucket_test_result calc_bucket_test(queue_of_rng_val_t window);
     parameter int BucketHtDataWidth = entropy_src_pkg::bucket_ht_data_width(`RNG_BUS_WIDTH);
     parameter int NumBuckets = 2**BucketHtDataWidth;
@@ -450,6 +480,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     bit is_valid;
     is_valid = (name == "adaptp_hi") ||
                (name == "adaptp_lo") ||
+               (name == "adaptps"  ) ||
                (name == "bucket"   ) ||
                (name == "markov_hi") ||
                (name == "markov_lo") ||
@@ -479,15 +510,15 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     // Is the test continuous or windowed? For windowed tests, we may need to update the watermark
     // now. For continuous tests, this has already been done in case the ENTROPY_SRC is getting
     // disabled.
-    if (test inside {"adaptp_hi", "adaptp_lo", "bucket", "markov_hi", "markov_lo"}) begin
+    if (test inside {"adaptp_hi", "adaptp_lo", "adaptps", "bucket", "markov_hi", "markov_lo"}) begin
       windowed_test = 1;
     end else begin
       windowed_test = 0;
     end
-    // The watermark registers for repcnt, repcnts and bucket tests deviate from the
+    // The watermark registers for repcnt, repcnts, adaptps and bucket tests deviate from the
     // general convention of suppressing the "_hi" suffix for tests that do not have a low
     // threshold.
-    if (test inside {"repcnt", "repcnts", "bucket"}) begin
+    if (test inside {"repcnt", "repcnts", "adaptps", "bucket"}) begin
       test = {test, "_hi"};
     end
 
@@ -621,27 +652,22 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     uvm_reg_field threshold_field;
 
     int        threshold_val;
-    bit        continuous_test;
     bit        failure;
     bit        low_test;
     string     fmt, msg;
 
     validate_test_name(test);
-    low_test             = is_low_test(test);
-    continuous_test      = (test == "repcnt") || (test == "repcnts");
+    low_test = is_low_test(test);
 
     threshold_reg_name  = $sformatf("%s_threshold", test);
     threshold_reg    = ral.get_reg_by_name(threshold_reg_name);
     threshold_val = threshold_reg.get_mirrored_value();
 
-    // Continuous tests are more rigorous about holding to the '>=' specified in NIST
-    // 800-90B. Meanwhile the windowed tests use "<" or ">" as this allows these tests
-    // to be temporarily disabled at boot, by choosing the maximal window size.
-    // TODO: Document this
-    if (continuous_test) begin
-      failure = (low_test && value <= threshold_val) || (!low_test && value >= threshold_val);
+    // A high threshold of all ones or a low threshold of zero disables the test.
+    if (low_test) begin
+      failure = (threshold_val != 0) && (value <= threshold_val);
     end else begin
-      failure = (low_test && value < threshold_val) || (!low_test && value > threshold_val);
+      failure = (threshold_val != 16'hFFFF) && (value >= threshold_val);
     end
 
     fmt = "Threshold for \"%s\" test: %04h";
@@ -717,6 +743,40 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     end
 
     return (fail_hi || fail_lo);
+  endfunction
+
+  function bit evaluate_adaptps_test(queue_of_rng_val_t window, bit fips_mode);
+    int value;
+    bit fail;
+    int window_size;
+    int threshold;
+    real sigma;
+
+    value = calc_adaptps_test(window);
+    update_watermark("adaptps", value);
+
+    fail = check_threshold("adaptps", value);
+    if (fail) predict_failure_logs("adaptps");
+
+    if (ht_is_active()) begin
+      // The ideal_threshold_to_sigma() function expects the health test window size in bits. The
+      // bypass window is specified in bits. In contrast, the FIPS window is specified in symbols
+      // and the `rng_bit_enable` setting effectively manipulates the symbol size.
+      window_size = fips_mode ?
+          `gmv(ral.health_test_windows.fips_window) *
+              (`gmv(ral.conf.rng_bit_enable) == MuBi4True ? 1 : `RNG_BUS_WIDTH) :
+          `gmv(ral.health_test_windows.bypass_window);
+
+      threshold = `gmv(ral.adaptps_threshold);
+
+      sigma = ideal_threshold_to_sigma(window_size, adaptps_ht, 0, 0, high_test, threshold);
+
+      cov_vif.cg_win_ht_sample(adaptps_ht, high_test, window_size, fail);
+      cov_vif.cg_win_ht_deep_threshold_sample(adaptps_ht, high_test, window_size,
+                                              1'b0, sigma, fail);
+    end
+
+    return fail;
   endfunction
 
   function bit evaluate_bucket_test(queue_of_rng_val_t window, bit fips_mode);
@@ -893,6 +953,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     string        fmt;
 
     windowed_fail_count = evaluate_adaptp_test(window, fips_mode) +
+                          evaluate_adaptps_test(window, fips_mode) +
                           evaluate_bucket_test(window, fips_mode) +
                           evaluate_markov_test(window, fips_mode);
 
@@ -1068,14 +1129,15 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     bit               match_found;
     bit entropy_data_reg_enable;
     bit module_enabled;
-    entropy_data_reg_enable = (cfg.otp_en_es_fw_read == MuBi8True) &&
-                              (ral.conf.entropy_data_reg_enable.get_mirrored_value() == MuBi4True);
-
-    module_enabled = (ral.module_enable.module_enable.get_mirrored_value() == MuBi4True);
+    bit esfinal_clr_while_dsbld;
+    entropy_data_reg_enable = ral.conf.entropy_data_reg_enable.get_mirrored_value() == MuBi4True;
+    module_enabled = ral.module_enable.module_enable.get_mirrored_value() == MuBi4True;
+    esfinal_clr_while_dsbld =
+        ral.entropy_control.esfinal_fifo_clear_while_disabled.get_mirrored_value() == MuBi4True;
     match_found = 0;
 
-    if(!entropy_data_reg_enable || !module_enabled) begin
-      // ignore the contents of the entropy_data fifo.
+    if (!entropy_data_reg_enable || (!module_enabled && esfinal_clr_while_dsbld)) begin
+      // Ignore the contents of the entropy_data_q queue.
       `DV_CHECK_FATAL(csr.predict(.value({TL_DW{1'b0}}), .kind(UVM_PREDICT_READ)))
       match_found = 1;
     end else begin
@@ -1101,6 +1163,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
             `uvm_error(`gfn, "testbench error: too many segments read from candidate seed")
           end
           cov_vif.cg_seed_output_csr_sample(
+              mubi4_t'(ral.module_enable.get_mirrored_value()),
               mubi4_t'(ral.conf.fips_enable.get_mirrored_value()),
               mubi4_t'(ral.conf.fips_flag.get_mirrored_value()),
               mubi4_t'(ral.conf.rng_fips.get_mirrored_value()),
@@ -1109,10 +1172,9 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
               ral.conf.rng_bit_sel.get_mirrored_value(),
               mubi4_t'(ral.entropy_control.es_route.get_mirrored_value()),
               mubi4_t'(ral.entropy_control.es_type.get_mirrored_value()),
+              mubi4_t'(ral.entropy_control.esfinal_fifo_clear_while_disabled.get_mirrored_value()),
               mubi4_t'(ral.conf.entropy_data_reg_enable.get_mirrored_value()),
-              mubi8_t'(cfg.otp_en_es_fw_read),
               mubi4_t'(ral.fw_ov_control.fw_ov_mode.get_mirrored_value()),
-              mubi8_t'(cfg.otp_en_es_fw_over),
               mubi4_t'(ral.fw_ov_control.fw_ov_entropy_insert.get_mirrored_value()),
               full_seed_found
           );
@@ -1132,9 +1194,10 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     string stat_regs [] = '{
         "ht_watermark",
         "repcnt_total_fails", "repcnts_total_fails", "adaptp_hi_total_fails",
-        "adaptp_lo_total_fails", "bucket_total_fails", "markov_hi_total_fails",
-        "markov_lo_total_fails", "extht_hi_total_fails", "extht_lo_total_fails",
-        "alert_summary_fail_counts", "alert_fail_counts", "extht_fail_counts"
+        "adaptp_lo_total_fails", "adaptps_total_fails", "bucket_total_fails",
+        "markov_hi_total_fails", "markov_lo_total_fails", "extht_hi_total_fails",
+        "extht_lo_total_fails", "alert_summary_fail_counts", "alert_fail_counts",
+        "extht_fail_counts"
     };
     foreach (stat_regs[i]) begin
       uvm_reg csr = ral.get_reg_by_name(stat_regs[i]);
@@ -1177,7 +1240,11 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
 
     // Internal CSRNG stores and scoreboard state is cleared on Disable and HardReset events.
     if( rst_type == Disable || rst_type == HardReset ) begin
-      fips_csrng_q.delete();
+      if (rst_type == HardReset ||
+          ral.entropy_control.esfinal_fifo_clear_while_disabled.get_mirrored_value()
+          == MuBi4True) begin
+        fips_csrng_q.delete();
+      end
       overflow_condition = 0;
       `DV_CHECK_FATAL(ral.observe_fifo_depth.observe_fifo_depth.predict('b0))
       // fw_ov_wr_fifo_full goes high when the module is disabled.
@@ -1193,8 +1260,9 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
         begin
           // Clear watermark register to all-0 or all-1 depending on the config.
           ht_watermark_num_e ht_watermark_num = ht_watermark_num_e'(`gmv(ral.ht_watermark_num));
-          bit ht_watermark_high = (ht_watermark_num inside {REPCNT_HI, REPCNTS_HI, ADAPTP_HI,
-                                                            BUCKET_HI, MARKOV_HI, EXTHT_HI});
+          bit ht_watermark_high =
+              (ht_watermark_num inside {REPCNT_HI, REPCNTS_HI, ADAPTP_HI, ADAPTPS_HI,
+                                        BUCKET_HI, MARKOV_HI, EXTHT_HI});
           `DV_CHECK_FATAL(ral.ht_watermark.predict({16{~ht_watermark_high}}))
           repcnt_event_cnt = 16'd1;
           repcnts_event_cnt = 16'd1;
@@ -1241,7 +1309,10 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
 
     if ((rst_type == FIFOClr) || (rst_type == Enable)) begin
       observe_fifo_q.delete();
-      entropy_data_q.delete();
+      if (ral.entropy_control.esfinal_fifo_clear_while_disabled.get_mirrored_value()
+          == MuBi4True) begin
+        entropy_data_q.delete();
+      end
       // The overflow condition for the observe FIFO is cleared whenever the observe FIFO
       // gets cleared.
       observe_fifo_overflow = 0;
@@ -1275,13 +1346,11 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
 
     for (int i = 0; i < `RNG_BUS_WIDTH; i++) begin
       `uvm_info(`gfn, "Set REPCNTS cntr", UVM_DEBUG)
-      repcnt[i] = (rst_type == HardReset) ? 0 :
-                  (rst_type == Enable) ? 1 :
-                  repcnt[i];
+      repcnt[i] = (rst_type inside {HardReset, Enable}) ? 0 : repcnt[i];
     end
-    repcnt_symbol     = 1;
 
-    prev_rng_val      = '0;
+    repcnt_symbol = 0;
+    prev_rng_val = '0;
 
     // Clear records of repcnt/repnts failures
     continuous_fail_count     = 0;
@@ -1468,10 +1537,8 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     dut_reg_locked = ~`gmv(ral.regwen.regwen);
 
     // if access was to a valid csr, get the csr handle
-    if (csr_addr inside {cfg.ral_models[ral_name].csr_addrs}) begin
-      csr = cfg.ral_models[ral_name].default_map.get_reg_by_offset(csr_addr);
-      `DV_CHECK_NE_FATAL(csr, null)
-    end else begin
+    csr = cfg.ral_models[ral_name].get_default_map().get_reg_by_offset(csr_addr);
+    if (csr == null) begin
       `uvm_fatal(`gfn, $sformatf("Access unexpected addr 0x%0h", csr_addr))
     end
 
@@ -1490,7 +1557,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       end
       "intr_test": begin
       end
-      "me_regwen": begin
+      "alert_test": begin
       end
       "sw_regupd": begin
       end
@@ -1509,9 +1576,20 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
         locked_reg_access = dut_reg_locked;
       end
       "entropy_data": begin
+        if (!write && channel == AddrChannel) begin
+          // We need to know whether the esfinal FIFO is actually empty. If is empty, it will
+          // return 0 and we must not try to match this against the entropy_data_q queue.
+          // predictions.
+          esfinal_fifo_depth_prev = esfinal_fifo_depth;
+          esfinal_fifo_depth = int'(csr_peek(ral.debug_status.entropy_fifo_depth));
+          // In case this is the last read, the esfinal FIFO got already popped at this point.
+          esfinal_fifo_empty = !(esfinal_fifo_depth || esfinal_fifo_depth_prev);
+        end
       end
       "health_test_windows": begin
         locked_reg_access = dut_reg_locked;
+      end
+      "threshold_oneway": begin
       end
       "repcnt_threshold": begin
         locked_reg_access   = dut_reg_locked;
@@ -1533,6 +1611,11 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
         one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
         threshold_increases = 1;
       end
+      "adaptps_threshold": begin
+        locked_reg_access = dut_reg_locked;
+        one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
+        threshold_increases = 0;
+      end
       "bucket_threshold": begin
         locked_reg_access = dut_reg_locked;
         one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
@@ -1544,6 +1627,16 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
         threshold_increases = 0;
       end
       "markov_lo_threshold": begin
+        locked_reg_access = dut_reg_locked;
+        one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
+        threshold_increases = 1;
+      end
+      "extht_hi_threshold": begin
+        locked_reg_access = dut_reg_locked;
+        one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
+        threshold_increases = 0;
+      end
+      "extht_lo_threshold": begin
         locked_reg_access = dut_reg_locked;
         one_way_threshold   = `gmv(ral.threshold_oneway) != MuBi4False;
         threshold_increases = 1;
@@ -1560,6 +1653,8 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       "adaptp_hi_total_fails": begin
       end
       "adaptp_lo_total_fails": begin
+      end
+      "adaptps_total_fails": begin
       end
       "bucket_total_fails": begin
       end
@@ -1612,7 +1707,6 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
             begin
               bit es_fw_ov_insert_mode, es_bypass_mode, module_enable;
               es_fw_ov_insert_mode = (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True) &&
-                  (cfg.otp_en_es_fw_over == MuBi8True) &&
                   (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
               es_bypass_mode = (`gmv(ral.conf.fips_enable) != MuBi4True) ||
                   ((`gmv(ral.entropy_control.es_type) == MuBi4True) &&
@@ -1669,7 +1763,6 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
           csr_rd(.ptr(ral.main_sm_state.main_sm_state), .value(reg_data), .backdoor(1));
           tl_data_lsbs = item.get_written_data();
           cov_vif.cg_sw_disable_sample(
-              ral.me_regwen.me_regwen.get_mirrored_value(),
               tl_data_lsbs == MuBi4True,
               entropy_src_main_sm_pkg::state_e'(reg_data)
           );
@@ -1739,7 +1832,8 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
                 if (do_enable && !dut_pipeline_enabled) begin
                   dut_pipeline_enabled = 1;
                   handle_disable_reset(Enable);
-                  fifos_cleared = 0;
+                  observe_fifo_cleared = 0;
+                  esfinal_fifo_cleared = 0;
                   collect_entropy();
                   // The DUT internals could take as long as three clocks to clear.
                   cfg.clk_rst_vif.wait_clks(3);
@@ -1797,7 +1891,13 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
                   begin
                     cfg.clk_rst_vif.wait_clks(cfg.tlul_to_fifo_clr_delay);
                     handle_disable_reset(FIFOClr);
-                    fifos_cleared = 1;
+                    observe_fifo_cleared = 1;
+                    esfinal_fifo_cleared =
+                        `gmv(ral.entropy_control.esfinal_fifo_clear_while_disabled) == MuBi4True;
+                    if (esfinal_fifo_cleared) begin
+                      esfinal_fifo_depth = 0;
+                      esfinal_fifo_depth_prev = 0;
+                    end
                   end
                 join_none : background_process
               end
@@ -1822,6 +1922,18 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
                                    invalid_es_route);
               check_redundancy_val("entropy_control", "es_type", "es_type_field_alert",
                                    invalid_es_type);
+              check_redundancy_val("entropy_control", "esfinal_fifo_clear_while_disabled",
+                                   "esfinal_fifo_clear_while_disabled_field_alert",
+                                   invalid_esfinal_clr_while_dsbld);
+              // Upon writing MuBi4True to this field, the esfinal FIFO is cleared.
+              void'(csr.predict(.value(item.a_data), .kind(UVM_PREDICT_WRITE)));
+              if (`gmv(ral.entropy_control.esfinal_fifo_clear_while_disabled) == MuBi4True) begin
+                fips_csrng_q.delete();
+                entropy_data_q.delete();
+                esfinal_fifo_cleared = 1;
+                esfinal_fifo_depth = 0;
+                esfinal_fifo_depth_prev = 0;
+              end
             end
             "threshold_oneway": begin
               check_redundancy_val("threshold_oneway", "threshold_oneway",
@@ -1838,6 +1950,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
                 REPCNTS_HI,
                 ADAPTP_HI,
                 ADAPTP_LO,
+                ADAPTPS_HI,
                 BUCKET_HI,
                 MARKOV_HI,
                 MARKOV_LO,
@@ -1870,8 +1983,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
               bit is_fips_mode    = fips_enabled && !(es_route && es_type);
               mubi4_t fw_ov_mubi  = mubi4_t'(ral.fw_ov_control.fw_ov_mode.get_mirrored_value());
 
-              bit fw_ov_mode      = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                                    (fw_ov_mubi == MuBi4True);
+              bit fw_ov_mode      = fw_ov_mubi == MuBi4True;
               mubi4_t insert_mubi = mubi4_t'(
                   ral.fw_ov_control.fw_ov_entropy_insert.get_mirrored_value());
               bit fw_ov_insert    = fw_ov_mode && (insert_mubi == MuBi4True);
@@ -1929,7 +2041,6 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
                   ral.module_enable.module_enable.get_mirrored_value() == MuBi4True;
               bit predict_conditioned = do_condition_data();
               bit fw_ov_entropy_insert =
-                  (cfg.otp_en_es_fw_over == MuBi8True) &&
                   (ral.fw_ov_control.fw_ov_mode.get_mirrored_value() == MuBi4True) &&
                   (ral.fw_ov_control.fw_ov_entropy_insert.get_mirrored_value() == MuBi4True);
 
@@ -2068,7 +2179,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
           // internal state of the entropy_data and observe FIFOs.  At this point however
           // the environment can run satisfactorily by checking whether the FIFOs have
           // been cleared in a disable event.
-          if (fifos_cleared) begin
+          if (esfinal_fifo_cleared || esfinal_fifo_empty) begin
             `DV_CHECK_FATAL(csr.predict(.value('0), .kind(UVM_PREDICT_READ)))
           end else begin
             process_entropy_data_csr_access(item, csr);
@@ -2084,7 +2195,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
           item.d_data -= observe_push_busy_addr_phase;
         end
         "fw_ov_rd_data": begin
-          if (fifos_cleared) begin
+          if (observe_fifo_cleared) begin
             `DV_CHECK_FATAL(csr.predict(.value('0), .kind(UVM_PREDICT_READ)))
           end else begin
             // The read check already happens in process_observe_fifo_csr_access().
@@ -2136,8 +2247,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
     forever begin
       @(vif.mon_cb);
 
-      fw_ov_mode   = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                     (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True);
+      fw_ov_mode   = `gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True;
       fw_ov_insert = fw_ov_mode && (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
       fips_enabled = `gmv(ral.conf.fips_enable) == MuBi4True;
       es_route     = `gmv(ral.entropy_control.es_route) == MuBi4True;
@@ -2448,8 +2558,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       wait(postht_fifo_processed);
 
       predict_conditioning = do_condition_data();
-      fw_ov_mode   = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                     (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True);
+      fw_ov_mode   = `gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True;
       fw_ov_insert = fw_ov_mode && (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
 
       // If the conditioner is being used and we are not in fw_ov_insert mode,
@@ -2534,8 +2643,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       end
 
       predict_conditioning = do_condition_data();
-      fw_ov_mode   = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                     (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True);
+      fw_ov_mode   = `gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True;
       fw_ov_insert = fw_ov_mode && (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
 
       // The fw_ov_insert case is handled in process_tl_access().
@@ -2565,8 +2673,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       wait(sha3_ready_predicted);
 
       predict_conditioning = do_condition_data();
-      fw_ov_mode   = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                     (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True);
+      fw_ov_mode   = `gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True;
       fw_ov_insert = fw_ov_mode && (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
 
       // If the conditioner is not being used or the data for the conditioner comes from firmware,
@@ -2662,8 +2769,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
 
       is_fips_mode  = fips_enable && !(es_route && es_type);
 
-      fw_ov_insert = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                     (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True) &&
+      fw_ov_insert = (`gmv(ral.fw_ov_control.fw_ov_mode) == MuBi4True) &&
                      (`gmv(ral.fw_ov_control.fw_ov_entropy_insert) == MuBi4True);
 
       pass_count = 0;
@@ -2839,25 +2945,17 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
   function void package_and_release_entropy();
     bit [FIPS_CSRNG_BUS_WIDTH - 1:0] fips_csrng;
     bit [CSRNG_BUS_WIDTH - 1:0] csrng_seed;
-    bit entropy_data_reg_enable;
-
-    entropy_data_reg_enable = (cfg.otp_en_es_fw_read == MuBi8True) &&
-                              (ral.conf.entropy_data_reg_enable.get_mirrored_value() == MuBi4True);
 
     `uvm_info(`gfn, $sformatf("raw_process_q.size(): %01d", raw_process_q.size()), UVM_FULL)
     `uvm_info(`gfn, $sformatf("sha_process_q.size(): %01d", sha_process_q.size()), UVM_FULL)
+
+    // Independently of `entropy_data_reg_enable`, we push the seed into both the HW interface
+    // queue and the SW queue. Whether reading from that inteface is actually permitted is checked
+    // during the actual read operation via illegal coverage bins (see cp_es_route coverpoints).
     fips_csrng = predict_fips_csrng();
-
-    // package data for routing to SW and to CSRNG:
-    csrng_seed = get_csrng_seed(fips_csrng);
-
-    // Only inject entropy data if entropy data is enabled
-    if (entropy_data_reg_enable) begin
-      entropy_data_q.push_back(csrng_seed);
-    end
-
     fips_csrng_q.push_back(fips_csrng);
-
+    csrng_seed = get_csrng_seed(fips_csrng);
+    entropy_data_q.push_back(csrng_seed);
   endfunction
 
   virtual task process_csrng();
@@ -2908,8 +3006,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
   virtual function void process_observe_fifo_csr_access(tl_seq_item item, uvm_reg csr);
     bit [TL_DW - 1:0] csr_val;
     string msg, fmt;
-    bit fw_ov_enabled = (cfg.otp_en_es_fw_over == MuBi8True) &&
-                        (ral.fw_ov_control.fw_ov_mode.get_mirrored_value() == MuBi4True);
+    bit fw_ov_enabled = ral.fw_ov_control.fw_ov_mode.get_mirrored_value() == MuBi4True;
     bit drops_allowed;
 
     csr_val = item.d_data;
@@ -2948,9 +3045,7 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
             mubi4_t'(ral.entropy_control.es_route.get_mirrored_value()),
             mubi4_t'(ral.entropy_control.es_type.get_mirrored_value()),
             mubi4_t'(ral.conf.entropy_data_reg_enable.get_mirrored_value()),
-            mubi8_t'(cfg.otp_en_es_fw_read),
             mubi4_t'(ral.fw_ov_control.fw_ov_mode.get_mirrored_value()),
-            mubi8_t'(cfg.otp_en_es_fw_over),
             mubi4_t'(ral.fw_ov_control.fw_ov_entropy_insert.get_mirrored_value())
         );
         msg = $sformatf("Match found: %d\n", observe_fifo_words);
@@ -2981,7 +3076,6 @@ class entropy_src_scoreboard extends cip_base_scoreboard#(
       is_fips_mode = fips_enabled && !(es_route && es_type);
 
       fw_ov_entropy_insert =
-          (cfg.otp_en_es_fw_over == MuBi8True) &&
           (ral.fw_ov_control.fw_ov_mode.get_mirrored_value() == MuBi4True) &&
           (ral.fw_ov_control.fw_ov_entropy_insert.get_mirrored_value() == MuBi4True);
 

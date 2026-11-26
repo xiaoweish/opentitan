@@ -7,16 +7,15 @@ use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
 use crate::app::{TransportWrapper, UartRx};
+use crate::io::usb::UsbDevice;
 use crate::rescue::dfu::*;
 use crate::rescue::{EntryMode, Rescue, RescueError, RescueMode, RescueParams};
-use crate::util::usb::UsbBackend;
 
 pub struct UsbDfu {
-    usb: RefCell<Option<UsbBackend>>,
+    usb: RefCell<Option<Box<dyn UsbDevice>>>,
     interface: Cell<u8>,
     params: RescueParams,
     reset_delay: Duration,
-    enter_delay: Duration,
 }
 
 impl UsbDfu {
@@ -29,13 +28,12 @@ impl UsbDfu {
             interface: Cell::default(),
             params,
             reset_delay: Duration::from_millis(50),
-            enter_delay: Duration::from_secs(20),
         }
     }
 
-    fn device(&self) -> Ref<'_, UsbBackend> {
-        let device = self.usb.borrow();
-        Ref::map(device, |d| d.as_ref().expect("device handle"))
+    fn device(&self) -> Ref<'_, dyn UsbDevice> {
+        let usb = self.usb.borrow();
+        Ref::map(usb, |d| &**d.as_ref().expect("device handle"))
     }
 }
 
@@ -54,28 +52,27 @@ impl Rescue for UsbDfu {
             EntryMode::None => {}
         }
 
-        let device = UsbBackend::from_interface_with_timeout(
+        let device = transport.usb()?.device_by_interface_with_timeout(
             Self::CLASS,
             Self::SUBCLASS,
             Self::PROTOCOL,
             self.params.usb_serial.as_deref(),
-            self.enter_delay,
+            self.params.enter_delay,
         );
         log::info!("Rescue triggered; clearing trigger condition.");
         self.params.set_trigger(transport, false)?;
         let device = device?;
 
-        let config = device.active_config_descriptor()?;
-        for intf in config.interfaces() {
-            for desc in intf.descriptors() {
-                if desc.class_code() == Self::CLASS
-                    && desc.sub_class_code() == Self::SUBCLASS
-                    && desc.protocol_code() == Self::PROTOCOL
-                {
-                    device.claim_interface(intf.number())?;
-                    self.interface.set(intf.number());
-                    break;
-                }
+        let config = device.active_configuration()?;
+        for intf in config.interface_alt_settings() {
+            let desc = intf.descriptor()?;
+            if desc.class == Self::CLASS
+                && desc.subclass == Self::SUBCLASS
+                && desc.protocol == Self::PROTOCOL
+            {
+                device.claim_interface(desc.intf_num)?;
+                self.interface.set(desc.intf_num);
+                break;
             }
         }
         self.usb.replace(Some(device));

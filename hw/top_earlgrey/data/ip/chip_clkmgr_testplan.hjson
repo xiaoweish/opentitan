@@ -14,7 +14,7 @@
             Verify that turning off this clock does not affect the other derived clocks.
 
             SiVal: CPU must be enabled, but no other OTP or lifecycle dependencies.
-            This tests already run in CW310.
+            This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3
@@ -48,7 +48,7 @@
             and the execution pc is close enough to the address that performs the hung access.
 
             SiVal: CPU must be enabled, but no other OTP or lifecycle dependencies.
-            This tests already run in CW310.
+            This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3
@@ -82,16 +82,16 @@
            and the execution pc is close enough to the address that performs the hung access.
 
             SiVal: CPU must be enabled, but no other OTP or lifecycle dependencies.
-            This tests already run in CW310.
+            This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3
       lc_states: ["PROD"]
       features: [
-        "CLKMGR.ENABLE.IO",
-        "CLKMGR.ENABLE.IO_DIV2",
+        "CLKMGR.ENABLE.IO_PERI",
         "CLKMGR.ENABLE.IO_DIV4",
         "CLKMGR.ENABLE.USB",
+        "CLKMGR.ENABLE.IO_SPI_HOST1",
       ]
       tests: ["chip_sw_clkmgr_off_peri"]
       bazel: ["//sw/device/tests:clkmgr_off_peri_test"]
@@ -112,7 +112,6 @@
       features: [
         "CLKMGR.MEAS_CTRL.REGWEN",
         "CLKMGR.MEAS_CTRL.IO",
-        "CLKMGR.MEAS_CTRL.IO_DIV2",
         "CLKMGR.MEAS_CTRL.IO_DIV4",
         "CLKMGR.MEAS_CTRL.MAIN",
         "CLKMGR.MEAS_CTRL.USB",
@@ -198,12 +197,10 @@
       si_stage: SV3
       tests: [
         "chip_sw_clkmgr_jitter",
-        "chip_sw_flash_ctrl_ops_jitter_en",
-        "chip_sw_flash_ctrl_access_jitter_en",
         "chip_sw_otbn_ecdsa_op_irq_jitter_en",
         "chip_sw_aes_enc_jitter_en",
         "chip_sw_hmac_enc_jitter_en",
-        "chip_sw_keymgr_key_derivation_jitter_en",
+        "chip_sw_keymgr_dpe_key_derivation_jitter_en",
         "chip_sw_kmac_mode_kmac_jitter_en",
         "chip_sw_sram_ctrl_scrambled_access_jitter_en",
         "chip_sw_edn_entropy_reqs_jitter",
@@ -237,7 +234,6 @@
         "CLKMGR.JITTER.ENABLE",
         "CLKMGR.MEAS_CTRL.REGWEN",
         "CLKMGR.MEAS_CTRL.IO",
-        "CLKMGR.MEAS_CTRL.IO_DIV2",
         "CLKMGR.MEAS_CTRL.IO_DIV4",
         "CLKMGR.MEAS_CTRL.MAIN",
         "CLKMGR.MEAS_CTRL.USB",
@@ -260,8 +256,6 @@
 
             Test the following functionalities with reduced clock:
 
-            - flash_ctrl initialization
-            - flash_ctrl program, read and erase operations
             - AES, HMAC, KMAC and OTBN operations
             - Keymgr key derivation
             - Scramble-enabled access from the main SRAM
@@ -274,15 +268,12 @@
       si_stage: NA
       tests: [
         "chip_sw_clkmgr_jitter_reduced_freq",
-        "chip_sw_flash_ctrl_ops_jitter_en_reduced_freq",
-        "chip_sw_flash_ctrl_access_jitter_en_reduced_freq",
         "chip_sw_otbn_ecdsa_op_irq_jitter_en_reduced_freq",
         "chip_sw_aes_enc_jitter_en_reduced_freq",
         "chip_sw_hmac_enc_jitter_en_reduced_freq",
-        "chip_sw_keymgr_key_derivation_jitter_en_reduced_freq",
+        "chip_sw_keymgr_dpe_key_derivation_jitter_en_reduced_freq",
         "chip_sw_kmac_mode_kmac_jitter_en_reduced_freq",
         "chip_sw_sram_ctrl_scrambled_access_jitter_en_reduced_freq",
-        "chip_sw_flash_init_reduced_freq",
         "chip_sw_csrng_edn_concurrency_reduced_freq",
       ]
     }
@@ -300,7 +291,6 @@
       features: [
         "CLKMGR.MEAS_CTRL.REGWEN",
         "CLKMGR.MEAS_CTRL.IO",
-        "CLKMGR.MEAS_CTRL.IO_DIV2",
         "CLKMGR.MEAS_CTRL.IO_DIV4",
         "CLKMGR.MEAS_CTRL.MAIN",
         "CLKMGR.MEAS_CTRL.USB",
@@ -317,7 +307,7 @@
             keeping some clocks disabled. Upon wakeup the clock measurements should be on, and the
             recoverable fault status should show no errors for the disabled clocks.
             SiVal: CPU must be enabled, but no other OTP or lifecycle dependencies.
-            This tests already run in CW310.
+            This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3
@@ -325,7 +315,6 @@
       features: [
         "CLKMGR.MEAS_CTRL.REGWEN",
         "CLKMGR.MEAS_CTRL.IO",
-        "CLKMGR.MEAS_CTRL.IO_DIV2",
         "CLKMGR.MEAS_CTRL.IO_DIV4",
         "CLKMGR.MEAS_CTRL.MAIN",
         "CLKMGR.MEAS_CTRL.USB",
@@ -342,7 +331,7 @@
             After reset the clock measurements should be off and the recoverable fault status
             should be cleared.
             SiVal: CPU must be enabled and clocks must be calibrated, but no other OTP or
-            lifecycle dependencies. This tests already run in CW310.
+            lifecycle dependencies. This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3
@@ -350,7 +339,6 @@
       features: [
         "CLKMGR.MEAS_CTRL.REGWEN",
         "CLKMGR.MEAS_CTRL.IO",
-        "CLKMGR.MEAS_CTRL.IO_DIV2",
         "CLKMGR.MEAS_CTRL.IO_DIV4",
         "CLKMGR.MEAS_CTRL.MAIN",
         "CLKMGR.MEAS_CTRL.USB",
@@ -381,7 +369,7 @@
             peripheral and transactional clocks being disabled among others. The check is
             that spurious escalation is not triggered.
             SiVal: CPU must be enabled, but no other OTP or lifecycle dependencies.
-            This tests already run in CW310.
+            This tests already run in FPGA.
             '''
       stage: V2
       si_stage: SV3

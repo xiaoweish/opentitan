@@ -50,7 +50,7 @@ class clkmgr_common_vseq extends clkmgr_base_vseq;
       `DV_SPINWAIT_EXIT(
            forever begin
               // 1 extra cycle to make sure no race condition
-              repeat (alert_esc_agent_pkg::ALERT_B2B_DELAY + 20) begin
+              repeat (alert_agent_pkg::ALERT_B2B_DELAY + 20) begin
                 cfg.clk_rst_vif.wait_n_clks(1);
                   if (cfg.m_alert_agent_cfgs[alert_name].vif.get_alert() == 1) break;
               end
@@ -63,7 +63,7 @@ class clkmgr_common_vseq extends clkmgr_base_vseq;
   endtask
 
   // Override shadow_reg_errors task
-  // to cover shadow regs under clock div2, div4
+  // to cover shadow regs under the derived clocks
   task shadow_reg_errors_check_fatal_alert_nonblocking(dv_base_reg shadowed_csr, string alert_name);
     skid_check_fatal_alert_nonblocking(alert_name);
   endtask

@@ -79,6 +79,7 @@ otp_json(
                 "CREATOR_SW_CFG_RNG_REPCNTS_THRESHOLDS": otp_hex(0xffffffff),
                 "CREATOR_SW_CFG_RNG_ADAPTP_HI_THRESHOLDS": otp_hex(0xffffffff),
                 "CREATOR_SW_CFG_RNG_ADAPTP_LO_THRESHOLDS": otp_hex(0x0),
+                "CREATOR_SW_CFG_RNG_ADAPTPS_THRESHOLDS": otp_hex(0xffffffff),
                 "CREATOR_SW_CFG_RNG_BUCKET_THRESHOLDS": otp_hex(0xffffffff),
                 "CREATOR_SW_CFG_RNG_MARKOV_HI_THRESHOLDS": otp_hex(0xffffffff),
                 "CREATOR_SW_CFG_RNG_MARKOV_LO_THRESHOLDS": otp_hex(0x0),
@@ -86,8 +87,8 @@ otp_json(
                 "CREATOR_SW_CFG_RNG_EXTHT_LO_THRESHOLDS": otp_hex(0x0),
                 "CREATOR_SW_CFG_RNG_BOOT_ALERT_THRESHOLD": otp_hex(0xfffd0002),
                 "CREATOR_SW_CFG_RNG_FIPS_ALERT_THRESHOLD": otp_hex(0xfffd0002),
-                "CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST": otp_hex(0xddbce0ed),
-                "CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST": otp_hex(0xddbce0ed),
+                "CREATOR_SW_CFG_RNG_BOOT_CONFIG_DIGEST": otp_hex(0xd775bbdc),
+                "CREATOR_SW_CFG_RNG_FIPS_CONFIG_DIGEST": otp_hex(0xd775bbdc),
             },
         ),
     ],
@@ -189,7 +190,7 @@ otp_json(
                 "OWNER_SW_CFG_ROM_SRAM_READBACK_EN": otp_hex(CONST.MUBI4_FALSE << 4 | CONST.MUBI4_FALSE),
                 "OWNER_SW_CFG_ROM_PRESERVE_RESET_REASON_EN": otp_hex(CONST.HARDENED_FALSE),
                 "OWNER_SW_CFG_ROM_RESET_REASON_CHECK_VALUE": otp_hex(CONST.HARDENED_FALSE << 16 | CONST.HARDENED_FALSE),
-                "OWNER_SW_CFG_ROM_FLASH_ECC_EXC_HANDLER_EN": otp_hex(CONST.HARDENED_TRUE),
+                "OWNER_SW_CFG_ROM_NVM_ECC_EXC_HANDLER_EN": otp_hex(CONST.HARDENED_TRUE),
                 # By default, the sensor_ctrl should disable all sensors and mark
                 # alerts as recoverable.
                 "OWNER_SW_CFG_ROM_SENSOR_CTRL_ALERT_CFG": [
@@ -225,9 +226,6 @@ otp_json(
             items = {
                 # Enable code execution from SRAM in PROD state.
                 "EN_SRAM_IFETCH": True,
-                # Cryptolib and chip-level tests require access to the CSRNG
-                # software interfaces.
-                "EN_CSRNG_SW_APP_READ": True,
                 # Use legacy behavior and disable late debug enable.
                 "DIS_RV_DM_LATE_DEBUG": True,
             },
@@ -304,6 +302,26 @@ otp_json(
     target_compatible_with = TARGET_COMPATIBLE_WITH,
 )
 
+# Provisions the SECRET2 items and lets the life cycle state decide whether the
+# partition ends up locked.
+#
+# Prefer this over `otp_json_secret2` in any overlay list that is shared across
+# life cycle states, such as EARLGREY_STD_OTP_OVERLAYS.
+otp_json(
+    name = "otp_json_secret2_lock_by_lc_state",
+    partitions = [
+        otp_partition(
+            name = "SECRET2",
+            items = {
+                "RMA_TOKEN": "<random>",
+                "CREATOR_ROOT_KEY_SHARE0": "<random>",
+                "CREATOR_ROOT_KEY_SHARE1": "<random>",
+            },
+        ),
+    ],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+)
+
 otp_json(
     name = "otp_json_secret2_unlocked",
     partitions = [
@@ -329,8 +347,8 @@ otp_json(
                 # We aren't testing keymgr for ROM_EXT tests and we want
                 # reproducible bitstreams for all tests.
                 "RMA_TOKEN": "0x1faf9056acde66561685549803a28bec",
-                "CREATOR_ROOT_KEY_SHARE0": "1111111111111111111111111111111111111111111111111111111111111111",
-                "CREATOR_ROOT_KEY_SHARE1": "2222222222222222222222222222222222222222222222222222222222222222",
+                "CREATOR_ROOT_KEY_SHARE0": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                "CREATOR_ROOT_KEY_SHARE1": "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
             },
             lock = True,
         ),
@@ -381,6 +399,13 @@ otp_json(
     for i in range(0, 7)
 ]
 
+# DEV, PROD, PROD_END and RMA are the life cycle states in which a device is
+# allowed to be personalized, so these images lock the SECRET2 partition.
+#
+# Note that the lock is declared here rather than in the SECRET2 overlays: a
+# partition's lock state is sticky, so overlays such as
+# `otp_json_secret2_lock_by_lc_state` fill in the item values without
+# overriding this decision.
 otp_json(
     name = "otp_json_dev",
     partitions = [
@@ -388,6 +413,10 @@ otp_json(
             name = "LIFE_CYCLE",
             count = "5",
             state = "DEV",
+        ),
+        otp_partition(
+            name = "SECRET2",
+            lock = True,
         ),
     ],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
@@ -401,6 +430,10 @@ otp_json(
             count = 5,
             state = "PROD",
         ),
+        otp_partition(
+            name = "SECRET2",
+            lock = True,
+        ),
     ],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
 )
@@ -413,6 +446,10 @@ otp_json(
             count = 5,
             state = "PROD_END",
         ),
+        otp_partition(
+            name = "SECRET2",
+            lock = True,
+        ),
     ],
     target_compatible_with = TARGET_COMPATIBLE_WITH,
 )
@@ -424,6 +461,10 @@ otp_json(
             name = "LIFE_CYCLE",
             count = 8,
             state = "RMA",
+        ),
+        otp_partition(
+            name = "SECRET2",
+            lock = True,
         ),
     ],
     target_compatible_with = TARGET_COMPATIBLE_WITH,

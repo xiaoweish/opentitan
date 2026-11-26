@@ -11,9 +11,13 @@
 #include "sw/device/lib/base/hardened_memory.h"
 #include "sw/device/lib/base/macros.h"
 #include "sw/device/lib/base/memory.h"
+#include "sw/device/lib/base/random_order.h"
 #include "sw/device/lib/crypto/drivers/aes.h"
+#include "sw/device/lib/crypto/drivers/keymgr_dpe.h"
 #include "sw/device/lib/crypto/impl/aes_gcm/ghash.h"
+#include "sw/device/lib/crypto/impl/keyblob.h"
 #include "sw/device/lib/crypto/impl/status.h"
+#include "sw/device/lib/crypto/include/integrity.h"
 
 // Module ID for status codes.
 #define MODULE_ID MAKE_MODULE_ID('g', 'c', 'm')
@@ -36,11 +40,12 @@ static_assert(kAesBlockNumBytes == (1 << kAesBlockLog2NumBytes),
  * reverse the bytes of the 32-bit word, then increment, then reverse it back.
  *
  * @param word Input word in big-endian form.
- * @returns (word + 1) mod 2^32 in big-endian form.
+ * @param inc Increment value.
+ * @returns (word + inc) mod 2^32 in big-endian form.
  */
-static inline uint32_t word_inc32(const uint32_t word) {
+static inline uint32_t word_inc32(const uint32_t word, const uint32_t inc) {
   // Reverse the bytes, increment, and reverse back.
-  return __builtin_bswap32(__builtin_bswap32(word) + 1);
+  return __builtin_bswap32(__builtin_bswap32(word) + inc);
 }
 
 /**
@@ -53,8 +58,44 @@ static inline uint32_t word_inc32(const uint32_t word) {
  */
 static inline void block_inc32(aes_block_t *block) {
   // Set the last word to the incremented value.
-  block->data[kAesBlockNumWords - 1] =
-      word_inc32(block->data[kAesBlockNumWords - 1]);
+  random_order_t order;
+  random_order_init(&order, kAesBlockNumWords);
+
+  size_t count = 0;
+  for (; launderw(count) < kAesBlockNumWords; count = launderw(count) + 1) {
+    size_t idx = launderw(random_order_advance(&order));
+    barrierw(idx);
+
+    uint32_t inc = idx / (kAesBlockNumWords - 1);
+    block->data[idx] = word_inc32(block->data[idx], inc);
+  }
+  RANDOM_ORDER_HARDENED_CHECK_DONE(order);
+  HARDENED_CHECK_EQ(count, kAesBlockNumWords);
+}
+
+/**
+ * Overwrite an AES block with random data; used as a cleanup guard.
+ *
+ * @param block AES block to shred.
+ */
+OT_USED static void aes_block_shred(aes_block_t *block) {
+  hardened_memshred(block->data, kAesBlockNumWords);
+}
+
+/**
+ * Actuate the key manager to generate a sideloaded AES-GCM key if needed.
+ */
+static status_t load_key_if_sideloaded(const aes_key_t key) {
+  if (launder32(key.sideload) == kHardenedBoolFalse) {
+    return OTCRYPTO_OK;
+  }
+  HARDENED_CHECK_EQ(key.sideload, kHardenedBoolTrue);
+  keymgr_dpe_diversification_t diversification;
+  HARDENED_TRY(keyblob_buffer_to_keymgr_dpe_diversification(
+      key.key_shares[0], key.keymgr_dpe_slot_idx, kOtcryptoKeyModeAesGcm,
+      &diversification));
+  HARDENED_TRY(keymgr_dpe_sideload_clear_aes());
+  return keymgr_dpe_generate_key_aes(diversification);
 }
 
 /**
@@ -67,6 +108,7 @@ static status_t aes_encrypt_block(
   if (launder32(security_level) == kOtcryptoKeySecurityLevelLow) {
     HARDENED_CHECK_EQ(security_level, kOtcryptoKeySecurityLevelLow);
     // No additional FI protection.
+    HARDENED_TRY(load_key_if_sideloaded(key));
     HARDENED_TRY(aes_encrypt_begin(key, iv));
     HARDENED_TRY(aes_update(/*dest=*/NULL, input));
     HARDENED_TRY(aes_update(output, /*src=*/NULL));
@@ -75,6 +117,7 @@ static status_t aes_encrypt_block(
     HARDENED_CHECK_NE(security_level, kOtcryptoKeySecurityLevelLow);
     // Additional FI hardening.
     // First AES operation. Encrypt the input.
+    HARDENED_TRY(load_key_if_sideloaded(key));
     HARDENED_TRY(aes_encrypt_begin(key, iv));
     HARDENED_TRY(aes_update(/*dest=*/NULL, input));
     HARDENED_TRY(aes_update(output, /*src=*/NULL));
@@ -82,10 +125,12 @@ static status_t aes_encrypt_block(
     // Verify the CTRL and CTRL_AUX registers of the encryption.
     HARDENED_TRY(aes_verify_ctrl_reg(key, kHardenedBoolTrue));
     HARDENED_TRY(aes_verify_ctrl_aux_reg());
+    HARDENED_TRY(aes_end(NULL));
 
     // Second AES operation. Decrypt the output of the first AES operation and
     // check whether the same input is retrieved.
     aes_block_t input_recalculated = (aes_block_t){.data = {0}};
+    HARDENED_TRY(load_key_if_sideloaded(key));
     HARDENED_TRY(aes_decrypt_begin(key, iv));
     HARDENED_TRY(aes_update(/*dest=*/NULL, output));
     HARDENED_TRY(aes_update(&input_recalculated, /*src=*/NULL));
@@ -179,24 +224,28 @@ static status_t aes_gcm_gctr(const aes_key_t key, aes_block_t *iv,
     aes_block_t block_out;
     HARDENED_TRY(
         gctr_process_block(key, iv, partial, security_level, &block_out));
-    randomized_bytecopy(output, block_out.data, kAesBlockNumBytes);
-    output += kAesBlockNumBytes;
     *output_len = kAesBlockNumBytes;
 
-    // Process any remaining full blocks of input.
-    while (input_len >= kAesBlockNumBytes) {
+    // Process any remaining full blocks of input. Read the next input block
+    // into `partial` before writing `block_out` to `output` so that in-place
+    // operation (`output == input`) with `partial_len > 0` does not overwrite
+    // unread input bytes.
+    while (launder32(input_len) >= kAesBlockNumBytes) {
       randomized_bytecopy(partial->data, input, kAesBlockNumBytes);
-      HARDENED_TRY(
-          gctr_process_block(key, iv, partial, security_level, &block_out));
-      randomized_bytecopy(output, block_out.data, kAesBlockNumBytes);
-      output += kAesBlockNumBytes;
-      *output_len += kAesBlockNumBytes;
       input += kAesBlockNumBytes;
       input_len -= kAesBlockNumBytes;
+      randomized_bytecopy(output, block_out.data, kAesBlockNumBytes);
+      output += kAesBlockNumBytes;
+      HARDENED_TRY(
+          gctr_process_block(key, iv, partial, security_level, &block_out));
+      *output_len += kAesBlockNumBytes;
     }
+    HARDENED_CHECK_LT(input_len, kAesBlockNumBytes);
 
-    // Copy any remaining input into the partial block.
+    // Copy any remaining input into the partial block before writing the final
+    // full output block.
     randomized_bytecopy(partial->data, input, input_len);
+    randomized_bytecopy(output, block_out.data, kAesBlockNumBytes);
   }
 
   return OTCRYPTO_OK;
@@ -222,13 +271,13 @@ static status_t aes_gcm_hash_subkey(
   // AES-CTR's final XOR with the plaintext does nothing.
   aes_block_t zero;
   memset(zero.data, 0, kAesBlockNumBytes);
-  aes_block_t hash_subkey;
+  aes_block_t hash_subkey __attribute__((cleanup(aes_block_shred)));
   HARDENED_TRY(
       aes_encrypt_block(key, &zero, &zero, &hash_subkey, security_level));
 
   // Create two shares of the hash subkey.
-  aes_block_t hash_subkey_share0;
-  aes_block_t hash_subkey_share1;
+  aes_block_t hash_subkey_share0 __attribute__((cleanup(aes_block_shred)));
+  aes_block_t hash_subkey_share1 __attribute__((cleanup(aes_block_shred)));
 
   // Share 0: random data.
   hardened_memshred(hash_subkey_share0.data, kAesBlockNumWords);
@@ -238,8 +287,8 @@ static status_t aes_gcm_hash_subkey(
                hash_subkey_share1.data);
 
   // Set the key for the GHASH context.
-  HARDENED_TRY(ghash_init_subkey(hash_subkey_share0.data, ctx->tbl0));
-  ghash_init_subkey(hash_subkey_share1.data, ctx->tbl1);
+  HARDENED_TRY(ghash_init_subkey(hash_subkey_share0.data, &ctx->hash_subkey0));
+  ghash_init_subkey(hash_subkey_share1.data, &ctx->hash_subkey1);
 
   return OTCRYPTO_OK;
 }
@@ -250,21 +299,20 @@ static status_t aes_gcm_hash_subkey(
  * This block is called J0 in the NIST documentation, and is the same for both
  * encryption and decryption.
  *
- * @param iv_len IV length in 32-bit words
- * @param iv IV value
- * @param ctx GHASH context with product table for hash subkey H
+ * @param iv IV buffer
+ * @param ctx GHASH context with the hash subkey shares
  * @param[out] j0 Destination for the output counter block
  * @return OK or error
  */
 OT_WARN_UNUSED_RESULT
-static status_t aes_gcm_counter(const size_t iv_len, const uint32_t *iv,
+static status_t aes_gcm_counter(const otcrypto_const_word32_buf_t *iv,
                                 ghash_context_t *ctx, aes_block_t *j0) {
-  if (iv_len == 3) {
+  if (iv->len == 3) {
     // If the IV is 96 bits, then J0 = (IV || {0}^31 || 1).
-    HARDENED_TRY(hardened_memcpy(j0->data, iv, iv_len));
+    HARDENED_TRY(hardened_memcpy(j0->data, iv->data, iv->len));
     // Set the last word to 1 (as a big-endian integer).
     j0->data[kAesBlockNumWords - 1] = __builtin_bswap32(1);
-  } else if (iv_len == 4) {
+  } else if (iv->len == 4) {
     // If the IV is 128 bits, then J0 = GHASH(H, IV || {0}^120 || 0x80), where
     // {0}^120 means 120 zero bits (15 0x00 bytes).
 
@@ -290,12 +338,15 @@ static status_t aes_gcm_counter(const size_t iv_len, const uint32_t *iv,
         enc_initial_counter_block0.data, enc_initial_counter_block1.data, ctx));
 
     HARDENED_TRY(ghash_init(ctx));
-    HARDENED_TRY(
-        ghash_update(ctx, iv_len * sizeof(uint32_t), (unsigned char *)iv));
-    uint8_t buffer[kAesBlockNumBytes];
-    memset(buffer, 0, kAesBlockNumBytes);
-    buffer[kAesBlockNumBytes - 1] = 0x80;
-    HARDENED_TRY(ghash_update(ctx, kAesBlockNumBytes, buffer));
+    otcrypto_const_byte_buf_t iv_byte_buf = otcrypto_make_const_byte_buf(
+        (const uint8_t *)iv->data, iv->len * sizeof(uint32_t));
+    HARDENED_TRY(ghash_update(ctx, &iv_byte_buf));
+    uint8_t padding[kAesBlockNumBytes];
+    memset(padding, 0, kAesBlockNumBytes);
+    padding[kAesBlockNumBytes - 1] = 0x80;
+    otcrypto_const_byte_buf_t padding_buf = OTCRYPTO_MAKE_BUF(
+        otcrypto_const_byte_buf_t, padding, kAesBlockNumBytes);
+    HARDENED_TRY(ghash_update(ctx, &padding_buf));
     HARDENED_TRY(ghash_final(ctx, j0->data));
     // In the masking scheme, the GHASH function now actually XORs the initial
     // counter block S to the output. As we do not want to have this for J0,
@@ -318,12 +369,12 @@ static status_t aes_gcm_counter(const size_t iv_len, const uint32_t *iv,
  * to a multiple of 128 bits by adding zeroes to the right-hand side.
  *
  * @param ctx AES-GCM context
- * @param tag_len Tag length in 32-bit words
- * @param[out] tag Buffer for output tag.
+ * @param[out] tag Buffer for output tag (len is used as input).
  */
 OT_WARN_UNUSED_RESULT
-static status_t aes_gcm_get_tag(aes_gcm_context_t *ctx, size_t tag_len,
-                                uint32_t *tag) {
+OT_NOINLINE
+static status_t aes_gcm_get_tag(aes_gcm_context_t *ctx,
+                                otcrypto_word32_buf_t *tag) {
   // Compute len64(A) and len64(C) by computing the length in *bits* (shift by
   // 3) and then converting to big-endian.
   uint64_t last_block[2] = {
@@ -331,42 +382,53 @@ static status_t aes_gcm_get_tag(aes_gcm_context_t *ctx, size_t tag_len,
       __builtin_bswap64(((uint64_t)ctx->input_len) * 8),
   };
 
+  otcrypto_const_byte_buf_t last_block_buf =
+      OTCRYPTO_MAKE_BUF(otcrypto_const_byte_buf_t, (unsigned char *)last_block,
+                        kAesBlockNumBytes);
+
   // Append (len64(A) || len64(C)) and XOR the result with S1 to get the final
   // tag.
-  if (ctx->security_level != kOtcryptoKeySecurityLevelLow) {
+  if (launder32(ctx->security_level) != kOtcryptoKeySecurityLevelLow) {
     // To mitigate FI, perform the GHASH update twice and compare the result.
-    HARDENED_TRY(ghash_update_redundant(&ctx->ghash_ctx, kAesBlockNumBytes,
-                                        (unsigned char *)last_block));
+    HARDENED_TRY(ghash_update_redundant(&ctx->ghash_ctx, &last_block_buf));
   } else {
     HARDENED_CHECK_EQ(ctx->security_level, kOtcryptoKeySecurityLevelLow);
-    ghash_update(&ctx->ghash_ctx, kAesBlockNumBytes,
-                 (unsigned char *)last_block);
+    ghash_update(&ctx->ghash_ctx, &last_block_buf);
   }
 
-  aes_block_t full_tag;
+  aes_block_t full_tag __attribute__((cleanup(aes_block_shred)));
   HARDENED_TRY(ghash_final(&ctx->ghash_ctx, full_tag.data));
 
   // Truncate the tag if needed. NIST requires we take the most significant
   // bits in big-endian representation, which corresponds to the least
   // significant bits in Ibex's little-endian representation.
-  HARDENED_TRY(hardened_memcpy(tag, full_tag.data, tag_len));
+  HARDENED_TRY(hardened_memcpy(tag->data, full_tag.data, tag->len));
+
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(tag));
+
   return OTCRYPTO_OK;
 }
 
-status_t aes_gcm_encrypt(const aes_key_t key, const size_t iv_len,
-                         const uint32_t *iv, const size_t plaintext_len,
-                         const uint8_t *plaintext, const size_t aad_len,
-                         const uint8_t *aad, const size_t tag_len,
-                         uint32_t *tag, uint8_t *ciphertext) {
-  aes_gcm_context_t ctx;
-  HARDENED_TRY(aes_gcm_encrypt_init(key, iv_len, iv, &ctx));
-  HARDENED_TRY(aes_gcm_update_aad(&ctx, aad_len, aad));
+status_t aes_gcm_encrypt(const aes_key_t key,
+                         const otcrypto_const_word32_buf_t *iv,
+                         const otcrypto_const_byte_buf_t *plaintext,
+                         const otcrypto_const_byte_buf_t *aad,
+                         otcrypto_word32_buf_t *tag,
+                         otcrypto_key_security_level_t security_level,
+                         otcrypto_byte_buf_t *ciphertext) {
+  aes_gcm_context_t ctx __attribute__((cleanup(aes_gcm_context_shred)));
+  ctx.security_level = security_level;
+  HARDENED_TRY(aes_gcm_encrypt_init(key, iv, &ctx));
+  HARDENED_TRY(aes_gcm_update_aad(&ctx, aad));
   size_t ciphertext_bytes_written;
-  HARDENED_TRY(aes_gcm_update_encrypted_data(
-      &ctx, plaintext_len, plaintext, &ciphertext_bytes_written, ciphertext));
-  ciphertext += ciphertext_bytes_written;
-  return aes_gcm_encrypt_final(&ctx, tag_len, tag, &ciphertext_bytes_written,
-                               ciphertext);
+  HARDENED_TRY(aes_gcm_update_encrypted_data(&ctx, plaintext, ciphertext,
+                                             &ciphertext_bytes_written));
+  otcrypto_byte_buf_t final_part = OTCRYPTO_MAKE_BUF(
+      otcrypto_byte_buf_t, ciphertext->data + ciphertext_bytes_written,
+      ciphertext->len - ciphertext_bytes_written);
+
+  size_t final_written;
+  return aes_gcm_encrypt_final(&ctx, tag, &final_part, &final_written);
 }
 
 /**
@@ -375,42 +437,40 @@ status_t aes_gcm_encrypt(const aes_key_t key, const size_t iv_len,
  * This process is actually the same for both encryption and decryption.
  *
  * @param key Underlying AES-CTR key.
- * @param iv_len Length of the initialization vector in 32-bit words.
  * @param iv Initialization vector (nonce).
  * @param[out] ctx Initialized context object.
  * @return Error status; OK if no errors.
  */
-static status_t aes_gcm_init(const aes_key_t key, const size_t iv_len,
-                             const uint32_t *iv, aes_gcm_context_t *ctx) {
-  // Check for null pointers and IV length (must be 96 or 128 bits = 3 or 4
-  // words).
-  if (ctx == NULL || iv == NULL || (iv_len != 3 && iv_len != 4)) {
-    return OTCRYPTO_BAD_ARGS;
-  }
+static status_t aes_gcm_init(const aes_key_t key,
+                             const otcrypto_const_word32_buf_t *iv,
+                             aes_gcm_context_t *ctx) {
   HARDENED_CHECK_EQ(key.checksum, aes_key_integrity_checksum(&key));
 
   // Initialize the hash subkey H.
   HARDENED_TRY(aes_gcm_hash_subkey(key, ctx->security_level, &ctx->ghash_ctx));
 
   // Compute the counter block (called J0 in the NIST specification).
-  HARDENED_TRY(aes_gcm_counter(iv_len, iv, &ctx->ghash_ctx,
-                               &ctx->initial_counter_block));
+  aes_block_t initial_counter_block;
+  HARDENED_TRY(aes_gcm_counter(iv, &ctx->ghash_ctx, &initial_counter_block));
 
   // Create the encrypted initial counter block S.
   aes_block_t zero;
   memset(zero.data, 0, kAesBlockNumBytes);
-  aes_block_t enc_initial_counter_block;
-  HARDENED_TRY(aes_encrypt_block(key, &ctx->initial_counter_block, &zero,
+  aes_block_t enc_initial_counter_block
+      __attribute__((cleanup(aes_block_shred)));
+  HARDENED_TRY(aes_encrypt_block(key, &initial_counter_block, &zero,
                                  &enc_initial_counter_block,
                                  ctx->security_level));
 
   // Split the initial counter block S into two shares S0 and S1.
   // S0: random data.
-  aes_block_t enc_initial_counter_block0;
+  aes_block_t enc_initial_counter_block0
+      __attribute__((cleanup(aes_block_shred)));
   hardened_memshred(enc_initial_counter_block0.data, kAesBlockNumWords);
 
   // S1: S ^ S0
-  aes_block_t enc_initial_counter_block1;
+  aes_block_t enc_initial_counter_block1
+      __attribute__((cleanup(aes_block_shred)));
   hardened_xor(enc_initial_counter_block0.data, enc_initial_counter_block.data,
                kAesBlockNumWords, enc_initial_counter_block1.data);
 
@@ -422,7 +482,7 @@ static status_t aes_gcm_init(const aes_key_t key, const size_t iv_len,
 
   // Set the initial IV for GCTR to inc32(J0).
   // The eventual ciphertext is C = GCTR(K, inc32(J0), plaintext).
-  randomized_bytecopy(ctx->gctr_iv.data, ctx->initial_counter_block.data,
+  randomized_bytecopy(ctx->gctr_iv.data, initial_counter_block.data,
                       kAesBlockNumBytes);
   block_inc32(&ctx->gctr_iv);
 
@@ -439,7 +499,27 @@ static status_t aes_gcm_init(const aes_key_t key, const size_t iv_len,
   HARDENED_TRY(ghash_init(&ctx->ghash_ctx));
 
   // Initialize the key and lengths.
-  HARDENED_TRY(randomized_bytecopy(&ctx->key, &key, sizeof(aes_key_t)));
+  HARDENED_CHECK_LE(key.key_len, ARRAYSIZE(ctx->key_shares[0]));
+  ctx->key_mode = key.mode;
+  ctx->sideload = key.sideload;
+  ctx->keymgr_dpe_slot_idx = key.keymgr_dpe_slot_idx;
+  ctx->key_len = (uint32_t)key.key_len;
+  ctx->key_checksum = key.checksum;
+  hardened_memshred(ctx->key_shares[0], ARRAYSIZE(ctx->key_shares[0]));
+  hardened_memshred(ctx->key_shares[1], ARRAYSIZE(ctx->key_shares[1]));
+  if (launder32(key.sideload) == kHardenedBoolFalse) {
+    HARDENED_CHECK_EQ(key.sideload, kHardenedBoolFalse);
+    HARDENED_TRY(
+        hardened_memcpy(ctx->key_shares[0], key.key_shares[0], key.key_len));
+    HARDENED_TRY(
+        hardened_memcpy(ctx->key_shares[1], key.key_shares[1], key.key_len));
+  } else {
+    HARDENED_CHECK_EQ(key.sideload, kHardenedBoolTrue);
+    static_assert(kKeyblobHwBackedWords <= ARRAYSIZE(ctx->key_shares[0]),
+                  "key_shares[0] must fit a hardware-backed keyblob");
+    HARDENED_TRY(hardened_memcpy(ctx->key_shares[0], key.key_shares[0],
+                                 kKeyblobHwBackedWords));
+  }
   ctx->aad_len = 0;
   ctx->input_len = 0;
 
@@ -447,29 +527,20 @@ static status_t aes_gcm_init(const aes_key_t key, const size_t iv_len,
   ctx->partial_ghash_block = (ghash_block_t){.data = {0}};
   ctx->partial_aes_block = (aes_block_t){.data = {0}};
 
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(iv));
+
   return OTCRYPTO_OK;
 }
 
-status_t aes_gcm_encrypt_init(const aes_key_t key, const size_t iv_len,
-                              const uint32_t *iv, aes_gcm_context_t *ctx) {
+status_t aes_gcm_encrypt_init(const aes_key_t key,
+                              const otcrypto_const_word32_buf_t *iv,
+                              aes_gcm_context_t *ctx) {
   ctx->is_encrypt = kHardenedBoolTrue;
-  return aes_gcm_init(key, iv_len, iv, ctx);
+  return aes_gcm_init(key, iv, ctx);
 }
 
-status_t aes_gcm_update_aad(aes_gcm_context_t *ctx, const size_t aad_len,
-                            const uint8_t *aad) {
-  // If the length is 0, we have nothing to do.
-  if (aad_len == 0) {
-    return OTCRYPTO_OK;
-  }
-
-  // Check that the total AAD length is < 2^32 bytes. This is stricter than
-  // NIST requires, but SP800-38D also allows implementations to stipulate
-  // lower length limits.
-  if (aad_len > UINT32_MAX - ctx->aad_len) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-
+status_t aes_gcm_update_aad(aes_gcm_context_t *ctx,
+                            const otcrypto_const_byte_buf_t *aad) {
   // Check for null pointers and ensure we are in the expected state. Once
   // we've started accumulating encrypted data, we can't add more associated
   // data because of the structure of the tag's GHASH operation.
@@ -477,79 +548,102 @@ status_t aes_gcm_update_aad(aes_gcm_context_t *ctx, const size_t aad_len,
     return OTCRYPTO_BAD_ARGS;
   }
 
+  // If the length is 0, we have nothing to do.
+  if (aad->len == 0) {
+    return OTCRYPTO_OK;
+  }
+
+  // Check that the total AAD length is < 2^32 bytes. This is stricter than
+  // NIST requires, but SP800-38D also allows implementations to stipulate
+  // lower length limits.
+  if (aad->len > UINT32_MAX - ctx->aad_len) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
   // Accumulate any full blocks of AAD into the tag's GHASH computation.
   size_t partial_ghash_block_len = ctx->aad_len % kGhashBlockNumBytes;
-  HARDENED_TRY(
-      ghash_process_full_blocks(&ctx->ghash_ctx, partial_ghash_block_len,
-                                &ctx->partial_ghash_block, aad_len, aad));
-  ctx->aad_len += aad_len;
+  HARDENED_TRY(ghash_process_full_blocks(&ctx->ghash_ctx,
+                                         partial_ghash_block_len,
+                                         &ctx->partial_ghash_block, aad));
+  ctx->aad_len += aad->len;
+
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(aad));
 
   return OTCRYPTO_OK;
 }
 
-status_t aes_gcm_update_encrypted_data(aes_gcm_context_t *ctx, size_t input_len,
-                                       const uint8_t *input, size_t *output_len,
-                                       uint8_t *output) {
+status_t aes_gcm_update_encrypted_data(aes_gcm_context_t *ctx,
+                                       const otcrypto_const_byte_buf_t *input,
+                                       otcrypto_byte_buf_t *output,
+                                       size_t *bytes_written) {
   // If the length is 0, we have nothing to do.
-  if (input_len == 0) {
+  if (input->len == 0) {
     return OTCRYPTO_OK;
   }
 
   // Check that the total input length is < 2^32 bytes. This is stricter
   // than NIST requires, but SP800-38D also allows implementations to stipulate
   // lower length limits.
-  if (input_len > UINT32_MAX - ctx->input_len) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-
-  // Check for null pointers.
-  if (ctx == NULL || input == NULL || output == NULL) {
+  if (input->len > UINT32_MAX - ctx->input_len) {
     return OTCRYPTO_BAD_ARGS;
   }
 
   // If this is the first part of the plaintext and we haven't finished the AAD
   // yet, process the remaining partial AAD and update the state.
-  size_t partial_ghash_block_len = ctx->aad_len % kGhashBlockNumBytes;
-  if (ctx->input_len == 0 && partial_ghash_block_len != 0) {
-    if (ctx->security_level != kOtcryptoKeySecurityLevelLow) {
+  size_t partial_aad_block_len = ctx->aad_len % kGhashBlockNumBytes;
+  otcrypto_const_byte_buf_t partial_aad_block_buf = OTCRYPTO_MAKE_BUF(
+      otcrypto_const_byte_buf_t, (unsigned char *)ctx->partial_ghash_block.data,
+      partial_aad_block_len);
+  if (ctx->input_len == 0 && partial_aad_block_len != 0) {
+    if (launder32(ctx->security_level) != kOtcryptoKeySecurityLevelLow) {
       // To mitigate FI, perform the GHASH update twice and compare the result.
-      HARDENED_TRY(ghash_update_redundant(
-          &ctx->ghash_ctx, partial_ghash_block_len,
-          (unsigned char *)ctx->partial_ghash_block.data));
+      HARDENED_TRY(
+          ghash_update_redundant(&ctx->ghash_ctx, &partial_aad_block_buf));
     } else {
       HARDENED_CHECK_EQ(ctx->security_level, kOtcryptoKeySecurityLevelLow);
-      ghash_update(&ctx->ghash_ctx, partial_ghash_block_len,
-                   (unsigned char *)ctx->partial_ghash_block.data);
+      ghash_update(&ctx->ghash_ctx, &partial_aad_block_buf);
     }
   }
 
-  // Process any full blocks of input with GCTR to generate more ciphertext.
+  // Process any full blocks of input with GCTR and accumulate any new
+  // ciphertext to the GHASH context. The ciphertext is the output for
+  // encryption, and the input for decryption.
   size_t partial_aes_block_len = ctx->input_len % kAesBlockNumBytes;
-  HARDENED_TRY(aes_gcm_gctr(ctx->key, &ctx->gctr_iv, partial_aes_block_len,
-                            &ctx->partial_aes_block, input_len, input,
-                            ctx->security_level, output_len, output));
-
-  // Accumulate any new ciphertext to the GHASH context. The ciphertext is the
-  // output for encryption, and the input for decryption.
   if (ctx->is_encrypt == kHardenedBoolTrue) {
+    HARDENED_TRY(aes_gcm_gctr(aes_gcm_context_key(ctx), &ctx->gctr_iv,
+                              partial_aes_block_len, &ctx->partial_aes_block,
+                              input->len, input->data, ctx->security_level,
+                              bytes_written, output->data));
+
     // Since we only generate ciphertext in full-block increments, no partial
     // blocks are possible in this case.
-    if (*output_len % kGhashBlockNumBytes != 0) {
+    if (*bytes_written % kGhashBlockNumBytes != 0) {
       return OTCRYPTO_RECOV_ERR;
     }
+    otcrypto_const_byte_buf_t written_buf = OTCRYPTO_MAKE_BUF(
+        otcrypto_const_byte_buf_t, output->data, *bytes_written);
     HARDENED_TRY(ghash_process_full_blocks(&ctx->ghash_ctx, /*partial_len=*/0,
                                            &ctx->partial_ghash_block,
-                                           *output_len, output));
+                                           &written_buf));
   } else if (ctx->is_encrypt == kHardenedBoolFalse) {
+    // Accumulate the input ciphertext into GHASH before calling GCTR so that
+    // in-place decryption does not overwrite the ciphertext before hashing.
     size_t partial_ghash_block_len = ctx->input_len % kGhashBlockNumBytes;
-    HARDENED_TRY(
-        ghash_process_full_blocks(&ctx->ghash_ctx, partial_ghash_block_len,
-                                  &ctx->partial_ghash_block, input_len, input));
+    HARDENED_TRY(ghash_process_full_blocks(&ctx->ghash_ctx,
+                                           partial_ghash_block_len,
+                                           &ctx->partial_ghash_block, input));
+    HARDENED_TRY(aes_gcm_gctr(aes_gcm_context_key(ctx), &ctx->gctr_iv,
+                              partial_aes_block_len, &ctx->partial_aes_block,
+                              input->len, input->data, ctx->security_level,
+                              bytes_written, output->data));
   } else {
     return OTCRYPTO_BAD_ARGS;
   }
 
-  ctx->input_len += input_len;
+  ctx->input_len += input->len;
+
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(output));
+
   return OTCRYPTO_OK;
 }
 
@@ -560,32 +654,26 @@ status_t aes_gcm_update_encrypted_data(aes_gcm_context_t *ctx, size_t input_len,
  * decryption must compare the tag afterwards.
  *
  * @param ctx AES-GCM context.
- * @param tag_len Tag length in 32-bit words.
- * @param[out] tag Buffer for the tag.
- * @param[out] output_len Number of bytes written to `output`.
+ * @param[out] tag Buffer for the tag (len is used as input).
  * @param[out] output Buffer for output data.
+ * @param[out] bytes_written Number of bytes written to `output`.
  */
-status_t aes_gcm_final(aes_gcm_context_t *ctx, size_t tag_len, uint32_t *tag,
-                       size_t *output_len, uint8_t *output) {
-  // Check for null pointers.
-  if (ctx == NULL || output_len == NULL || tag == NULL) {
-    return OTCRYPTO_BAD_ARGS;
-  }
-
+status_t aes_gcm_final(aes_gcm_context_t *ctx, otcrypto_word32_buf_t *tag,
+                       size_t *output_len, otcrypto_byte_buf_t *output) {
   // If there was no input (we never entered the "update encrypted data"
   // stage), process the remaining partial AAD and update the state.
-  size_t partial_ghash_block_len = ctx->aad_len % kGhashBlockNumBytes;
-  if (ctx->input_len == 0 && partial_ghash_block_len != 0) {
-    size_t partial_ghash_block_len = ctx->aad_len % kGhashBlockNumBytes;
-    if (ctx->security_level != kOtcryptoKeySecurityLevelLow) {
+  size_t partial_aad_block_len = ctx->aad_len % kGhashBlockNumBytes;
+  otcrypto_const_byte_buf_t partial_aad_block_buf = OTCRYPTO_MAKE_BUF(
+      otcrypto_const_byte_buf_t, (unsigned char *)ctx->partial_ghash_block.data,
+      partial_aad_block_len);
+  if (ctx->input_len == 0 && partial_aad_block_len != 0) {
+    if (launder32(ctx->security_level) != kOtcryptoKeySecurityLevelLow) {
       // To mitigate FI, perform the GHASH update twice and compare the result.
-      HARDENED_TRY(ghash_update_redundant(
-          &ctx->ghash_ctx, partial_ghash_block_len,
-          (unsigned char *)ctx->partial_ghash_block.data));
+      HARDENED_TRY(
+          ghash_update_redundant(&ctx->ghash_ctx, &partial_aad_block_buf));
     } else {
       HARDENED_CHECK_EQ(ctx->security_level, kOtcryptoKeySecurityLevelLow);
-      ghash_update(&ctx->ghash_ctx, partial_ghash_block_len,
-                   (unsigned char *)ctx->partial_ghash_block.data);
+      ghash_update(&ctx->ghash_ctx, &partial_aad_block_buf);
     }
   }
 
@@ -596,16 +684,17 @@ status_t aes_gcm_final(aes_gcm_context_t *ctx, size_t tag_len, uint32_t *tag,
   if (partial_aes_block_len == 0) {
     *output_len = 0;
   } else {
+    uint8_t *out_ptr = output->data;
     unsigned char *partial_aes_block_bytes =
         (unsigned char *)ctx->partial_aes_block.data;
     memset(partial_aes_block_bytes + partial_aes_block_len, 0,
            kAesBlockNumBytes - partial_aes_block_len);
     aes_block_t block_out;
-    HARDENED_TRY(gctr_process_block(ctx->key, &ctx->gctr_iv,
+    HARDENED_TRY(gctr_process_block(aes_gcm_context_key(ctx), &ctx->gctr_iv,
                                     &ctx->partial_aes_block,
                                     ctx->security_level, &block_out));
     HARDENED_TRY(
-        randomized_bytecopy(output, block_out.data, partial_aes_block_len));
+        randomized_bytecopy(out_ptr, block_out.data, partial_aes_block_len));
     *output_len = partial_aes_block_len;
   }
 
@@ -613,85 +702,120 @@ status_t aes_gcm_final(aes_gcm_context_t *ctx, size_t tag_len, uint32_t *tag,
     // If a partial block of ciphertext (output for encryption) was generated,
     // accumulate in GHASH.
     if (*output_len > 0) {
-      if (ctx->security_level != kOtcryptoKeySecurityLevelLow) {
+      otcrypto_const_byte_buf_t out_buf = OTCRYPTO_MAKE_BUF(
+          otcrypto_const_byte_buf_t, output->data, *output_len);
+
+      if (launder32(ctx->security_level) != kOtcryptoKeySecurityLevelLow) {
         // To mitigate FI, perform the GHASH update twice and compare the
         // result.
-        HARDENED_TRY(ghash_update_redundant(&ctx->ghash_ctx, *output_len,
-                                            (unsigned char *)output));
+        HARDENED_TRY(ghash_update_redundant(&ctx->ghash_ctx, &out_buf));
       } else {
         HARDENED_CHECK_EQ(ctx->security_level, kOtcryptoKeySecurityLevelLow);
-        ghash_update(&ctx->ghash_ctx, *output_len, (unsigned char *)output);
+        ghash_update(&ctx->ghash_ctx, &out_buf);
       }
     }
   } else if (ctx->is_encrypt == kHardenedBoolFalse) {
     // If a partial block of ciphertext (input for decryption) remains,
     // accumulate it in GHASH.
     size_t partial_ghash_block_len = ctx->input_len % kGhashBlockNumBytes;
-    if (ctx->security_level != kOtcryptoKeySecurityLevelLow) {
+    otcrypto_const_byte_buf_t partial_ghash_block_buf =
+        OTCRYPTO_MAKE_BUF(otcrypto_const_byte_buf_t,
+                          (unsigned char *)ctx->partial_ghash_block.data,
+                          partial_ghash_block_len);
+    if (launder32(ctx->security_level) != kOtcryptoKeySecurityLevelLow) {
       // To mitigate FI, perform the GHASH update twice and compare the result.
-      HARDENED_TRY(ghash_update_redundant(
-          &ctx->ghash_ctx, partial_ghash_block_len,
-          (unsigned char *)ctx->partial_ghash_block.data));
+      HARDENED_TRY(
+          ghash_update_redundant(&ctx->ghash_ctx, &partial_ghash_block_buf));
     } else {
       HARDENED_CHECK_EQ(ctx->security_level, kOtcryptoKeySecurityLevelLow);
-      ghash_update(&ctx->ghash_ctx, partial_ghash_block_len,
-                   (unsigned char *)ctx->partial_ghash_block.data);
+      ghash_update(&ctx->ghash_ctx, &partial_ghash_block_buf);
     }
 
   } else {
+    // COVERAGE (SW ERR) Callers always verify output->len >= partial_block_len
+    // before calling aes_gcm_final.
     return OTCRYPTO_BAD_ARGS;
   }
 
-  return aes_gcm_get_tag(ctx, tag_len, tag);
+  return aes_gcm_get_tag(ctx, tag);
 }
 
-status_t aes_gcm_encrypt_final(aes_gcm_context_t *ctx, size_t tag_len,
-                               uint32_t *tag, size_t *output_len,
-                               uint8_t *output) {
-  return aes_gcm_final(ctx, tag_len, tag, output_len, output);
+status_t aes_gcm_encrypt_final(aes_gcm_context_t *ctx,
+                               otcrypto_word32_buf_t *tag,
+                               otcrypto_byte_buf_t *output,
+                               size_t *bytes_written) {
+  return aes_gcm_final(ctx, tag, bytes_written, output);
 }
 
-status_t aes_gcm_decrypt(const aes_key_t key, const size_t iv_len,
-                         const uint32_t *iv, const size_t ciphertext_len,
-                         const uint8_t *ciphertext, const size_t aad_len,
-                         const uint8_t *aad, const size_t tag_len,
-                         const uint32_t *tag, uint8_t *plaintext,
+status_t aes_gcm_decrypt(const aes_key_t key,
+                         const otcrypto_const_word32_buf_t *iv,
+                         const otcrypto_const_byte_buf_t *ciphertext,
+                         const otcrypto_const_byte_buf_t *aad,
+                         const otcrypto_const_word32_buf_t *tag,
+                         otcrypto_byte_buf_t *plaintext,
+                         otcrypto_key_security_level_t security_level,
                          hardened_bool_t *success) {
-  aes_gcm_context_t ctx;
-  HARDENED_TRY(aes_gcm_decrypt_init(key, iv_len, iv, &ctx));
-  HARDENED_TRY(aes_gcm_update_aad(&ctx, aad_len, aad));
+  aes_gcm_context_t ctx __attribute__((cleanup(aes_gcm_context_shred)));
+  ctx.security_level = security_level;
+  HARDENED_TRY(aes_gcm_decrypt_init(key, iv, &ctx));
+  HARDENED_TRY(aes_gcm_update_aad(&ctx, aad));
+  uint8_t *plaintext_base = plaintext->data;
   size_t plaintext_bytes_written;
-  HARDENED_TRY(aes_gcm_update_encrypted_data(
-      &ctx, ciphertext_len, ciphertext, &plaintext_bytes_written, plaintext));
-  plaintext += plaintext_bytes_written;
-  return aes_gcm_decrypt_final(&ctx, tag_len, tag, &plaintext_bytes_written,
-                               plaintext, success);
-}
+  HARDENED_TRY(aes_gcm_update_encrypted_data(&ctx, ciphertext, plaintext,
+                                             &plaintext_bytes_written));
+  otcrypto_byte_buf_t final_part = OTCRYPTO_MAKE_BUF(
+      otcrypto_byte_buf_t, plaintext->data + plaintext_bytes_written,
+      plaintext->len - plaintext_bytes_written);
 
-status_t aes_gcm_decrypt_init(const aes_key_t key, const size_t iv_len,
-                              const uint32_t *iv, aes_gcm_context_t *ctx) {
-  ctx->is_encrypt = kHardenedBoolFalse;
-  return aes_gcm_init(key, iv_len, iv, ctx);
-}
-
-status_t aes_gcm_decrypt_final(aes_gcm_context_t *ctx, size_t tag_len,
-                               const uint32_t *tag, size_t *output_len,
-                               uint8_t *output, hardened_bool_t *success) {
-  // Get the expected authentication tag.
-  uint32_t expected_tag[tag_len];
-  size_t bytes_written;
-  HARDENED_TRY(
-      aes_gcm_final(ctx, tag_len, expected_tag, &bytes_written, output));
-
-  // Compare the expected tag to the actual tag (in constant time).
-  *success = hardened_memeq(expected_tag, tag, tag_len);
+  size_t final_written;
+  status_t result =
+      aes_gcm_decrypt_final(&ctx, tag, &final_part, &final_written, success);
   if (*success != kHardenedBoolTrue) {
     // If authentication fails, zero the plaintext so that the caller does not
     // use the unauthenticated decrypted data. We still use `OTCRYPTO_OK`
     // because there was no internal error during the authentication check.
+    volatile uint8_t *p = plaintext_base;
+    // Use a volatile loop instead of a memset to ensure that the code persists
+    // even when compiler optimizations are enabled.
+    for (size_t i = 0; i < ciphertext->len; i++) {
+      p[i] = 0;
+    }
+  }
+  return result;
+}
+
+status_t aes_gcm_decrypt_init(const aes_key_t key,
+                              const otcrypto_const_word32_buf_t *iv,
+                              aes_gcm_context_t *ctx) {
+  ctx->is_encrypt = kHardenedBoolFalse;
+  return aes_gcm_init(key, iv, ctx);
+}
+
+status_t aes_gcm_decrypt_final(aes_gcm_context_t *ctx,
+                               const otcrypto_const_word32_buf_t *tag,
+                               otcrypto_byte_buf_t *output,
+                               size_t *bytes_written,
+                               hardened_bool_t *success) {
+  // Get the expected authentication tag.
+  aes_block_t expected_tag __attribute__((cleanup(aes_block_shred)));
+
+  otcrypto_word32_buf_t expected_tag_buf =
+      OTCRYPTO_MAKE_BUF(otcrypto_word32_buf_t, expected_tag.data, tag->len);
+
+  HARDENED_TRY(aes_gcm_final(ctx, &expected_tag_buf, bytes_written, output));
+
+  // Compare the expected tag to the actual tag (in constant time).
+  *success = hardened_memeq(expected_tag.data, tag->data, tag->len);
+  if (*success != kHardenedBoolTrue) {
     *success = kHardenedBoolFalse;
-    memset(output, 0, bytes_written);
   }
 
+  HARDENED_CHECK_EQ(kHardenedBoolTrue, OTCRYPTO_CHECK_BUF(tag));
+
   return OTCRYPTO_OK;
+}
+
+void aes_gcm_context_shred(aes_gcm_context_t *ctx) {
+  hardened_memshred((uint32_t *)ctx,
+                    sizeof(aes_gcm_context_t) / sizeof(uint32_t));
 }

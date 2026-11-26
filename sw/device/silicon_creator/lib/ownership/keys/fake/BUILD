@@ -2,11 +2,18 @@
 # Licensed under the Apache License, Version 2.0, see LICENSE for details.
 # SPDX-License-Identifier: Apache-2.0
 
+load("@opentitan_signing_infra//signing:defs.bzl", "keyset")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
-load("//rules/opentitan:keyutils.bzl", "key_ecdsa", "key_sphincs_plus")
-load("//rules:signing.bzl", "keyset")
 
 package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "all_keys",
+    srcs = glob([
+        "*.der",
+        "*.pem",
+    ]),
+)
 
 cc_library(
     name = "includes",
@@ -76,8 +83,23 @@ filegroup(
 )
 
 filegroup(
+    name = "owner_key_slh_dsa",
+    srcs = ["owner_slh_dsa.pem"],
+)
+
+filegroup(
+    name = "owner_key_slh_dsa_pub",
+    srcs = ["owner_slh_dsa.pub.pem"],
+)
+
+filegroup(
     name = "activate_key_spx",
     srcs = ["activate_spx.pem"],
+)
+
+filegroup(
+    name = "activate_key_slh_dsa",
+    srcs = ["activate_slh_dsa.pem"],
 )
 
 filegroup(
@@ -86,18 +108,14 @@ filegroup(
 )
 
 filegroup(
-    name = "app_ecdsa_prod",
-    srcs = ["app_prod_ecdsa_p256.der"],
+    name = "unlock_key_slh_dsa",
+    srcs = ["unlock_slh_dsa.pem"],
 )
 
+# The ownership e2e tests need access to both the app_prod_ecdsa and app_dev_pub public key files below.
 filegroup(
     name = "app_prod_ecdsa_pub",
     srcs = ["app_prod_ecdsa_p256.pub.der"],
-)
-
-filegroup(
-    name = "app_dev",
-    srcs = ["app_dev_ecdsa_p256.der"],
 )
 
 filegroup(
@@ -105,74 +123,22 @@ filegroup(
     srcs = ["app_dev_ecdsa_p256.pub.der"],
 )
 
+# Downstream targets may need access to SPX public key for e2e tests
 filegroup(
-    name = "app_spx_prod",
-    srcs = ["app_prod_spx.pem"],
-)
-
-filegroup(
-    name = "app_spx_prod_pub",
+    name = "app_prod_spx_pub",
     srcs = ["app_prod_spx.pub.pem"],
-)
-
-key_ecdsa(
-    name = "app_prod_ecdsa",
-    method = "local",
-    private_key = "app_prod_ecdsa_p256.der",
-    pub_key = "app_prod_ecdsa_p256.pub.der",
-    type = "ProdKey",
-)
-
-key_sphincs_plus(
-    name = "app_prod_spx",
-    config = {"domain": "Pure"},
-    method = "local",
-    private_key = "app_prod_spx.pem",
-    pub_key = "app_prod_spx.pub.pem",
-    type = "ProdKey",
-)
-
-key_ecdsa(
-    name = "app_dev_ecdsa",
-    method = "local",
-    private_key = "app_dev_ecdsa_p256.der",
-    pub_key = "app_dev_ecdsa_p256.pub.der",
-    type = "DevKey",
-)
-
-key_sphincs_plus(
-    name = "app_dev_spx",
-    config = {"domain": "PreHashedSha256"},
-    method = "local",
-    private_key = "app_dev_spx.pem",
-    pub_key = "app_dev_spx.pub.pem",
-    type = "DevKey",
-)
-
-key_ecdsa(
-    name = "app_test_ecdsa",
-    method = "local",
-    private_key = "app_test_ecdsa_p256.der",
-    pub_key = "app_test_ecdsa_p256.pub.der",
-    type = "TestKey",
-)
-
-key_ecdsa(
-    name = "app_unauthorized_ecdsa",
-    method = "local",
-    private_key = "app_unauthorized_ecdsa_p256.der",
-    pub_key = "app_unauthorized_ecdsa_p256.pub.der",
-    type = "TestKey",
 )
 
 pkg_files(
     name = "fpga_dev_files",
     testonly = True,
     srcs = [
-        ":app_dev",
         ":app_dev_pub",
-        ":app_ecdsa_prod",
         ":app_prod_ecdsa_pub",
+        ":app_prod_spx_pub",
+        "//sw/device/silicon_creator/lib/ownership/keys/fake:ecdsa_keyset",
+        "//sw/device/silicon_creator/lib/ownership/keys/fake:slh_dsa_keyset",
+        "//sw/device/silicon_creator/lib/ownership/keys/fake:spx_keyset",
     ],
 )
 
@@ -204,6 +170,17 @@ keyset(
     keys = {
         "app_prod_spx.pem": "app_prod_0",
         "app_dev_spx.pem": "app_dev_0:domain=PreHashedSha256",
+    },
+    profile = "local",
+    tool = "//signing/tokens:local",
+)
+
+keyset(
+    name = "slh_dsa_keyset",
+    build_setting_default = "",
+    keys = {
+        "app_prod_slh_dsa.pem": "app_prod_0",
+        "app_dev_slh_dsa.pem": "app_dev_0",
     },
     profile = "local",
     tool = "//signing/tokens:local",

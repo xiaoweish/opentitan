@@ -19,7 +19,9 @@ cmake(
         "ENABLE_P11_KIT": "OFF",
         "ENABLE_STATIC": "OFF",
         "ENABLE_ECC": "ON",
+        "ENABLE_SLHDSA": "ON",
         "WITH_CRYPTO_BACKEND": "openssl",
+        "OPENSSL_ROOT_DIR": "${OPENSSL}/install",
 
         # This build is for tests only.
         # "CMAKE_BUILD_TYPE": "Debug",
@@ -31,6 +33,13 @@ cmake(
         "CMAKE_INSTALL_LOCALSTATEDIR": ".",
         "CMAKE_INSTALL_SYSCONFDIR": ".",
         "PROJECT_BINARY_DIR": ".",
+
+        # Ensure the necessary standard libraries are linked
+        "CMAKE_CXX_STANDARD_LIBRARIES": "-lstdc++ -lm",
+
+        # GNUInstallDirs uses lib64 on some systems (e.g. NixOS),
+        # but out_shared_libs below expects the library under lib.
+        "CMAKE_INSTALL_LIBDIR": "lib",
     },
     # Set up SoftHSM to provide useful debug messages during testing.
     copts = [
@@ -38,6 +47,11 @@ cmake(
         # "-DDEBUG_LOG_STDERR",
         # "-DSOFTHSM_LOG_FUNCTION_NAME",
     ],
+    env = {
+        "OPENSSL": "$$(dirname $(execpath @openssl//:gen_dir))",
+    },
+    build_data = ["@openssl//:gen_dir"],
+    deps = ["@openssl//:ssl"],
     lib_source = ":all_srcs",
     out_binaries = ["softhsm2-util"],
     out_shared_libs = ["softhsm/libsofthsm2.so"],

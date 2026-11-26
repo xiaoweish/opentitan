@@ -10,25 +10,43 @@ class aes_base_vseq extends cip_base_vseq #(
   );
 
   `uvm_object_utils(aes_base_vseq)
-  `uvm_object_new
 
   aes_reg2hw_t       aes_reg;
   aes_seq_item       aes_item;
   aes_seq_item       aes_item_queue[$];
   aes_message_item   aes_message;
   aes_message_item   message_queue[$];
-  key_sideload_set_seq sideload_seq, req_key_seq;
-
 
   // various knobs to enable certain routines
   bit                do_aes_init   = 1'b1;
   bit                global_reset  = 1'b0;
 
+  // If this flag is set, the virtual sequence is being run in a situation where a reset will
+  // eventually be applied. The sequence should not inject its own resets, and should complete
+  // immediately when the reset is applied.
+  //
+  // This flag is set on the children of aes_stress_all_vseq if it has been configured with
+  // require_resettable().
+  bit                m_external_reset = 0;
 
   // handshake with key manager
   bit                key_used      = 0;
   bit                key_rdy       = 0;
   bit                new_key       = 0;
+
+  // A flag used by start_sideload_seq / stop_sideload_seq to track whether a sideload sequence is
+  // currently running. If true, there is currently a process running the sideload_sequences task.
+  local bit          m_sideload_seq_running;
+
+  // An event to control a sideload_sequences task if one is running. When the event is triggered,
+  // the task will tell the currently running sequence to stop, then will clear
+  // m_sideload_seq_running and exit.
+  local uvm_event    m_stop_sideload_seqs_event;
+
+  function new (string name="");
+    super.new(name);
+    m_stop_sideload_seqs_event = new();
+  endfunction
 
   virtual task dut_init(string reset_kind = "HARD");
     super.dut_init();
@@ -66,6 +84,7 @@ class aes_base_vseq extends cip_base_vseq #(
     aes_ctrl[7:2]  = aes_pkg::AES_ECB;   // 6'b00_0001
     aes_ctrl[10:8] = aes_pkg::AES_128;   // 3'b001
     csr_wr(.ptr(ral.ctrl_shadowed), .value(aes_ctrl), .en_shadow_wr(1'b1), .blocking(1));
+    csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
     csr_rd(.ptr(ral.ctrl_shadowed), .value(aes_ctrl), .blocking(1));
     // Write auxiliary control register and make sure the update went through, i.e., the register
     // isn't locked already.
@@ -110,10 +129,13 @@ class aes_base_vseq extends cip_base_vseq #(
     txt = {txt, $sformatf("\n vector: \t %0b", clr_vector)};
     `uvm_info(`gfn, $sformatf("%s",txt), UVM_MEDIUM)
 
-    ral.trigger.set(0);
-    ral.trigger.key_iv_data_in_clear.set(clr_vector.key_iv_data_in);
-    ral.trigger.data_out_clear.set(clr_vector.dataout);
-    csr_update(ral.trigger);
+    // TRIGGER is rw1s, so set(0) keeps every bit already set in the desired value, such as the
+    // reset values and the START bit of an earlier trigger(). Write the requested bits only.
+    reg_val = get_csr_val_with_updated_field(ral.trigger.key_iv_data_in_clear, reg_val,
+                                             clr_vector.key_iv_data_in);
+    reg_val = get_csr_val_with_updated_field(ral.trigger.data_out_clear, reg_val,
+                                             clr_vector.dataout);
+    csr_wr(.ptr(ral.trigger), .value(reg_val));
   endtask // clear_registers
 
 
@@ -134,6 +156,8 @@ class aes_base_vseq extends cip_base_vseq #(
     if (ral.ctrl_shadowed.operation.get_mirrored_value() != operation) begin
       ral.ctrl_shadowed.operation.set(operation);
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
+      if (cfg.under_reset) return;
+
       void'(ral.ctrl_shadowed.operation.predict(operation));
     end
   endtask // set_operation
@@ -143,6 +167,8 @@ class aes_base_vseq extends cip_base_vseq #(
     if (ral.ctrl_shadowed.mode.get_mirrored_value() != mode) begin
       ral.ctrl_shadowed.mode.set(mode);
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
+      if (cfg.under_reset) return;
+
       void'(ral.ctrl_shadowed.mode.predict(mode));
     end
   endtask
@@ -152,43 +178,62 @@ class aes_base_vseq extends cip_base_vseq #(
     if (ral.ctrl_shadowed.key_len.get_mirrored_value() != key_len) begin
       ral.ctrl_shadowed.key_len.set(key_len);
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
+      if (cfg.under_reset) return;
+
       void'(ral.ctrl_shadowed.key_len.predict(key_len));
     end
   endtask // set_key_len
 
+  // Set and update a shadowed register field
+  //
+  // This uses csr_update to do the double-write that's necessary for shadowed fields.
+  protected task set_shadowed_field(uvm_reg_field field, uvm_reg_data_t value);
+    // If the field already has the value, there's nothing to do
+    if (field.get_mirrored_value() == value) return;
 
-  virtual task set_sideload(bit sideload);
-    if (ral.ctrl_shadowed.sideload.get_mirrored_value() != sideload) begin
-      ral.ctrl_shadowed.sideload.set(sideload);
-      csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
-      void'(ral.ctrl_shadowed.sideload.predict(sideload));
+    field.set(value);
+    csr_update(.csr(field.get_parent()), .en_shadow_wr(1'b1), .blocking(1));
+    if (cfg.under_reset) return;
+
+    if (!field.predict(value, UVM_PREDICT_WRITE)) begin
+      `uvm_fatal(get_full_name(),
+                 $sformatf("Failed to predict %0s.%0s after an observed write.",
+                           field.get_parent().get_name(), field.get_name()))
     end
   endtask
 
-
-  virtual task set_prng_reseed_rate(prs_rate_e reseed_rate);
-    if (ral.ctrl_shadowed.prng_reseed_rate.get_mirrored_value() != reseed_rate) begin
-      ral.ctrl_shadowed.prng_reseed_rate.set(reseed_rate);
-      csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
-      void'(ral.ctrl_shadowed.prng_reseed_rate.predict(reseed_rate));
-    end
+  task set_sideload(bit sideload);
+    set_shadowed_field(ral.ctrl_shadowed.sideload, sideload);
   endtask
 
 
-  virtual task set_manual_operation(bit manual_operation);
-    if (ral.ctrl_shadowed.manual_operation.get_mirrored_value() != manual_operation) begin
-      ral.ctrl_shadowed.manual_operation.set(manual_operation);
-      csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
-      void'(ral.ctrl_shadowed.manual_operation.predict(manual_operation));
-    end
+  task set_prng_reseed_rate(prs_rate_e reseed_rate);
+    set_shadowed_field(ral.ctrl_shadowed.prng_reseed_rate, reseed_rate);
   endtask
 
 
+  task set_manual_operation(bit manual_operation);
+    set_shadowed_field(ral.ctrl_shadowed.manual_operation, manual_operation);
+  endtask
+
+
+  // Write the supplied key to registers, in two shares
+  //
+  // If do_b2b is true, enqueue the write transactions as quickly as possible, which should mean the
+  // writes are back-to-back.
+  //
+  // Exits early on reset.
   virtual task write_key(bit [7:0][31:0] key [2], bit do_b2b);
     `uvm_info(`gfn, $sformatf("\n\t --- back to back transactions : %b", do_b2b), UVM_MEDIUM)
-    // Share 0/1 (the masked key share = key ^ mask)
-    foreach (key[0][i]) csr_wr(.ptr(ral.key_share0[i]), .value(key[0][i]), .blocking(~do_b2b));
-    foreach (key[1][i]) csr_wr(.ptr(ral.key_share1[i]), .value(key[1][i]), .blocking(~do_b2b));
+
+    foreach (key[0][i]) begin
+      csr_wr(.ptr(ral.key_share0[i]), .value(key[0][i]), .blocking(~do_b2b));
+      if (cfg.under_reset) return;
+    end
+    foreach (key[1][i]) begin
+      csr_wr(.ptr(ral.key_share1[i]), .value(key[1][i]), .blocking(~do_b2b));
+      if (cfg.under_reset) return;
+    end
   endtask // write_key
 
 
@@ -216,6 +261,7 @@ class aes_base_vseq extends cip_base_vseq #(
 
     if (wait_idle) begin
       csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+      if (cfg.under_reset) return;
     end
 
     // In case configuration error injection is enabled, we inject an error with a probability of
@@ -291,6 +337,8 @@ class aes_base_vseq extends cip_base_vseq #(
         phase_prev.name(), phase_wr.name(), phase.name()), UVM_MEDIUM)
     `uvm_info(`gfn, $sformatf("Writing num_bytes_valid %0d", num_bytes_wr), UVM_MEDIUM)
     csr_update(.csr(ral.ctrl_gcm_shadowed), .en_shadow_wr(1'b1), .blocking(1));
+    if (cfg.under_reset) return;
+
     if (phase != phase_wr) begin
       // Reflect the resolution of invalid values in the abstraction class.
       ral.ctrl_gcm_shadowed.phase.set(phase_prev);
@@ -301,6 +349,7 @@ class aes_base_vseq extends cip_base_vseq #(
       // Perform a readback to check that the DUT resolved potentially illegal phase value changes
       // correctly.
       csr_rd(.ptr(ral.ctrl_gcm_shadowed), .value(ctrl_gcm), .blocking(1));
+      if (cfg.under_reset) return;
       if (ctrl_gcm.phase != phase_prev) begin
         `uvm_fatal(`gfn, $sformatf("Expected GCM phase %s, got %s",
             phase_prev.name(), ctrl_gcm.phase.name()))
@@ -355,11 +404,16 @@ class aes_base_vseq extends cip_base_vseq #(
     end
   endtask // read_data
 
+  virtual task wait_for_idle_if_sideload_en_and_update(ref bit sideload_en);
+    if (sideload_en) begin
+      csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+      csr_rd(.ptr(ral.ctrl_shadowed.sideload), .value(sideload_en), .backdoor(1));
+    end
+  endtask
 
   ///////////////////////////////////////
   // ADVANCED TASKS                    //
   ///////////////////////////////////////
-
 
   virtual task setup_dut(aes_seq_item item);
     // Write the shadwoed CTRL register.
@@ -370,6 +424,8 @@ class aes_base_vseq extends cip_base_vseq #(
     bit control_update_error = 0;
     // Index of the field which shall trigger the control update error.
     int idx_error_field = 0;
+    // Whether sideload is enabled (1) or not (0).
+    bit sideload_en = 0;
     `DV_CHECK_STD_RANDOMIZE_FATAL(setup_mode)
     if ($urandom_range(1, 100) > 95) control_update_error = 1;
     idx_error_field = $urandom_range(0, 5);
@@ -380,13 +436,24 @@ class aes_base_vseq extends cip_base_vseq #(
     // further updates to the control register until AES becomes idle again. For simplicity, we
     // just disable sideload here and then update the sideload bit last.
     ral.ctrl_shadowed.sideload.set(0);
+    // Similarly, if sideload is already enabled, any successful update to the shadow control
+    // register will trigger the clearing of key, IV and data input registers. In this case, we
+    // have to wait for AES to finish the clearing and become idle again. The first CSR write below
+    // will actually disable it, so we just have to wait for that to happen.
+    csr_rd(.ptr(ral.ctrl_shadowed.sideload), .value(sideload_en), .backdoor(1));
     if (!setup_mode) begin
       set_operation(item.operation);
+      wait_for_idle_if_sideload_en_and_update(sideload_en);
       set_mode(item.aes_mode);
+      wait_for_idle_if_sideload_en_and_update(sideload_en);
       set_key_len(item.key_len);
+      wait_for_idle_if_sideload_en_and_update(sideload_en);
       set_manual_operation(item.manual_op);
+      wait_for_idle_if_sideload_en_and_update(sideload_en);
       set_prng_reseed_rate(prs_rate_e'(item.reseed_rate));
+      wait_for_idle_if_sideload_en_and_update(sideload_en);
       set_sideload(item.sideload_en);
+      if (cfg.under_reset) return;
     end else begin
       // Assemble the intended value.
       ral.ctrl_shadowed.operation.set(item.operation);
@@ -401,6 +468,8 @@ class aes_base_vseq extends cip_base_vseq #(
             UVM_MEDIUM)
         // Perform the first write using the correct data.
         csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b0), .blocking(1));
+        if (cfg.under_reset) return;
+
         // Make sure at least one field is flipped.
         begin
           unique case (idx_error_field)
@@ -415,10 +484,14 @@ class aes_base_vseq extends cip_base_vseq #(
         end
         // Perform the second write.
         csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b0), .blocking(1));
+        if (cfg.under_reset) return;
+
         // Check that we get the recoverable alert. It's possible that DV inserted a fatal error
         // condition before the second write could go through. The recovery from the fatal alert
         // is handled separately.
         csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+        if (cfg.under_reset) return;
+
         `DV_CHECK_FATAL(status.alert_recov_ctrl_update_err == 1'b1 ||
                         status.alert_fatal_fault == 1'b1);
         // Re-assemble the intended value.
@@ -432,19 +505,24 @@ class aes_base_vseq extends cip_base_vseq #(
       // Perform the register update without control update error. This will resolve potential
       // previous update errors.
       csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+      if (cfg.under_reset) return;
+
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(1));
+      if (cfg.under_reset) return;
+
       // Make sure the update went through and there wasn't an update error. It's possible that DV
       // inserted a fatal error condition before the second write could go through. In this case,
       // the recoverable alert condition may still be visible together with the fatal alert. The
       // fatal alert is handled separately.
       csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+      if (cfg.under_reset) return;
+
       `DV_CHECK_FATAL(status.alert_recov_ctrl_update_err == 1'b0 ||
                       status.alert_fatal_fault == 1'b1);
     end
   endtask
 
-
-  virtual task generate_aes_item_queue(aes_message_item msg_item);
+  function void generate_aes_item_queue(aes_message_item msg_item);
     // init aes item
     aes_item_init(msg_item);
     // generate DUT cfg
@@ -459,11 +537,11 @@ class aes_base_vseq extends cip_base_vseq #(
       generate_data_stream(msg_item, 0, 1);
     end
     aes_print_item_queue(aes_item_queue);
-  endtask
+  endfunction
 
   // Generate the data for a single message based
   // on the configuration in the message Item
-  virtual task generate_data_stream(aes_message_item msg_item, bit aad, bit tag);
+  virtual function void generate_data_stream(aes_message_item msg_item, bit aad, bit tag);
     aes_seq_item item_clone;
     bit [3:0][31:0] len_aad_data_conc;
     bit [3:0][31:0] len_aad_data;
@@ -519,7 +597,7 @@ class aes_base_vseq extends cip_base_vseq #(
       `downcast(item_clone, aes_item.clone());
       aes_item_queue.push_front(item_clone);
     end
-  endtask // generate_data_stream
+  endfunction // generate_data_stream
 
 
   virtual task write_data_key_iv(
@@ -636,37 +714,81 @@ class aes_base_vseq extends cip_base_vseq #(
                         txt, data), UVM_MEDIUM)
   endtask // write_data_key_iv
 
-
-
-  // enable sideload sequence
-  // and get it to generate a key a random times
+  // Repeatedly run the sideload sequence, which generates new keys at random times.
+  //
+  // This task runs until there is a reset or stop_sideload_seq() is called. The sequences that pass
+  // the new keys are run with priority 100: to pass a different key, send a sequence with a higher
+  // priority.
   task start_sideload_seq();
-    sideload_seq = key_sideload_set_seq#(keymgr_pkg::hw_key_req_t)::type_id::create("sideload_seq");
-    `DV_CHECK_RANDOMIZE_FATAL(sideload_seq)
-    sideload_seq.start(p_sequencer.key_sideload_sequencer_h);
-    forever begin
-      `DV_CHECK_RANDOMIZE_FATAL(sideload_seq)
-      // send to sequencer with low priority so we can overwrite
-      `uvm_send_pri(sideload_seq, 100)
+    typedef key_sideload_set_seq#(keymgr_dpe_pkg::hw_key_req_t) sideload_seq_t;
 
+    bit end_loop = 0;
+
+    if (m_sideload_seq_running) begin
+      `uvm_fatal(get_name(), "Cannot start multiple sideload sequences.")
     end
+    m_sideload_seq_running = 1;
+
+    while (!cfg.under_reset && !end_loop) begin
+      sideload_seq_t sideload_seq = sideload_seq_t::type_id::create("sideload_seq");
+
+      if (!sideload_seq.randomize()) begin
+        `uvm_fatal(get_name(), "Failed to randomize sideload_seq.")
+      end
+
+      fork : isolation_fork begin
+        fork
+          sideload_seq.start(p_sequencer.key_sideload_sequencer_h, this, 100);
+          begin
+            m_stop_sideload_seqs_event.wait_ptrigger();
+            end_loop = 1;
+            sideload_seq.request_stop();
+            wait(0);
+          end
+        join_any
+        disable fork;
+      end join
+    end
+
+    m_sideload_seq_running = 0;
   endtask
 
+  // Stop a sideload sequence if there is one running. Returns when the sequence has finished.
+  task stop_sideload_seq();
+    m_stop_sideload_seqs_event.trigger();
+    wait (!m_sideload_seq_running);
+  endtask
+
+  // Repeatedly send a sideload key sequence, setting key_rdy each time, until key_used is set. The
+  // first sequence is randomised. When new_key is set, a later sequence will be randomised before
+  // it is sent, then new_key will be cleared.
+  //
+  // The sequences used send their items with a higher priority than the ones generated by
+  // start_sideload_seq.
+  //
+  // Exit immediately on reset.
   task req_sideload_key();
-    req_key_seq = key_sideload_set_seq#(keymgr_pkg::hw_key_req_t)::type_id::create("req_key_seq");
-    `DV_CHECK_RANDOMIZE_WITH_FATAL(req_key_seq, sideload_key.valid == 1;)
-    req_key_seq.start(p_sequencer.key_sideload_sequencer_h);
-    while (!key_used) begin
-      // if a clear is triggered, Dut will be reprogrammed
-      // but the key agent will not send a new key unless
-      // the key is different than prev.
+    typedef key_sideload_set_seq#(keymgr_dpe_pkg::hw_key_req_t) sideload_seq_t;
+
+    sideload_seq_t req_key_seq = sideload_seq_t::type_id::create("req_key_seq");
+
+    if (cfg.under_reset) return;
+
+    new_key = 1;
+    do begin
       if (new_key) begin
-        `DV_CHECK_RANDOMIZE_WITH_FATAL(req_key_seq, sideload_key.valid == 1;)
+        if (!req_key_seq.randomize() with { sideload_key.valid == 1; }) begin
+          `uvm_fatal(get_name(), "Failed to randomize req_key_seq.")
+        end
         new_key = 0;
       end
-      `uvm_send_pri(req_key_seq, 400)
+
+      req_key_seq.start(p_sequencer.key_sideload_sequencer_h, this, 400);
+      if (cfg.under_reset) return;
+
       key_rdy = 1;
-    end
+    end while (!key_used);
+
     key_used = 0;
   endtask // req_sideload_key
 
@@ -677,6 +799,13 @@ class aes_base_vseq extends cip_base_vseq #(
     return s.atoi();
   endfunction
 
+  // Send an AES message
+  //
+  // Reset behaviour depends on the m_external_reset configuration bit:
+  //  - If m_external_reset=1, this task will not generate its own resets. When an event that locks
+  //    up the block happens, the task will just wait for a reset to be generated elsewhere and then
+  //    return.
+  //  - If m_external_reset=0, the task checks that no external reset has been generated.
   virtual task send_msg (
      bit manual_operation,                   // use manual operation
      bit sideload_en,                        // use sideload key
@@ -705,8 +834,12 @@ class aes_base_vseq extends cip_base_vseq #(
     // Make sure the DUT is idle before setting it up. Writes to the main control register are only
     // accepted when idle.
     status_fsm(cfg_item, data_item, new_msg, manual_operation, sideload_en, 1, 0, status, rst_set);
+    if (cfg.under_reset) return;
+
     // Configure the main control register.
     setup_dut(cfg_item);
+    if (cfg.under_reset) return;
+
     // For some reason DV just waits for the DUT to be idle but not necessarily for it to accept
     // new input data before providing the first block. But at the beginning of a message, the DUT
     // is always ready to accept new input data anyway. Waiting for the DUT to be idle is required
@@ -717,6 +850,8 @@ class aes_base_vseq extends cip_base_vseq #(
       while ((aes_item_queue.size() > 0) && !rst_set) begin
         status_fsm(cfg_item, data_item, new_msg, manual_operation,
                    sideload_en, return_on_idle, 0, status, rst_set);
+        if (cfg.under_reset) return;
+
         // From now on, DV always waits for the DUT to be idle and to accept new input data.
         return_on_idle = 0;
         if (status.input_ready && status.idle) begin
@@ -737,6 +872,8 @@ class aes_base_vseq extends cip_base_vseq #(
           config_and_transmit(cfg_item, data_item, new_msg, first_data_block,
                               first_aad_block, manual_operation, sideload_en,
                               read_output, rst_set);
+          if (cfg.under_reset) return;
+
           if (data_item.mode == AES_GCM && new_msg == 1) begin
             // In comparison to other modes, in AES-GCM, the config_and_transmit()
             // function only configures key and IV as we need to first put the
@@ -761,6 +898,7 @@ class aes_base_vseq extends cip_base_vseq #(
           data_item = aes_item_queue.pop_back();
           config_and_transmit(cfg_item, data_item, new_msg, 0, 0,
                               manual_operation, sideload_en, 0, rst_set);
+          if (cfg.under_reset) return;
         end
       end
 
@@ -803,6 +941,8 @@ class aes_base_vseq extends cip_base_vseq #(
         // get the status to make sure we can provide data - but don't wait for output //
         status_fsm(cfg_item, data_item, new_msg,
                    manual_operation, sideload_en, return_on_idle, 0, status, rst_set);
+        if (cfg.under_reset) return;
+
         return_on_idle = 0;
         read  = ($urandom_range(0, 100) <= read_prob);
         write = ($urandom_range(0, 100) <= write_prob);
@@ -813,11 +953,15 @@ class aes_base_vseq extends cip_base_vseq #(
           data_item = aes_item_queue.pop_back();
           config_and_transmit(cfg_item, data_item, new_msg, 0, 0,
                                manual_operation, sideload_en, 0, rst_set);
+          if (cfg.under_reset) return;
+
         end else if (status.input_ready && (aes_item_queue.size() > 0) && write &&
                      (~wait_for_idle || status.idle)) begin
           data_item = aes_item_queue.pop_back();
-          config_and_transmit(cfg_item, data_item, new_msg, first_data_block,
-                              first_aad_block, manual_operation, sideload_en, 0, rst_set);
+          config_and_transmit(cfg_item, data_item, new_msg, first_data_block, first_aad_block,
+                              manual_operation, sideload_en, 0, rst_set);
+          if (cfg.under_reset) return;
+
           if (data_item.mode == AES_GCM && new_msg == 1) begin
             // In comparison to other modes, in AES-GCM, the config_and_transmit()
             // function only configures key and IV when processing the AES_CFG
@@ -853,6 +997,7 @@ class aes_base_vseq extends cip_base_vseq #(
           if (read_queue.size() > 0)  begin
             read_item = read_queue.pop_front();
             read_data(read_item.data_out, cfg_item.do_b2b);
+            if (cfg.under_reset) return;
           end else begin
             `uvm_fatal(`gfn, $sformatf("\n\t ----| DATA READY but no ITEM to add it to! |----"))
           end
@@ -891,7 +1036,8 @@ class aes_base_vseq extends cip_base_vseq #(
     rst_set = 0;
     if (new_msg) begin
       write_data_key_iv(cfg_item, data_item, new_msg,
-                   manual_operation, sideload_en, 0, rst_set);
+                        manual_operation, sideload_en, 0, rst_set);
+      if (cfg.under_reset) return;
     end else begin
       if (data_item.mode == AES_GCM) begin
         int valid_bytes;
@@ -902,7 +1048,8 @@ class aes_base_vseq extends cip_base_vseq #(
             // partial block.
             valid_bytes = data_item.data_len == 0 ? 16 : data_item.data_len;
             set_gcm_phase(GCM_AAD, valid_bytes, 0,
-                cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+                          cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+            if (cfg.under_reset) return;
           end
         end else if (data_item.item_type == AES_DATA) begin
           if (new_data || data_item.data_len[3:0] != 4'd0) begin
@@ -910,14 +1057,18 @@ class aes_base_vseq extends cip_base_vseq #(
             // partial block.
             valid_bytes = data_item.data_len == 0 ? 16 : data_item.data_len;
             set_gcm_phase(GCM_TEXT, valid_bytes, 0,
-                cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+                          cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+            if (cfg.under_reset) return;
           end
         end else if (data_item.item_type == AES_GCM_TAG) begin
           set_gcm_phase(GCM_TAG, 16, 0,
-              cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+                        cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+          if (cfg.under_reset) return;
         end
       end
       add_data(data_item.data_in, cfg_item.do_b2b);
+      if (cfg.under_reset) return;
+
       // sometimes randomly write a reg while busy
       if (!manual_operation && cfg.error_types.mal_inject && ($urandom(3) == 1)) begin
         int wr_reg = $urandom_range(3,1);
@@ -927,26 +1078,44 @@ class aes_base_vseq extends cip_base_vseq #(
           3: csr_wr(.ptr(ral.data_in[$urandom(3)]), .value($urandom()), .blocking(is_blocking));
           default: `uvm_fatal(`gfn, $sformatf("UNREACHABLE BUT NEEDED DUE TO SYNTAX CHECK"))
         endcase
+        if (cfg.under_reset) return;
       end
     end
-    if (manual_operation && !rst_set) trigger();
-    // When in AES-GCM mode, trigger twice to encrypt the all-zero block and afterwards the
-    // initial counter block and load them into the GHASH block.
-    if (cfg_item.mode == AES_GCM && manual_operation && new_msg && !rst_set) trigger();
+
+    if (manual_operation && !rst_set) begin
+      trigger();
+      if (cfg.under_reset) return;
+
+      // When in AES-GCM mode, trigger a second time. The first trigger encrypted and loaded the
+      // all-zero block. Now, we will encrypt the initial counter block and load it into the GHASH
+      // block.
+      if (cfg_item.mode == AES_GCM && new_msg) begin
+        trigger();
+        if (cfg.under_reset) return;
+      end
+    end
+
     if (read_output && !rst_set) begin
        status_fsm(cfg_item, data_item, new_msg,
-                   manual_operation, sideload_en, 0, read_output, status, rst_set);
+                  manual_operation, sideload_en, 0, read_output, status, rst_set);
+      if (cfg.under_reset) return;
     end
     // After having read the tag in GCM, move the DUT back into the GCM_INIT phase with a 25%
     // chance. This is not really needed but it allows checking that the DUT can't be moved
     // to other phases if the injection of conifg errors is turned on at the same time.
     if ((data_item.item_type == AES_GCM_TAG) && ($urandom_range(0, 3) == 0)) begin
       set_gcm_phase(GCM_INIT, 16, 0,
-          cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+                    cfg.error_types.cfg && cfg.config_error_type_en.gcm_phase);
+      if (cfg.under_reset) return;
     end
   endtask // config_and_transmit
 
 
+  // Wait for a fatal alert that we expect to have been triggered
+  //
+  // If m_external_reset is false, apply a reset, re-initialise the dut, and return. If
+  // m_external_reset is true, we expect some other mechanism to apply the reset. Wait until one is
+  // asserted and then return immediately.
   virtual task wait_for_fatal_alert_and_reset ();
     // According to spec, check period will append an 'hFF from the LSF. Add 10 cycle buffers for
     // register updates
@@ -958,14 +1127,32 @@ class aes_base_vseq extends cip_base_vseq #(
         cfg.clk_rst_vif.wait_clks(check_wait_cycles);,
         $sformatf("Timeout waiting for alert %0s", "fatal_check_error"))
     check_fatal_alert_nonblocking("fatal_fault");
-    // Reset and re-initialize the DUT.
-    // To avoid assertions firing erroneously due to resetting AES prior to the EDN
-    // interface, pull all resets concurrently. See
-    // https://github.com/lowRISC/opentitan/issues/13573 for details.
-    apply_resets_concurrently();
-    dut_init("HARD");
-  endtask
 
+    if (m_external_reset) begin
+      // Because m_external_reset is true, we don't want to apply our own reset, and should just
+      // wait for one to be applied from outside. To ensure this doesn't spin for an enormous
+      // timeout, bound the wait at 10ms (*much* more than we'd normally expect to wait in
+      // stress_all_with_rand_reset).
+      fork : isolation_fork begin
+        fork
+          wait(cfg.under_reset);
+          begin
+            #10ms;
+            `uvm_fatal(get_full_name(),
+                       "After generating a fatal alert, the block ran for 10ms without a reset.")
+          end
+        join_any
+        disable fork;
+      end join
+    end else begin
+      // Reset and re-initialize the DUT.
+      // To avoid assertions firing erroneously due to resetting AES prior to the EDN
+      // interface, pull all resets concurrently. See
+      // https://github.com/lowRISC/opentitan/issues/13573 for details.
+      apply_resets_concurrently();
+      dut_init("HARD");
+    end
+  endtask
 
   ////////////////////////////////////////////////////////////////////////////////////////////
   // the status fsm has two tasks
@@ -974,7 +1161,10 @@ class aes_base_vseq extends cip_base_vseq #(
   //   i.e update error / clear error / misconfiguration or missing configuration
   // 2. if wanted it will read output data when ready and return it to the caller
   //
-  // the task operates on block level
+  // If m_external_reset is true, this task will not generate its own resets. When an event that
+  // locks up the block happens, the task will just wait for a reset to be generated elsewhere and
+  // then return. If m_external_reset is false, the task checks that no external reset has been
+  // generated.
   ////////////////////////////////////////////////////////////////////////////////////////////
 
   virtual task status_fsm (
@@ -1002,12 +1192,16 @@ class aes_base_vseq extends cip_base_vseq #(
     // enable get status when provided with an empty Item.
     if (data_item.mode === 'X) begin
       csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+      if (cfg.under_reset) return;
     end
 
     while(!done && !global_reset) begin
+      if (cfg.under_reset) return;
+
       //read the status register to see that we have triggered the operation
-      wait(!cfg.under_reset)
       csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+      if (cfg.under_reset) return;
+
       txt = {txt, "\n ----|reading STATUS", status2string(status)};
       // check status and act accordingly //
       if (status.alert_fatal_fault) begin
@@ -1017,12 +1211,17 @@ class aes_base_vseq extends cip_base_vseq #(
                   $sformatf("\n\t ----| Saw expected Fatal alert - trying to recover \n\t ----| %s",
                               status2string(status)), UVM_MEDIUM)
           try_recover(cfg_item, data_item, manual_operation, sideload_en, new_msg);
+          if (cfg.under_reset) return;
           csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+          if (cfg.under_reset) return;
+
           if ( !status.alert_fatal_fault) begin
             `uvm_fatal(`gfn, $sformatf("\n\t Was able to clear FATAL ALERT without reset \n\t %s",
                        status2string(status)))
           end else begin
             wait_for_fatal_alert_and_reset();
+            if (cfg.under_reset) return;
+
             rst_set = 1;
             done    = 1;
           end
@@ -1042,18 +1241,22 @@ class aes_base_vseq extends cip_base_vseq #(
         if (status.idle && status.input_ready) begin
           if (status.output_valid && read_output) begin
             read_data(data_item.data_out, is_blocking);
+            if (cfg.under_reset) return;
+
             txt = {txt, $sformatf("\n\t ----| status state 0 ")};
             done = 1;
           end else if (!read_output) begin
             done = 1; // get more data
           end else begin
             try_recover(cfg_item, data_item, manual_operation, sideload_en, new_msg);
+            if (cfg.under_reset) return;
           end
         end else if (status.idle && !status.input_ready) begin
           // state 1 //
           // if data ready just read and return
           if (status.output_valid && read_output) begin
             read_data(data_item.data_out, is_blocking);
+            if (cfg.under_reset) return;
             done = 1;
           end else if (return_on_idle) begin
             // We expect dut to be IDLE
@@ -1062,6 +1265,7 @@ class aes_base_vseq extends cip_base_vseq #(
             // if data is not ready the DUT is missing
             // KEY and IV - or the configuration
             try_recover(cfg_item, data_item, manual_operation, sideload_en, new_msg);
+            if (cfg.under_reset) return;
             txt = {txt, $sformatf("\n\t ----| status state 1 ")};
           end
         end else if (status.output_valid) begin
@@ -1071,6 +1275,7 @@ class aes_base_vseq extends cip_base_vseq #(
           done = 1;
           if (read_output) begin
             read_data(data_item.data_out, is_blocking);
+            if (cfg.under_reset) return;
             txt = {txt, $sformatf("\n\t ----| status state 2 ")};
           end
 
@@ -1133,33 +1338,48 @@ class aes_base_vseq extends cip_base_vseq #(
     ral.ctrl_shadowed.key_len.set(cfg_item.key_len);
     ral.ctrl_shadowed.manual_operation.set(cfg_item.manual_op);
     ral.ctrl_shadowed.sideload.set(cfg_item.sideload_en);
+    if (cfg.under_reset) return;
+
     // key and IV missing clear all and rewrite (a soon to come update will merge
     // the clear options into a single bit)
     clear_regs(2'b11);
+    if (cfg.under_reset) return;
+
     // when using sideload we need to generate
     // new key for agent to send new key item
     if (sideload_en) begin
       new_key = 1;
       key_rdy = 0;
-      wait(key_rdy);
+      wait(key_rdy || cfg.under_reset);
+      if (cfg.under_reset) return;
     end
 
     // check for fatal
     csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+    if (cfg.under_reset) return;
+
     if (!status.alert_fatal_fault) begin
       // wait for idle
-      if (!status.idle)  csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+      if (!status.idle) begin
+        csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+        if (cfg.under_reset) return;
+      end
+
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(is_blocking));
+      if (cfg.under_reset) return;
+
       csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
     end else begin
       // if alert just try to update ctrl and everything else
       csr_update(.csr(ral.ctrl_shadowed), .en_shadow_wr(1'b1), .blocking(is_blocking));
     end
+    if (cfg.under_reset) return;
 
     // Read the main control register. This will update the mirrored values thereby getting them
     // back in sync with the DUT (updated via csr_update() above) and the predicted values (updated
     // via set() above).
     csr_rd(.ptr(ral.ctrl_shadowed), .value(ctrl), .backdoor(1));
+    if (cfg.under_reset) return;
 
     if (cfg_item.mode == AES_GCM && !status.alert_fatal_fault) begin
       // As we are splitting the message, we also need to recalculate the length
@@ -1211,21 +1431,30 @@ class aes_base_vseq extends cip_base_vseq #(
       // After re-calculating len(aad) || len(data) start the AES-GCM operation
       // by putting the block into the GCM_INIT phase.
       set_gcm_phase(GCM_INIT, 16, 1, 0);
+      if (cfg.under_reset) return;
     end
 
     write_key(cfg_item.key, is_blocking);
+    if (cfg.under_reset) return;
+
     // wait for reseed but check for fatal
     // if fatal idle will never come
     csr_rd(.ptr(ral.status), .value(status), .blocking(1));
+    if (cfg.under_reset) return;
+
     if (!status.alert_fatal_fault && !status.idle) begin
       if (cfg.reseed_en) csr_spinwait(.ptr(ral.status.idle), .exp_data(1'b1));
+      if (cfg.under_reset) return;
     end
     write_iv(cfg_item.iv, is_blocking);
+    if (cfg.under_reset) return;
 
     // When in AES-GCM mode & manual operation is enabled, we need to trigger
     // twice to process IV/key and calculate the hash subkey.
     if (cfg_item.mode == AES_GCM && manual_operation && !status.alert_fatal_fault) trigger();
+    if (cfg.under_reset) return;
     if (cfg_item.mode == AES_GCM && manual_operation && !status.alert_fatal_fault) trigger();
+    if (cfg.under_reset) return;
 
     if (cfg_item.mode == AES_GCM) begin
       int valid_bytes = data_item.data_len == 0 ? 16 : data_item.data_len;
@@ -1248,25 +1477,29 @@ class aes_base_vseq extends cip_base_vseq #(
       add_data(data_item.data_in, cfg_item.do_b2b);
       if (manual_operation) trigger();
     end
-
   endtask // try_recover
 
-
-  virtual task send_msg_queue (
-     bit unbalanced, // uses the probabilities to randomize if we read or write
-     int read_prob,  // chance of reading an available output
-     int write_prob  // chance of writing input data to a ready DUT
-     );
-    // variables
-    aes_message_item my_message;
+  // Send the messages in message_queue, removing them as we go.
+  //
+  // The unbalanced, read_prob and write_prob arguments are passed to send_msg, controlling whether
+  // to read or write each message.
+  //
+  // If m_external_reset is true and reset is asserted, exit immediately. If m_external_reset is
+  // false, the task might itself cause resets.
+  virtual task send_msg_queue (bit unbalanced, int read_prob, int write_prob);
     bit  rst_set = 0;
-    while (message_queue.size() > 0 ) begin
+
+    while (message_queue.size() > 0 && !cfg.under_reset) begin
+      aes_message_item my_message;
+
       `uvm_info(`gfn, $sformatf("Starting New Message - messages left %d",
                                  message_queue.size() ), UVM_MEDIUM)
-      my_message = new();
       my_message = message_queue.pop_back();
       generate_aes_item_queue(my_message);
+
       fork
+        // This process supplies sideload keys, then setting key_rdy. It will exit when key_used is
+        // set. If sideload_en is false, key_rdy is set immediately.
         begin
           if (my_message.sideload_en) begin
             req_sideload_key();
@@ -1274,42 +1507,53 @@ class aes_base_vseq extends cip_base_vseq #(
             key_rdy = 1;
           end
         end
-        // stay in for until a valid key is ready
-        wait(key_rdy);
-      join_any
-      send_msg(my_message.manual_operation, my_message.sideload_en,
-               unbalanced, read_prob, write_prob, rst_set);
-      if (my_message.sideload_en) begin
-        // release sideload
-        key_used = 1;
-        csr_spinwait(.ptr(ral.status.idle) , .exp_data(1'b1));
-        clear_regs(2'b11);
-        csr_spinwait(.ptr(ral.status.idle) , .exp_data(1'b1));
-      end
 
-      // when using sideload we need to wait for sequence to release key
-      // before starting a new message
-      wait(!key_used);
-      key_rdy = 0;
+        begin
+          // Send the message. This will consume the key (waiting for key_rdy)
+          send_msg(my_message.manual_operation, my_message.sideload_en,
+                   unbalanced, read_prob, write_prob, rst_set);
 
+          // Note that the resets checks here are not predicated on m_external_reset, because
+          // send_msg might have injected a reset if m_external_reset is false. We'll handle that
+          // cleanly after the join.
+          if (my_message.sideload_en && !cfg.under_reset) begin
+            // If we sent a sideload message, set key_used. This tells req_sideload_key that we are
+            // done, causing that task to clear key_used again and exit.
+            key_used = 1;
 
-      if (rst_set) begin
-        aes_item_queue.delete();
-        message_queue.delete();
-        // send a few msg to make sure
-        // everything still works
-        cfg.num_messages = 2;
-        generate_message_queue();
-        // if process was halted from the outside //
-        if (global_reset) begin
-          global_reset = 0;
-          // wait for resset to get set
-          wait(cfg.under_reset);
-          `uvm_info(`gfn, $sformatf("WAITING FOR RESET RELEASE"), UVM_MEDIUM)
-          wait(cfg.clk_rst_vif.rst_n);
-          #1ps;
-          dut_init("HARD");
+            if (!cfg.under_reset) csr_spinwait(.ptr(ral.status.idle) , .exp_data(1'b1));
+            if (!cfg.under_reset) clear_regs(2'b11);
+            if (!cfg.under_reset) csr_spinwait(.ptr(ral.status.idle) , .exp_data(1'b1));
+          end
         end
+      join
+
+      // Clear key_rdy again for the next loop
+      key_rdy = 0;
+    end
+
+    // If we are in reset and m_external_reset is false, this may have been caused by a call to
+    // send_msg in the loop. If so, we need to tidy it up before exiting. If m_external_reset is
+    // true, we haven't caused a reset ourselves, so don't need to do any tidying up: if we are in
+    // reset, we should just return.
+    if (m_external_reset) return;
+
+    if (rst_set || cfg.under_reset) begin
+      aes_item_queue.delete();
+      message_queue.delete();
+      // send a few msg to make sure
+      // everything still works
+      cfg.num_messages = 2;
+      generate_message_queue();
+      // if process was halted from the outside //
+      if (global_reset) begin
+        global_reset = 0;
+        // wait for resset to get set
+        wait(cfg.under_reset);
+        `uvm_info(`gfn, $sformatf("WAITING FOR RESET RELEASE"), UVM_MEDIUM)
+        wait(cfg.clk_rst_vif.rst_n);
+        #1ps;
+        dut_init("HARD");
       end
     end
   endtask // send_msg_queue

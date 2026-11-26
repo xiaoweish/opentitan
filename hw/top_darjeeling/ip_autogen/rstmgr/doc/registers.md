@@ -27,20 +27,21 @@
 ## ALERT_TEST
 Alert Test Register
 - Offset: `0x0`
-- Reset default: `0x0`
-- Reset mask: `0x3`
+- Reset default: `0x80000000`
+- Reset mask: `0x80000003`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "fatal_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_cnsty_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 30}], "config": {"lanes": 1, "fontsize": 10, "vspace": 190}}
+{"reg": [{"name": "fatal_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"name": "fatal_cnsty_fault", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 29}, {"name": "regwen", "bits": 1, "attr": ["rw0c"], "rotate": -90}], "config": {"lanes": 1, "fontsize": 10, "vspace": 190}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name              | Description                                      |
-|:------:|:------:|:-------:|:------------------|:-------------------------------------------------|
-|  31:2  |        |         |                   | Reserved                                         |
-|   1    |   wo   |   0x0   | fatal_cnsty_fault | Write 1 to trigger one alert event of this kind. |
-|   0    |   wo   |   0x0   | fatal_fault       | Write 1 to trigger one alert event of this kind. |
+|  Bits  |  Type  |  Reset  | Name              | Description                                            |
+|:------:|:------:|:-------:|:------------------|:-------------------------------------------------------|
+|   31   |  rw0c  |   0x1   | regwen            | Write 0 to disable alert testing until the next reset. |
+|  30:2  |        |         |                   | Reserved                                               |
+|   1    |   wo   |   0x0   | fatal_cnsty_fault | Write 1 to trigger one alert event of this kind.       |
+|   0    |   wo   |   0x0   | fatal_fault       | Write 1 to trigger one alert event of this kind.       |
 
 ## RESET_REQ
 Software requested system reset.
@@ -82,9 +83,9 @@ Device reset reason.
 ### RESET_INFO . HW_REQ
 Indicates when a device has reset due to a hardware requested reset.
 The bit mapping is as follows:
-b3: aon_timer_aon: Watchdog reset request.
+b3: aon_timer: Watchdog reset request.
 b4: soc_proxy: External reset request
-b5: pwrmgr_aon: main power glitch reset request
+b5: pwrmgr: main power glitch reset request
 b6: alert_handler: escalation reset request
 b7: rv_dm: non-debug-module reset request
 

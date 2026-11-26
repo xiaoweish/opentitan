@@ -270,13 +270,19 @@ Typically, systems requiring security above AES-128 go directly for AES-256.
 By default, the AES unit is controlled entirely by the processor.
 The processor writes both input data as well as the initial key to dedicated registers via the system bus interconnect.
 
-Alternatively, the processor can configure the AES unit to use an initial key provided by the [key manager](../../keymgr/README.md) via key sideload interface without exposing the key to the processor or other hosts attached to the system bus interconnect.
+Alternatively, the processor can configure the AES unit to use an initial key provided by the [key manager](../../keymgr_dpe/README.md) via key sideload interface without exposing the key to the processor or other hosts attached to the system bus interconnect.
 To this end, the processor has to set the SIDELOAD bit in [`CTRL_SHADOWED`](registers.md#ctrl_shadowed) to `1`.
 Any write operations of the processor to the Initial Key registers [`KEY_SHARE0_0`](registers.md#key_share0) - [`KEY_SHARE1_7`](registers.md#key_share1) are then ignored.
 In normal/automatic mode, the AES unit only starts encryption/decryption if the sideload key is marked as valid.
-To update the sideload key, the processor has to 1) wait for the AES unit to become idle, 2) wait for the key manager to update the sideload key and assert the valid signal, and 3) write to the [`CTRL_SHADOWED`](registers.md#ctrl_shadowed) register to start a new message.
-After using a sideload key, the processor has to trigger the clearing of all key registers inside the AES unit (see [De-Initialization](programmers_guide.md#de-initialization) below).
+In manual mode, the AES unit will start encryption/decryption even if the sideload key is not marked as valid.
+However, it then doesn't load the sideload key but instead uses the current content of the Initial Key registers.
 
+To update the sideload key, the processor has to 1) wait for the AES unit to become idle, 2) wait for the key manager to update the sideload key and assert the valid signal, and 3) write to the [`CTRL_SHADOWED`](registers.md#ctrl_shadowed) register to start a new message.
+The AES unit will then load the sideload key, and if the KEY_TOUCH_FORCES_RESEED bit in [`CTRL_AUX_SHADOWED`](registers.md#ctrl_aux_shadowed) is set, it will trigger a reseed operation of the internal pseudo-random number generators (PRNGs).
+
+After using a sideload key, it is the responsibility of software to trigger the clearing of the key registers either via the [`TRIGGER`](registers.md#trigger) register or by writing the [`CTRL_SHADOWED`](registers.md#ctrl_shadowed) register twice to start a new message.
+In the latter case, the AES unit will automatically trigger the clearing of the key registers.
+Software needs to do this both when the AES unit is operated in normal/automatic mode or in manual mode.
 
 # Security Hardening
 

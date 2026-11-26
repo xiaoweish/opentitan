@@ -36,6 +36,15 @@ runs:
           exit 1
         fi
 
+    # Tests might output non-UTF-8 data. It's best if they don't, but it could happen.
+    # This can especially cause problems if tests emitting this data pass and are cached.
+    # `merge-junit` can handle this, but `xmlstarlet` seems to not be able to.
+    # As a fallback, we replace any invalid bytes and remove any XML-invalid characters
+    - name: Sanitize non-UTF-8 report data
+      id: sanitize_reports
+      shell: bash
+      run: ./ci/scripts/sanitize-xml.py "${{ inputs.merged-results }}"
+
     - name: Add hostname to testsuites
       shell: bash
       run: |
@@ -43,7 +52,7 @@ runs:
 
     - name: Upload report as artifact
       if: ${{ success() && inputs.artifact-name != '' }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ inputs.merged-results }}
@@ -59,7 +68,7 @@ runs:
         gcloud storage cp "${{ inputs.merged-results }}" "gs://${BUCKET_PATH}"
 
     - name: Publish job summary
-      uses: mikepenz/action-junit-report@ec3a351c13e080dc4fa94c49ab7ad5bf778a9668 # v5
+      uses: mikepenz/action-junit-report@5b7ee5a21e8674b695313d769f3cbdfd5d4d53a4 # v6.0.0
       with:
         report_paths: ${{ inputs.merged-results }}
         annotate_only: true

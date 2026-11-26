@@ -5,7 +5,7 @@
 #ifndef OPENTITAN_SW_DEVICE_LIB_CRYPTO_IMPL_KEYBLOB_H_
 #define OPENTITAN_SW_DEVICE_LIB_CRYPTO_IMPL_KEYBLOB_H_
 
-#include "sw/device/lib/crypto/drivers/keymgr.h"
+#include "sw/device/lib/crypto/drivers/keymgr_dpe.h"
 #include "sw/device/lib/crypto/impl/status.h"
 #include "sw/device/lib/crypto/include/datatypes.h"
 
@@ -17,11 +17,27 @@ enum {
   /**
    * Number of 32-bit words in a hardware-backed key's keyblob.
    */
-  kKeyblobHwBackedWords = kKeymgrSaltNumWords,
+  kKeyblobHwBackedWords = kKeymgrDPESaltNumWords,
   /**
    * Number of bytes in a hardware-backed key's keyblob.
    */
   kKeyblobHwBackedBytes = kKeyblobHwBackedWords * sizeof(uint32_t),
+  /**
+   * Number of 32-bit words in an attestation key's keyblob.
+   */
+  kCdiKeyblobHwBackedWords = kKeymgrDPESaltNumWords + 1,
+  /**
+   * Number of bytes in an attestation key's keyblob.
+   */
+  kCdiKeyblobHwBackedBytes = kCdiKeyblobHwBackedWords * sizeof(uint32_t),
+  /**
+   * Number of 32-bit words in a software-visible hardware-backed key's keyblob.
+   */
+  kSwKeyblobHwBackedWords = 2 * kKeymgrDPEOutputShareNumWords,
+  /**
+   * Number of bytes in a software-visible hardware-backed key's keyblob.
+   */
+  kSwKeyblobHwBackedBytes = kSwKeyblobHwBackedWords * sizeof(uint32_t),
 };
 
 /**
@@ -35,12 +51,13 @@ size_t keyblob_num_words(const otcrypto_key_config_t config);
 /**
  * Get the word-length of a single key share for a given key length.
  *
- * Essentially, this just rounds `config.key_length` up to the next word.
- * The results assume that the key is not hardware-backed, since
- * hardware-backed keys do not have shares within the keyblob.
+ * For HMAC and TDES keys, this rounds `config.key_length` up to the next word.
+ * For all other key types, `config.key_length` must be a multiple of 32-bit
+ * words (and 256 bits for hardware-backed symmetric keys), otherwise 0 is
+ * returned.
  *
  * @param config Key configuration.
- * @returns Word-length of one key share (or unblinded key).
+ * @returns Word-length of one key share (or unblinded key), or 0 if invalid.
  */
 size_t keyblob_share_num_words(const otcrypto_key_config_t config);
 
@@ -79,39 +96,79 @@ status_t keyblob_from_shares(const uint32_t *share0, const uint32_t *share1,
                              uint32_t *keyblob);
 
 /**
- * Construct key manager diversification data from a raw keyblob.
+ * Write a chunk of shares into a blinded keyblob at a given word offset.
+ *
+ * Copies `num_words` words of `share0` and `share1` into the corresponding
+ * share positions at `word_offset` within `keyblob`. Randomizes the target
+ * keyblob slices before writing and verifies the written words.
+ *
+ * Returns `OTCRYPTO_BAD_ARGS` if `config.hw_backed` is not
+ * `kHardenedBoolFalse`, `num_words` is zero, or `word_offset + num_words`
+ * exceeds the share length implied by `config`.
+ *
+ * @param share0 First share chunk (`num_words` words).
+ * @param share1 Second share chunk (`num_words` words).
+ * @param word_offset Offset in 32-bit words within each share.
+ * @param num_words Number of 32-bit words to write per share.
+ * @param config Key configuration.
+ * @param[out] keyblob Destination buffer.
+ * @return Result of the operation.
+ */
+OT_WARN_UNUSED_RESULT
+status_t keyblob_write_shares(const uint32_t *share0, const uint32_t *share1,
+                              size_t word_offset, size_t num_words,
+                              const otcrypto_key_config_t config,
+                              uint32_t *keyblob);
+
+/**
+ * Construct key manager dpe diversification data from a raw keyblob.
  *
  * The keyblob must be exactly 8 32-bit words long. The first word is the
  * version and subsequent words are the salt. The key mode is appended to the
- * salt to prevent key manager keys being used for different modes.
+ * salt to prevent key manager dpe keys being used for different modes.
  *
  * @param keyblob Pointer to the keyblob.
+ * @param keymgr_dpe_src_slot Source DPE context for the key
  * @param mode Key mode to use in the diversification.
  * @param[out] Destination key manager diversification struct.
  */
 OT_WARN_UNUSED_RESULT
-status_t keyblob_buffer_to_keymgr_diversification(
-    const uint32_t *keyblob, otcrypto_key_mode_t mode,
-    keymgr_diversification_t *diversification);
+status_t keyblob_buffer_to_keymgr_dpe_diversification(
+    const uint32_t *keyblob, uint32_t keymgr_dpe_src_slot,
+    otcrypto_key_mode_t mode, keymgr_dpe_diversification_t *diversification);
 
 /**
- * Construct key manager diversification data from a blinded key.
+ * Construct key manager dpe diversification data from a blinded key.
  *
  * The keyblob for a hardware-backed key must be exactly 8 32-bit words long.
  * The first word is the version and subsequent words are the salt. The key
- * mode is appended to the salt to prevent key manager keys being used for
+ * mode is appended to the salt to prevent key manager dpe keys being used for
  * different modes.
  *
  * If the key configuration states that the key is not hardware-backed, or if
  * the keyblob is the wrong length, this function will return an error.
  *
  * @param key Blinded key to use.
+ * @param[out] Destination key manager dpe diversification struct.
+ */
+OT_WARN_UNUSED_RESULT
+status_t keyblob_to_keymgr_dpe_diversification(
+    const otcrypto_blinded_key_t *key,
+    keymgr_dpe_diversification_t *diversification);
+
+/**
+ * Construct key manager dpe diversification data from a blinded key.
+ *
+ * Similar to keyblob_to_keymgr_dpe_diversification but using the specific salt
+ * for attestation keys.
+ *
+ * @param key Blinded key to use.
  * @param[out] Destination key manager diversification struct.
  */
 OT_WARN_UNUSED_RESULT
-status_t keyblob_to_keymgr_diversification(
+status_t keyblob_to_keymgr_dpe_attestation_diversification(
     const otcrypto_blinded_key_t *key,
-    keymgr_diversification_t *diversification);
+    keymgr_dpe_diversification_t *diversification);
 
 /**
  * Checks that the configuration represents a key masked with XOR.
@@ -188,7 +245,7 @@ status_t keyblob_key_unmask(const otcrypto_blinded_key_t *key,
                             size_t unmasked_key_len, uint32_t *unmasked_key);
 
 /**
- * Calls keymgr to sideload key material into OTBN.
+ * Calls keymgr dpe to sideload key material into OTBN.
  *
  * This routine should only ever be called on hardware-backed keys.
  *

@@ -16,29 +16,36 @@ module chip_sim_tb (
   logic cio_spi_device_sdi_p2d;
   logic cio_spi_device_sdo_d2p, cio_spi_device_sdo_en_d2p;
 
+  // DUT: Only clock and reset in port list, I/O driven via XMR
   chip_darjeeling_verilator u_dut (
     .clk_i,
-    .rst_ni,
-
-    // communication with GPIO
-    .cio_gpio_p2d_i(cio_gpio_p2d),
-    .cio_gpio_d2p_o(cio_gpio_d2p),
-    .cio_gpio_en_d2p_o(cio_gpio_en_d2p),
-    .cio_gpio_pull_en_o(cio_gpio_pull_en),
-    .cio_gpio_pull_select_o(cio_gpio_pull_select),
-
-    // communication with UART
-    .cio_uart_rx_p2d_i(cio_uart_rx_p2d),
-    .cio_uart_tx_d2p_o(cio_uart_tx_d2p),
-    .cio_uart_tx_en_d2p_o(),
-
-    // communication with SPI
-    .cio_spi_device_sck_p2d_i(cio_spi_device_sck_p2d),
-    .cio_spi_device_csb_p2d_i(cio_spi_device_csb_p2d),
-    .cio_spi_device_sdi_p2d_i(cio_spi_device_sdi_p2d),
-    .cio_spi_device_sdo_d2p_o(cio_spi_device_sdo_d2p),
-    .cio_spi_device_sdo_en_d2p_o(cio_spi_device_sdo_en_d2p)
+    .rst_ni
   );
+
+  // ---------------------------------------------------------------------------
+  // Connect the DPI models to the pad-level signals inside the Verilator
+  // padring via hierarchical references. The *_p2d pad nets are undriven
+  // inside padring_verilator, so the testbench is their sole driver; the
+  // *_d2p, *_en_d2p and pull nets are driven in the padring and read out here.
+  // ---------------------------------------------------------------------------
+
+  // GPIO
+  assign u_dut.u_padring.cio_gpio_p2d = cio_gpio_p2d;
+  assign cio_gpio_d2p         = u_dut.u_padring.cio_gpio_d2p;
+  assign cio_gpio_en_d2p      = u_dut.u_padring.cio_gpio_en_d2p;
+  assign cio_gpio_pull_en     = u_dut.u_padring.cio_gpio_pull_en;
+  assign cio_gpio_pull_select = u_dut.u_padring.cio_gpio_pull_select;
+
+  // UART
+  assign u_dut.u_padring.cio_uart_rx_p2d = cio_uart_rx_p2d;
+  assign cio_uart_tx_d2p = u_dut.u_padring.cio_uart_tx_d2p;
+
+  // SPI device
+  assign u_dut.u_padring.cio_spi_device_sck_p2d = cio_spi_device_sck_p2d;
+  assign u_dut.u_padring.cio_spi_device_csb_p2d = cio_spi_device_csb_p2d;
+  assign u_dut.u_padring.cio_spi_device_sdi_p2d = cio_spi_device_sdi_p2d;
+  assign cio_spi_device_sdo_d2p    = u_dut.u_padring.cio_spi_device_sdo_d2p;
+  assign cio_spi_device_sdo_en_d2p = u_dut.u_padring.cio_spi_device_sdo_en_d2p;
 
   // GPIO DPI
   gpiodpi #(.N_GPIO(32)) u_gpiodpi (
@@ -54,8 +61,9 @@ module chip_sim_tb (
 
   // UART DPI
   // The baud rate set to match FPGA implementation; the frequency is "artificial". Both baud rate
-  // frequency must match the settings used in the on-chip software at
-  // `sw/device/lib/arch/device_sim_verilator.c`.
+  // frequency must match the settings used in the on-chip software: the baud rate at
+  // `sw/device/lib/arch/device_sim_verilator.c` and the io clock at
+  // `hw/top_darjeeling/sw/dt/sim_verilator.c`.
   uartdpi #(
     .BAUD('d7_200),
     .FREQ('d500_000)
@@ -86,7 +94,7 @@ module chip_sim_tb (
 `else
   // TODO: this is currently not supported.
   // connect this to the correct pins once pinout is final and once the
-  // verilator testbench supports DFT/Debug strap sampling.
+  // testbench for Verilator supports DFT/Debug strap sampling.
   // See also #5221.
   //
   // jtagdpi u_jtagdpi (
@@ -114,8 +122,8 @@ module chip_sim_tb (
     .spi_device_sdo_en_i  (cio_spi_device_sdo_en_d2p)
   );
 
-  `define RV_CORE_IBEX      u_dut.top_darjeeling.u_rv_core_ibex
-  `define SIM_SRAM_IF       u_sim_sram.u_sim_sram_if
+  `define RV_CORE_IBEX u_dut.top_darjeeling.darjeeling_pd_main.u_rv_core_ibex
+  `define SIM_SRAM_IF  u_sim_sram.u_sim_sram_if
 
   // Detect SW test termination.
   sim_sram u_sim_sram (

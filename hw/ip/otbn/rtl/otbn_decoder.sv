@@ -18,6 +18,8 @@ module otbn_decoder
   input logic [31:0] insn_fetch_resp_data_i,
   input logic        insn_fetch_resp_valid_i,
 
+  input logic wfi_enabled_i,
+
   // Decoded instruction
   output logic insn_valid_o,
   output logic insn_illegal_o,
@@ -185,14 +187,14 @@ module otbn_decoder
   logic                  mac_is_vec_bignum;
   logic                  mac_is_mod_bignum;
   logic                  mac_is_lane_bignum;
-  logic                  mac_vec_elen_raw_bignum;
+  logic [1:0]            mac_vec_elen_raw_bignum;
   logic [VLEN/QWLEN-1:0] mac_adder_carry_sel_bignum;
   logic [2:0]            mac_lane_index_bignum;
 
   assign mac_wr_hw_sel_upper_bignum = insn[29];
   assign mac_pre_acc_shift_bignum   = insn[14:13];
   assign mac_shift_out_bignum       = insn[30];
-  assign mac_vec_elen_raw_bignum    = insn[25];
+  assign mac_vec_elen_raw_bignum    = insn[26:25];
   assign mac_lane_index_bignum      = insn[30:28];
 
   logic d_inc_bignum;
@@ -203,6 +205,7 @@ module otbn_decoder
   logic sel_insn_bignum;
 
   logic ecall_insn;
+  logic wfi_insn;
   logic ld_insn;
   logic st_insn;
   logic branch_insn;
@@ -296,6 +299,7 @@ module otbn_decoder
   assign insn_dec_shared_o = '{
     subset:        insn_subset,
     ecall_insn:    ecall_insn,
+    wfi_insn:      wfi_insn,
     ld_insn:       ld_insn,
     st_insn:       st_insn,
     branch_insn:   branch_insn,
@@ -351,6 +355,7 @@ module otbn_decoder
 
     illegal_insn  = 1'b0;
     ecall_insn    = 1'b0;
+    wfi_insn      = 1'b0;
     ld_insn       = 1'b0;
     st_insn       = 1'b0;
     branch_insn   = 1'b0;
@@ -504,6 +509,14 @@ module otbn_decoder
             12'h000:  // ECALL
               ecall_insn = 1'b1;
 
+            12'h105: begin // WFI
+              if (wfi_enabled_i) begin
+                wfi_insn = 1'b1;
+              end else begin
+                illegal_insn = 1'b1;
+              end
+            end
+
             default:
               illegal_insn = 1'b1;
           endcase
@@ -622,7 +635,7 @@ module otbn_decoder
             mac_is_lane_bignum  = insn[27];
 
             unique case (mac_vec_elen_raw_bignum)
-              1'b0:    mac_elen_bignum = MacElen32;
+              2'b00:   mac_elen_bignum = MacElen32;
               default: illegal_insn    = 1'b1;
             endcase
           end

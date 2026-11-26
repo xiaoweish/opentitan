@@ -38,7 +38,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4True;
     cs_item.glen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
 
     // Write CSRNG Cmd_Req Register - Generate Command
     cs_item.acmd  = csrng_pkg::GEN;
@@ -46,7 +46,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4True;
     cs_item.glen  = 'h1;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
 
     // Write CSRNG Cmd_Req Register - Uninstantiate Command
     cs_item.acmd  = csrng_pkg::UNI;
@@ -54,7 +54,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4True;
     cs_item.glen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
   endtask // test_cs_cmd_req_done
 
   task test_cs_entropy_req();
@@ -66,7 +66,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4False;
     cs_item.glen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
 
     // Write CSRNG Cmd_Req Register - Generate Command
     cs_item.acmd  = csrng_pkg::GEN;
@@ -74,7 +74,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4False;
     cs_item.glen  = 'h1;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
 
     // Expect/Clear interrupt bit
     csr_rd_check(.ptr(ral.intr_state.cs_entropy_req), .compare_value(1'b1));
@@ -89,24 +89,24 @@ class csrng_intr_vseq extends csrng_base_vseq;
     cs_item.flags = MuBi4True;
     cs_item.glen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
-    send_cmd_req(SW_APP, cs_item);
+    send_cmd_req(cfg.m_sw_app_idx, cs_item);
   endtask // test_cs_entropy_req
 
   task trigger_invalid_acmd_sts_err(uint app);
     // Write an invalid command and expect the corresponding status response.
-    cs_item.randomize();
+    `DV_CHECK_RANDOMIZE_FATAL(cs_item)
     cs_item.clen  = 'h0;
     cs_item.acmd  = cfg.which_invalid_acmd;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
     send_cmd_req(app, cs_item, .exp_sts(CMD_STS_INVALID_ACMD));
 
-    if (app != SW_APP) begin
+    if (app != cfg.m_sw_app_idx) begin
       // Expect/Clear interrupt bit
       check_interrupts(.interrupts((1 << HwInstExc)), .check_set(1'b1));
       cfg.clk_rst_vif.wait_clks(100);
-      // Make sure the interrupt bit is cleared
-      csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
     end
+    // Make sure the interrupt bit is cleared (or never raised for the SW instance)
+    csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
 
     csr_rd(.ptr(ral.err_code), .value(backdoor_err_code_val));
     cov_vif.cg_err_code_sample(.err_code(backdoor_err_code_val));
@@ -115,25 +115,25 @@ class csrng_intr_vseq extends csrng_base_vseq;
   task trigger_invalid_seq_sts_err(uint app);
     // Write an invalid sequence of commands and expect the corresponding status response.
     if (cfg.which_cmd_inv_seq == INS) begin
-      cs_item.randomize();
+      `DV_CHECK_RANDOMIZE_FATAL(cs_item)
       cs_item.acmd  = cfg.which_cmd_inv_seq;
       `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
       send_cmd_req(app, cs_item);
     end
 
-    cs_item.randomize();
+    `DV_CHECK_RANDOMIZE_FATAL(cs_item)
     cs_item.acmd  = cfg.which_cmd_inv_seq;
     cs_item.clen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
     send_cmd_req(app, cs_item, .exp_sts(CMD_STS_INVALID_CMD_SEQ), .await_genbits(0));
 
-    if (app != SW_APP) begin
+    if (app != cfg.m_sw_app_idx) begin
       // Expect/Clear interrupt bit
       check_interrupts(.interrupts((1 << HwInstExc)), .check_set(1'b1));
       cfg.clk_rst_vif.wait_clks(100);
-      // Make sure the interrupt bit is cleared
-      csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
     end
+    // Make sure the interrupt bit is cleared (or never raised for the SW instance)
+    csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
 
     csr_rd(.ptr(ral.err_code), .value(backdoor_err_code_val));
     cov_vif.cg_err_code_sample(.err_code(backdoor_err_code_val));
@@ -144,33 +144,33 @@ class csrng_intr_vseq extends csrng_base_vseq;
     csr_wr(.ptr(ral.reseed_interval), .value(cfg.reseed_interval));
 
     if (cfg.which_cmd_inv_seq != INS) begin
-      cs_item.randomize();
+      `DV_CHECK_RANDOMIZE_FATAL(cs_item)
       cs_item.acmd  = INS;
       `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
       send_cmd_req(app, cs_item);
     end
     `uvm_info(`gfn, $sformatf("Setting the reseed interval to %d", cfg.reseed_interval), UVM_DEBUG)
     for (int i = 0; i < cfg.reseed_interval; i++) begin
-      cs_item.randomize();
+      `DV_CHECK_RANDOMIZE_FATAL(cs_item)
       cs_item.acmd  = GEN;
       cs_item.glen  = 'h1;
       `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
       send_cmd_req(app, cs_item);
     end
-    cs_item.randomize();
+    `DV_CHECK_RANDOMIZE_FATAL(cs_item)
     cs_item.acmd  = GEN;
     cs_item.glen  = 'h1;
     cs_item.clen  = 'h0;
     `uvm_info(`gfn, $sformatf("%s", cs_item.convert2string()), UVM_DEBUG)
     send_cmd_req(app, cs_item, .exp_sts(CMD_STS_RESEED_CNT_EXCEEDED), .await_genbits(0));
 
-    if (app != SW_APP) begin
+    if (app != cfg.m_sw_app_idx) begin
       // Expect/Clear interrupt bit
       check_interrupts(.interrupts((1 << HwInstExc)), .check_set(1'b1));
       cfg.clk_rst_vif.wait_clks(100);
-      // Make sure the interrupt bit is cleared
-      csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
     end
+    // Make sure the interrupt bit is cleared (or never raised for the SW instance)
+    csr_rd_check(.ptr(ral.intr_state.cs_hw_inst_exc), .compare_value(1'b0));
 
     csr_rd(.ptr(ral.err_code), .value(backdoor_err_code_val));
     cov_vif.cg_err_code_sample(.err_code(backdoor_err_code_val));
@@ -224,14 +224,15 @@ class csrng_intr_vseq extends csrng_base_vseq;
         fifo_base_path = fld_name.substr(0, last_index-1);
 
         foreach (path_exts[i]) begin
-          fifo_forced_paths[i] = cfg.csrng_path_vif.fifo_err_path(cfg.NHwApps, fifo_base_path,
+          fifo_forced_paths[i] = cfg.csrng_path_vif.fifo_err_path(cfg.m_num_hw_apps,
+                                                                  fifo_base_path,
                                                                   path_exts[i]);
         end
         force_all_fifo_errs(fifo_forced_paths, fifo_forced_values, path_exts,
                             ral.intr_state.cs_fatal_err, 1'b1, cfg.which_fifo_err);
       end
       cmd_stage_sm_error, main_sm_error, ctr_drbg_sm_error: begin
-        path = cfg.csrng_path_vif.sm_err_path(fld_name.substr(0, last_index-1), cfg.NHwApps);
+        path = cfg.csrng_path_vif.sm_err_path(fld_name.substr(0, last_index-1), cfg.m_num_hw_apps);
         force_path_err(path, 8'b0, ral.intr_state.cs_fatal_err, 1'b1);
       end
       aes_cipher_sm_error: begin
@@ -258,15 +259,18 @@ class csrng_intr_vseq extends csrng_base_vseq;
             force_path_err(aes_fsm_path, value3, ral.intr_state.cs_fatal_err, 1'b1);
           end
           ctrl_sparse: begin
-            // We force one rail of one of the mux control signals to another valid encoding.
-            value3 = {3'b000, {aes_pkg::ADD_RK_INIT}};
+            // We force one rail of one of the mux control signals to another valid encoding. The
+            // AES cipher core is idle here and already drives ADD_RK_INIT, so pick an encoding
+            // that differs from the current value of the rail.
             if (aes_pkg::SP2V_LOGIC_HIGH[cfg.which_sp2v] == 1'b1) begin
               path = cfg.csrng_path_vif.aes_cipher_ctrl_err_path(cfg.which_sp2v, "p");
-              force_path_err(path, value3, ral.intr_state.cs_fatal_err, 1'b1);
             end else begin
               path = cfg.csrng_path_vif.aes_cipher_ctrl_err_path(cfg.which_sp2v, "n");
-              force_path_err(path, value3, ral.intr_state.cs_fatal_err, 1'b1);
             end
+            `DV_CHECK(uvm_hdl_read(path, value3))
+            value3 = (value3 == {3'b000, {aes_pkg::ADD_RK_INIT}}) ?
+                     {3'b000, {aes_pkg::ADD_RK_ROUND}} : {3'b000, {aes_pkg::ADD_RK_INIT}};
+            force_path_err(path, value3, ral.intr_state.cs_fatal_err, 1'b1);
           end
           ctr_redun: begin
             value4 = 4'hf;
@@ -284,16 +288,17 @@ class csrng_intr_vseq extends csrng_base_vseq;
         `DV_CHECK_EQ(aes_fsm_state, aes_pkg::CIPHER_CTRL_ERROR)
       end
       ctr_error: begin
-        path = cfg.csrng_path_vif.cmd_gen_cnt_err_path(cfg.NHwApps);
+        path = (cfg.which_cnt == ctr_drbg_cnt) ? cfg.csrng_path_vif.ctr_drbg_ctr_err_path() :
+                                                 cfg.csrng_path_vif.state_db_reg_ptr_err_path();
         force_path_err(path, 8'h01, ral.intr_state.cs_fatal_err, 1'b1);
       end
       fifo_write_error, fifo_read_error, fifo_state_error: begin
         fifo_name = cfg.which_fifo.name();
         path_key = fld_name.substr(first_index+1, last_index-1);
 
-        path1 = cfg.csrng_path_vif.fifo_err_path(cfg.NHwApps, fifo_name,
+        path1 = cfg.csrng_path_vif.fifo_err_path(cfg.m_num_hw_apps, fifo_name,
                                                  fifo_err_path[0][path_key]);
-        path2 = cfg.csrng_path_vif.fifo_err_path(cfg.NHwApps, fifo_name,
+        path2 = cfg.csrng_path_vif.fifo_err_path(cfg.m_num_hw_apps, fifo_name,
                                                  fifo_err_path[1][path_key]);
         value1 = fifo_err_value[0][path_key];
         value2 = fifo_err_value[1][path_key];
@@ -312,7 +317,8 @@ class csrng_intr_vseq extends csrng_base_vseq;
   task body();
     super.body();
     // Create EDN host sequences.
-    for (int i = 0; i < NUM_HW_APPS; i++) begin
+    m_edn_push_seq = new[cfg.m_num_hw_apps];
+    for (int i = 0; i < cfg.m_num_hw_apps; i++) begin
       m_edn_push_seq[i] = push_pull_host_seq#(csrng_pkg::CmdBusWidth)::type_id::create
                                               ($sformatf("m_edn_push_seq[%0d]", i));
     end
@@ -326,7 +332,7 @@ class csrng_intr_vseq extends csrng_base_vseq;
 
     // Test the command status response errors and for the HW apps
     // the cs_hw_inst_exc interrupt.
-    for (int app = 0; app <= SW_APP; app++) begin
+    for (int app = 0; app < cfg.m_num_apps; app++) begin
       test_cmd_sts_errs(app);
     end
 
@@ -340,15 +346,10 @@ class csrng_intr_vseq extends csrng_base_vseq;
     `define HIER_PATH(prefix, suffix) `"prefix.suffix`"
     $assertoff(0, "tb.entropy_src_if.ReqHighUntilAck_A");
     $assertoff(0, "tb.entropy_src_if.AckAssertedOnlyWhenReqAsserted_A");
-    $assertoff(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_updblk_arb.LockArbDecision_A");
-    $assertoff(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_benblk_arb.ReqStaysHighUntilGranted0_M");
-    $assertoff(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_updblk_arb.ReqStaysHighUntilGranted0_M");
-    $assertoff(0, "tb.dut.u_csrng_core.CsrngNoConcurrentGenCmdRsp_A");
     $assertoff(0, `HIER_PATH(`CMD_STAGE_0, CsrngCmdStageGenbitsFifoPushExpected_A));
     $assertoff(0, `HIER_PATH(`CMD_STAGE_1, CsrngCmdStageGenbitsFifoPushExpected_A));
     $assertoff(0, `HIER_PATH(`CMD_STAGE_2, CsrngCmdStageGenbitsFifoPushExpected_A));
     cfg.csrng_assert_vif.assert_off();
-    `DV_ASSERT_CTRL_REQ("CmdStageFifoAsserts", 0)
 
     // Test cs_fatal_err interrupt
     test_cs_fatal_err();
@@ -363,8 +364,8 @@ class csrng_intr_vseq extends csrng_base_vseq;
     csr_wr(.ptr(ral.intr_state), .value(32'd15));
     cfg.clk_rst_vif.wait_clks(100);
 
-    if (cfg.which_fatal_err inside {cmd_stage_sm_err, main_sm_err, ctr_drbg_sm_err,
-                                    aes_cipher_sm_err, ctr_err, ctr_err_test}) begin
+    if (cfg.which_fatal_err inside {cmd_stage_sm_error, main_sm_error, ctr_drbg_sm_error,
+                                    aes_cipher_sm_error, ctr_error}) begin
       // These errors are either not gated with the module enable or they cause the main FSM to
       // escalate of which the alert output itself isn't gated with the module enable. After
       // clearing the interrupt state register, the cs_fatal_err interrupt bit again gets asserted.
@@ -379,15 +380,10 @@ class csrng_intr_vseq extends csrng_base_vseq;
     // Turn assertions back on
     $asserton(0, "tb.entropy_src_if.ReqHighUntilAck_A");
     $asserton(0, "tb.entropy_src_if.AckAssertedOnlyWhenReqAsserted_A");
-    $asserton(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_updblk_arb.LockArbDecision_A");
-    $asserton(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_benblk_arb.ReqStaysHighUntilGranted0_M");
-    $asserton(0, "tb.dut.u_csrng_core.u_prim_arbiter_ppc_updblk_arb.ReqStaysHighUntilGranted0_M");
-    $asserton(0, "tb.dut.u_csrng_core.CsrngNoConcurrentGenCmdRsp_A");
     $asserton(0, `HIER_PATH(`CMD_STAGE_0, CsrngCmdStageGenbitsFifoPushExpected_A));
     $asserton(0, `HIER_PATH(`CMD_STAGE_1, CsrngCmdStageGenbitsFifoPushExpected_A));
     $asserton(0, `HIER_PATH(`CMD_STAGE_2, CsrngCmdStageGenbitsFifoPushExpected_A));
     cfg.csrng_assert_vif.assert_on();
-    `DV_ASSERT_CTRL_REQ("CmdStageFifoAsserts", 1)
     `undef CMD_STAGE_0
     `undef CMD_STAGE_1
     `undef CMD_STAGE_2

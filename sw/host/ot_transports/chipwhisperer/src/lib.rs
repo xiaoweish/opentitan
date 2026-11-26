@@ -18,6 +18,8 @@ use opentitanlib::io::spi::Target;
 use opentitanlib::io::uart::flow::SoftwareFlowControl;
 use opentitanlib::io::uart::serial::SerialPortUart;
 use opentitanlib::io::uart::{Uart, UartError};
+use opentitanlib::io::usb::UsbContext;
+use opentitanlib::transport::common::usb::RusbContext;
 use opentitanlib::transport::{
     Capabilities, Capability, FpgaOps, ProgressIndicator, Transport, TransportError,
     TransportInterfaceType,
@@ -45,6 +47,12 @@ pub struct ChipWhisperer<B: Board> {
     inner: RefCell<Inner>,
 }
 
+impl<B: Board> std::fmt::Debug for ChipWhisperer<B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::result::Result<(), std::fmt::Error> {
+        write!(f, "{} at {:?}", B::BOARD_NAME, self.device.borrow())
+    }
+}
+
 impl<B: Board> ChipWhisperer<B> {
     pub fn new(
         usb_vid: Option<u16>,
@@ -60,6 +68,10 @@ impl<B: Board> ChipWhisperer<B> {
             inner: RefCell::default(),
         };
         Ok(board)
+    }
+
+    pub fn backend(&self) -> Rc<RefCell<usb::Backend<B>>> {
+        self.device.clone()
     }
 
     fn open_uart(&self, instance: u32) -> Result<SoftwareFlowControl<SerialPortUart>> {
@@ -105,7 +117,11 @@ impl<B: Board> ChipWhisperer<B> {
 impl<B: Board + 'static> Transport for ChipWhisperer<B> {
     fn capabilities(&self) -> Result<Capabilities> {
         Ok(Capabilities::new(
-            Capability::SPI | Capability::GPIO | Capability::UART | Capability::UART_NONBLOCKING,
+            Capability::SPI
+                | Capability::GPIO
+                | Capability::UART
+                | Capability::UART_NONBLOCKING
+                | Capability::USB,
         ))
     }
 
@@ -119,6 +135,10 @@ impl<B: Board + 'static> Transport for ChipWhisperer<B> {
             Entry::Occupied(o) => o.get().clone(),
         };
         Ok(uart)
+    }
+
+    fn usb(&self) -> Result<Rc<dyn UsbContext>> {
+        Ok(Rc::new(RusbContext::new()))
     }
 
     fn gpio_pin(&self, pinname: &str) -> Result<Rc<dyn GpioPin>> {

@@ -11,7 +11,7 @@
  * file with the INTERRUPT_HANDLER preprocessor symbol defined to be the
  * name of the general interrupt handler for the respective target.
  */
-#include "hw/top_earlgrey/sw/autogen/top_earlgrey_memory.h"
+#include "hw/top/top_memory.h"
 #include "sw/device/lib/base/macros.h"
 #include "sw/device/lib/base/hardened_asm.h"
 #include "hw/top/flash_ctrl_regs.h"
@@ -33,10 +33,10 @@
    * Exception handler.
    */
   .balign 4
-  .global flash_exception_handler
-  .type flash_exception_handler, @function
-  .extern flash_ecc_exc_handler_en
-flash_exception_handler:
+  .global nvm_exception_handler
+  .type nvm_exception_handler, @function
+  .extern nvm_ecc_exc_handler_en
+nvm_exception_handler:
   // Save all registers to the exception frame.  The ROM locates its initial
   // stack_end at `ram_end - 128` and the stack grows downwards from there.
   // Save `sp` into `mscratch` and use the 128 bytes reserved at the top of
@@ -46,7 +46,7 @@ flash_exception_handler:
   // Before saving the stack frame, check if handling of flash exceptions is
   // enabled.  Determine this with just the stack pointer so that if not enabled,
   // we don't have to do any other register save/restore.
-  la   sp, flash_ecc_exc_handler_en
+  la   sp, nvm_ecc_exc_handler_en
   lw   sp, 0(sp)
   xori sp, sp, HARDENED_BOOL_TRUE
   bnez sp, .L_no_flash_exceptions
@@ -94,11 +94,39 @@ flash_exception_handler:
   bne  a1, a2, .L_not_a_flash_error
 
   // Check if there is a flash error.
-  li   a3, TOP_EARLGREY_FLASH_CTRL_CORE_BASE_ADDR
+  li   a3, TOP_FLASH_CTRL_CORE_BASE_ADDR
   lw   a1, FLASH_CTRL_FAULT_STATUS_REG_OFFSET(a3)
   andi a1, a1, PHY_ERRORS
   beqz a1, .L_not_a_flash_error
 
+  // Check whether mtval points to flash memory
+  csrr a1, mtval
+
+  // Physical eflash
+  li   t0, TOP_NVM_BASE_ADDR
+  sub  a2, a1, t0
+  li   t0, TOP_NVM_SIZE_BYTES
+  bltu a2, t0, .L_is_valid_flash_addr
+
+  // ROM_EXT virtual window
+  lui  t0, %hi(_rom_ext_virtual_start_address)
+  addi t0, t0, %lo(_rom_ext_virtual_start_address)
+  sub  a2, a1, t0
+  lui  t0, %hi(_rom_ext_virtual_size)
+  addi t0, t0, %lo(_rom_ext_virtual_size)
+  bltu a2, t0, .L_is_valid_flash_addr
+
+  // Owner virtual window
+  lui  t0, %hi(_owner_virtual_start_address)
+  addi t0, t0, %lo(_owner_virtual_start_address)
+  sub  a2, a1, t0
+  lui  t0, %hi(_owner_virtual_size)
+  addi t0, t0, %lo(_owner_virtual_size)
+  bltu a2, t0, .L_is_valid_flash_addr
+
+  j    .L_not_a_flash_error
+
+.L_is_valid_flash_addr:
   // Clear the flash error.
   sw   x0, FLASH_CTRL_FAULT_STATUS_REG_OFFSET(a3)
   // Hardening: check that the error is cleared.
@@ -125,14 +153,28 @@ flash_exception_handler:
   // |      imm[11:0]       |    rs1   |funct3|    rd    |   0000011    |
   // +----------------------+----------+------+----------+--------------+
   //
-  // C.LW
+  // C.LW:
   //  15  13 12  10 9    7 6  5 4    2 1  0
   // +------+------+------+----+------+----+
-  // |funct3| imm  | rs1' | imm|  rd' | 00 |
+  // | 010  | imm  | rs1' | imm|  rd' | 00 |
   // +------+------+------+----+------+----+
+  //
+  // C.LBU (Zcb):
+  //  15  13 12  10 9    7 6  5 4    2 1  0
+  // +------+------+------+----+------+----+
+  // | 100  | 000  | rs1' |uimm|  rd' | 00 |
+  // +------+------+------+----+------+----+
+  //
+  // C.LHU / C.LH (Zcb):
+  //  15  13 12  10 9    7 6  5 4    2 1  0
+  // +------+------+------+----+------+----+
+  // | 100  | 001  | rs1' |s|im|  rd' | 00 |
+  // +------+------+------+----+------+----+
+  // Where s=0 for C.LHU (zero-extended) and s=1 for C.LH (sign-extended).
   // Where rd' and rs1' are (register_num - 8, ie: rd' of 0 means reg x8).
   //
 
+  li   t0, -1
   csrr a0, mepc
   lh   a2, 0(a0)
   addi a0, a0, OT_HALF_WORD_SIZE
@@ -145,6 +187,28 @@ flash_exception_handler:
   srli a3, a2, 2
   andi a3, a3, 0x1f
   bnez a3, .L_not_a_flash_error
+  // Mask t0 (0xFFFFFFFF) for zero-extended loads:
+  //   funct3 == 0b100 (LBU): shift right by 24 -> 0x000000FF
+  //   funct3 == 0b101 (LHU): shift right by 16 -> 0x0000FFFF
+  //   funct3 == 0b0xx (LB/LH/LW): shift right by 0 -> 0xFFFFFFFF
+  // Shift for funct3.
+  srli t1, a2, 12
+  // Get high bit of funct3.
+  andi t2, t1, 4
+  // Instruction is sign-extending so keep the full mask.
+  beqz t2, .L_mask_computed
+  // We are now handling an LBU/LHU instruction; shift the mask to its correct
+  // value.
+  // Get low two bits of funct3:
+  //   LBU -> t1 = 0 -> 8 * t1 = 0
+  //   LHU -> t1 = 1 -> 8 * t1 = 8
+  andi t1, t1, 3
+  slli t1, t1, 3
+  // Shift t0 right by 24 - 8 * t1 (24 for LBU, 16 for LHU).
+  li   t2, 24
+  sub  t2, t2, t1
+  srl  t0, t0, t2
+.L_mask_computed:
   // Get the register number into a3 by masking off the rd field.
   srli a3, a2, 7
   andi a3, a3, 0x1f
@@ -155,6 +219,25 @@ flash_exception_handler:
 .L_compressed_trap_instr:
   // Check if its a compressed load instruction.
   bnez a3, .L_not_a_flash_error
+  // Mask t0 (0xFFFFFFFF) for Zcb zero-extended compressed loads:
+  //   instr[15:10] == 0b100000 (0x20): C.LBU -> 0x000000FF
+  //   instr[15:10] == 0b100001 (0x21) && instr[6] == 0: C.LHU -> 0x0000FFFF
+  //   instr[15:10] == 0b100001 (0x21) && instr[6] == 1: C.LH  -> 0xFFFFFFFF
+  //   C.LW (instr[15:13] == 0b010): 0xFFFFFFFF
+  srli t1, a2, 10
+  andi t1, t1, 0x3f
+  li   t2, 0x20
+  beq  t1, t2, .L_compressed_lbu
+  li   t2, 0x21
+  bne  t1, t2, .L_compressed_rd
+  // C.LHU (instr[6] == 0) vs C.LH (instr[6] == 1).
+  andi t2, a2, (1 << 6)
+  bnez t2, .L_compressed_rd
+  srli t0, t0, 16
+  j    .L_compressed_rd
+.L_compressed_lbu:
+  srli t0, t0, 24
+.L_compressed_rd:
   // Get the register number into a3 by masking off the rd' field and adding 8.
   srli a3, a2, 2
   andi a3, a3, 7
@@ -174,11 +257,13 @@ flash_exception_handler:
   // is nothing to do.
   beqz a3, .L_flash_fault_done
 
-  // All other registers load the value 0xFFFFFFFF as the faulting value.
-  li   a2, -1
+  // All other registers load the faulting value (0xFFFFFFFF for
+  // LB/LH/LW/C.LW/C.LH, 0x000000FF for LBU/C.LBU, or 0x0000FFFF for LHU/C.LHU).
+  // Note: RISC-V Zcb omits C.LB because of limited 16-bit encoding space and
+  // lower frequency (char is unsigned in the RISC-V ABI).
   slli a3, a3, 2
   add  a3, a3, sp
-  sw   a2, 0(a3)
+  sw   t0, 0(a3)
 
 .L_flash_fault_done:
   // Exception handler exit and return to C:
@@ -233,4 +318,4 @@ flash_exception_handler:
   // to the next stage if the next stage has trashed its SP register.
   j INTERRUPT_HANDLER
   unimp
-  .size flash_exception_handler, .-flash_exception_handler
+  .size nvm_exception_handler, .-nvm_exception_handler

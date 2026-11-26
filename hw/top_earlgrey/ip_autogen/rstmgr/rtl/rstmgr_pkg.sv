@@ -8,7 +8,7 @@ package rstmgr_pkg;
   // Power domain parameters
   parameter int PowerDomains = 2;
   parameter int DomainAonSel = 0;
-  parameter int Domain0Sel = 1;
+  parameter int DomainMainSel = 1;
 
   // Number of non-always-on domains
   parameter int OffDomains = PowerDomains-1;
@@ -22,6 +22,8 @@ package rstmgr_pkg;
   parameter int I2C0 = 5;
   parameter int I2C1 = 6;
   parameter int I2C2 = 7;
+  parameter int I3C0 = 8;
+  parameter int I3C1 = 9;
 
   // resets generated and broadcast
   // SEC_CM: LEAF.RST.SHADOW
@@ -29,14 +31,12 @@ package rstmgr_pkg;
     logic [PowerDomains-1:0] rst_por_aon_n;
     logic [PowerDomains-1:0] rst_por_n;
     logic [PowerDomains-1:0] rst_por_io_n;
-    logic [PowerDomains-1:0] rst_por_io_div2_n;
     logic [PowerDomains-1:0] rst_por_io_div4_n;
     logic [PowerDomains-1:0] rst_por_usb_n;
     logic [PowerDomains-1:0] rst_lc_shadowed_n;
     logic [PowerDomains-1:0] rst_lc_n;
     logic [PowerDomains-1:0] rst_lc_aon_n;
     logic [PowerDomains-1:0] rst_lc_io_n;
-    logic [PowerDomains-1:0] rst_lc_io_div2_n;
     logic [PowerDomains-1:0] rst_lc_io_div4_shadowed_n;
     logic [PowerDomains-1:0] rst_lc_io_div4_n;
     logic [PowerDomains-1:0] rst_lc_usb_n;
@@ -50,6 +50,8 @@ package rstmgr_pkg;
     logic [PowerDomains-1:0] rst_i2c0_n;
     logic [PowerDomains-1:0] rst_i2c1_n;
     logic [PowerDomains-1:0] rst_i2c2_n;
+    logic [PowerDomains-1:0] rst_i3c0_n;
+    logic [PowerDomains-1:0] rst_i3c1_n;
   } rstmgr_out_t;
 
   // reset indication for alert handler
@@ -57,14 +59,12 @@ package rstmgr_pkg;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_aon;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io;
-    prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io_div2;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_io_div4;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] por_usb;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_shadowed;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_aon;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_io;
-    prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_io_div2;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_io_div4_shadowed;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_io_div4;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] lc_usb;
@@ -78,6 +78,8 @@ package rstmgr_pkg;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] i2c0;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] i2c1;
     prim_mubi_pkg::mubi4_t [PowerDomains-1:0] i2c2;
+    prim_mubi_pkg::mubi4_t [PowerDomains-1:0] i3c0;
+    prim_mubi_pkg::mubi4_t [PowerDomains-1:0] i3c1;
   } rstmgr_rst_en_t;
 
   parameter int NumOutputRst = 24 * PowerDomains;
@@ -95,7 +97,8 @@ package rstmgr_pkg;
   };
 
   // Enumeration for pwrmgr hw reset inputs
-  localparam int ResetWidths = $clog2(rstmgr_reg_pkg::NumTotalResets);
+  import rstmgr_reg_pkg::NumTotalResets;
+  localparam int ResetWidths = $clog2(NumTotalResets);
   typedef enum logic [ResetWidths-1:0] {
     ReqPeriResetIdx[0:1],
     ReqMainPwrResetIdx,

@@ -18,16 +18,18 @@ extern "C" {
 #endif  // __cplusplus
 
 /**
- * Starts encrypting a message with RSA-2048; returns immediately.
+ * Starts encrypting a message with RSA; returns immediately.
  *
- * The key exponent must be F4=65537; no other exponents are supported.  The
- * padding scheme is OAEP, and the mask generation function (MGF) is MGF1 with
- * the hash function indicated by `hash_mode` and a salt the same length as the
- * hash function output.
+ * The padding scheme is OAEP, and the mask generation function (MGF) is MGF1
+ * with the hash function indicated by `hash_mode` and a salt the same length
+ * as the hash function output.
  *
  * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
  *
- * @param public_key RSA public key.
+ * @param size RSA size parameter (e.g. 2048, 3072, 4096).
+ * @param e RSA public exponent (0 for default F4=65537, or odd >= 3; note that
+ *          FIPS 186-5 requires e > 2^16).
+ * @param n RSA public modulus.
  * @param hash_mode Hash function to use for message encoding.
  * @param message Message to encrypt.
  * @param message_bytelen Message length in bytes.
@@ -36,47 +38,64 @@ extern "C" {
  * @return Result of the operation (OK or error).
  */
 OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_2048_start(const rsa_2048_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen);
+status_t rsa_encrypt_start(rsa_size_t size, uint32_t e, const uint32_t *n,
+                           otcrypto_key_mode_t key_mode,
+                           const otcrypto_hash_mode_t hash_mode,
+                           const uint8_t *message, size_t message_bytelen,
+                           const uint8_t *label, size_t label_bytelen);
 
 /**
- * Waits for an RSA-2048 encryption to complete.
+ * Waits for an RSA encryption to complete.
  *
- * Should be invoked only after a `rsa_encrypt_2048_start` call. Blocks until
+ * Should be invoked only after a `rsa_encrypt_start` call. Blocks until
  * OTBN is done processing.
  *
+ * @param size RSA size parameter (e.g. 2048, 3072, 4096).
  * @param[out] ciphertext Encrypted message.
  * @return Result of the operation (OK or error).
  */
 OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_2048_finalize(rsa_2048_int_t *ciphertext);
+status_t rsa_encrypt_finalize(rsa_size_t size, uint32_t *ciphertext);
 
 /**
- * Start decrypting a message with RSA-2048; returns immediately.
+ * Start decrypting a message with RSA; returns immediately.
+ *
+ * Although RSA decryption raises the ciphertext to the secret exponent
+ * `d = d0 ^ d1`, OTBN's constant-time `modexp` uses the Ebeid-Lambert
+ * inverse-free base-blinding technique:
+ *   C^d = ((C * R^e)^(d - 1)) * (C * R^(e - 1)) mod n
+ * which avoids inverting the random blinding factor `R` by relying on
+ * `R^(e*d - 1) = 1 mod n`. Consequently, the public exponent `e` associated
+ * with `(d0, d1)` must be provided.
  *
  * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
  *
- * @param private_key RSA private key.
+ * @param size RSA size parameter (e.g. 2048, 3072, 4096).
+ * @param d0 RSA private exponent share 0.
+ * @param d1 RSA private exponent share 1.
+ * @param e RSA public exponent associated with `d` (0 for default F4=65537,
+ *          or odd >= 3; note that FIPS 186-5 requires e > 2^16).
+ * @param n RSA public modulus.
  * @param ciphertext Encrypted message.
+ * @param checksum Checksum over `d0`.
  * @return Result of the operation (OK or error).
  */
 OT_WARN_UNUSED_RESULT
-status_t rsa_decrypt_2048_start(const rsa_2048_private_key_t *private_key,
-                                const rsa_2048_int_t *ciphertext);
+status_t rsa_decrypt_start(rsa_size_t size, otcrypto_key_mode_t key_mode,
+                           const uint32_t *d0, const uint32_t *d1, uint32_t e,
+                           const uint32_t *n, const uint32_t *ciphertext,
+                           uint32_t checksum);
 
 /**
  * Waits for an RSA decryption to complete.
  *
- * Should be invoked only after an `rsa_decrypt_{size}_start`, but works for
+ * Should be invoked only after an `rsa_decrypt_start`, but works for
  * any RSA size. Blocks until OTBN is done processing, and then infers the size
  * from the OTBN application mode.
  *
  * The only supported padding mode is OAEP (see IETF RFC 8017, section 7.1.2).
- * Only fixed-length hash functions (i.e. the SHA-2 or SHA-3 families) are
- * supported. The mask generation function (MGF) is MGF1 with the hash function
- * indicated by `hash_mode`.
+ * Only SHA-1 and SHA-2 hash functions are supported. The mask generation
+ * function (MGF) is MGF1 with the hash function indicated by `hash_mode`.
  *
  * The caller must ensure that enough space is allocated at `plaintext` to hold
  * the largest possible plaintext, which is (as described in IETF RFC 8017,
@@ -99,108 +118,11 @@ status_t rsa_decrypt_2048_start(const rsa_2048_private_key_t *private_key,
  * @return Result of the operation (OK or error).
  */
 OT_WARN_UNUSED_RESULT
-status_t rsa_decrypt_finalize(const otcrypto_hash_mode_t hash_mode,
+status_t rsa_decrypt_finalize(otcrypto_key_mode_t key_mode,
+                              const otcrypto_hash_mode_t hash_mode,
                               const uint8_t *label, size_t label_bytelen,
                               size_t plaintext_max_bytelen, uint8_t *plaintext,
                               size_t *plaintext_bytelen);
-
-/**
- * Starts encrypting a message with RSA-3072; returns immediately.
- *
- * The key exponent must be F4=65537; no other exponents are supported.  The
- * padding scheme is OAEP, and the mask generation function (MGF) is MGF1 with
- * the hash function indicated by `hash_mode` and a salt the same length as the
- * hash function output.
- *
- * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
- *
- * @param public_key RSA public key.
- * @param hash_mode Hash function to use for message encoding.
- * @param message Message to encrypt.
- * @param message_bytelen Message length in bytes.
- * @param label Label for OAEP padding.
- * @param label_bytelen Length of label in bytes.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_3072_start(const rsa_3072_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen);
-
-/**
- * Waits for an RSA-3072 encryption to complete.
- *
- * Should be invoked only after a `rsa_encrypt_3072_start` call. Blocks until
- * OTBN is done processing.
- *
- * @param[out] ciphertext Encrypted message.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_3072_finalize(rsa_3072_int_t *ciphertext);
-
-/**
- * Start decrypting a message with RSA-3072; returns immediately.
- *
- * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
- *
- * @param private_key RSA private key.
- * @param ciphertext Encrypted message.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_decrypt_3072_start(const rsa_3072_private_key_t *private_key,
-                                const rsa_3072_int_t *ciphertext);
-
-/**
- * Starts encrypting a message with RSA-4096; returns immediately.
- *
- * The key exponent must be F4=65537; no other exponents are supported.  The
- * padding scheme is OAEP, and the mask generation function (MGF) is MGF1 with
- * the hash function indicated by `hash_mode` and a salt the same length as the
- * hash function output.
- *
- * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
- *
- * @param public_key RSA public key.
- * @param hash_mode Hash function to use for message encoding.
- * @param message Message to encrypt.
- * @param message_bytelen Message length in bytes.
- * @param label Label for OAEP padding.
- * @param label_bytelen Length of label in bytes.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_4096_start(const rsa_4096_public_key_t *public_key,
-                                const otcrypto_hash_mode_t hash_mode,
-                                const uint8_t *message, size_t message_bytelen,
-                                const uint8_t *label, size_t label_bytelen);
-
-/**
- * Waits for an RSA-4096 encryption to complete.
- *
- * Should be invoked only after a `rsa_encrypt_4096_start` call. Blocks until
- * OTBN is done processing.
- *
- * @param[out] ciphertext Encrypted message.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_encrypt_4096_finalize(rsa_4096_int_t *ciphertext);
-
-/**
- * Start decrypting a message with RSA-4096; returns immediately.
- *
- * Returns an `OTCRYPTO_ASYNC_INCOMPLETE` error if OTBN is busy.
- *
- * @param private_key RSA private key.
- * @param ciphertext Encrypted message.
- * @return Result of the operation (OK or error).
- */
-OT_WARN_UNUSED_RESULT
-status_t rsa_decrypt_4096_start(const rsa_4096_private_key_t *private_key,
-                                const rsa_4096_int_t *ciphertext);
 
 #ifdef __cplusplus
 }  // extern "C"

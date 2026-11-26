@@ -16,6 +16,9 @@ for part in otp_mmap["partitions"]:
 num_part_buf = num_part - num_part_unbuf
 otp_size_as_bytes = 2 ** otp_mmap["otp"]["byte_addr_width"]
 otp_size_as_uint32 = otp_size_as_bytes // 4
+item_names = [item["name"] for part in otp_mmap["partitions"] for item in part["items"]]
+has_field_entropy = "FIELD_ENTROPY" in item_names
+has_secondary_root_key = "SECONDARY_ROOT_KEY_SHARE0" in item_names
 %>\
 {
   name:               "otp_ctrl",
@@ -51,11 +54,20 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
       notes:              "",
     }
     {
+      version:            "2.0.0",
+      life_stage:         "L1",
+      design_stage:       "D3",
+      verification_stage: "V2S",
+      dif_stage:          "S2",
+      commit_id:          "aaf0970acc8d5c466308a3a856e9433d85636c95",
+      notes:              "",
+    }
+    {
       version:            "3.0.0",
       life_stage:         "L1",
       design_stage:       "D1",
-      verification_stage: "V1",
-      dif_stage:          "S2",
+      verification_stage: "V0",
+      dif_stage:          "S1",
       notes:              "",
     }
   ]
@@ -157,7 +169,7 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
     { name: "NumSramKeyReqSlots",
       desc: "Number of key slots",
       type: "int",
-      default: "4",
+      default: "${num_sram_key_req_slots}",
       local: "true"
     },
     // Macro parameters
@@ -350,7 +362,14 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
       package: "lc_ctrl_pkg"
       desc:    '''
                Seed read enable coming from life cycle controller.
-               This signal enables HW read access to the CREATOR_ROOT_KEY_SHARE0 and CREATOR_ROOT_KEY_SHARE1.
+               This signal enables HW read access to the:
+               - CREATOR_ROOT_KEY_SHARE0 and CREATOR_ROOT_KEY_SHARE1
+  % if has_secondary_root_key:
+               - SECONDARY_ROOT_KEY_SHARE0 and SECONDARY_ROOT_KEY_SHARE1
+  % endif
+  % if has_field_entropy:
+               - FIELD_ENTROPY
+  % endif
                '''
     }
     { struct:  "lc_tx"
@@ -376,14 +395,50 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
                '''
     }
     // Broadcast to Key Manager
-    { struct:  "otp_keymgr_key"
+    { struct:  "keymgr_dpe_creator_root_key"
       type:    "uni"
-      name:    "otp_keymgr_key"
+      name:    "keymgr_creator_root_key"
       act:     "req"
       default: "'0"
-      package: "otp_ctrl_pkg"
+      package: "keymgr_dpe_pkg"
       desc:    "Key output to the key manager holding CREATOR_ROOT_KEY_SHARE0 and CREATOR_ROOT_KEY_SHARE1."
     }
+    { struct:  "keymgr_dpe_creator_seed"
+      type:    "uni"
+      name:    "keymgr_creator_seed"
+      act:     "req"
+      default: "'0"
+      package: "keymgr_dpe_pkg"
+      desc:    "Creator seed output to the key manager"
+    }
+    { struct:  "keymgr_dpe_owner_seed"
+      type:    "uni"
+      name:    "keymgr_owner_seed"
+      act:     "req"
+      default: "'0"
+      package: "keymgr_dpe_pkg"
+      desc:    "Owner seed output to the key manager"
+    }
+  % if has_field_entropy:
+    { struct:  "keymgr_dpe_field_entropy"
+      type:    "uni"
+      name:    "keymgr_field_entropy"
+      act:     "req"
+      default: "'0"
+      package: "keymgr_dpe_pkg"
+      desc:    "Field entropy output to the key manager holding FIELD_ENTROPY."
+    }
+  % endif
+  % if has_secondary_root_key:
+    { struct:  "keymgr_dpe_creator_root_key"
+      type:    "uni"
+      name:    "keymgr_secondary_root_key"
+      act:     "req"
+      default: "'0"
+      package: "keymgr_dpe_pkg"
+      desc:    "Key output to the key manager holding SECONDARY_ROOT_KEY_SHARE0 and SECONDARY_ROOT_KEY_SHARE1."
+    }
+  % endif
   % if enable_nvm_key:
     // Broadcast to Nvm Controller
     { struct:  "nvm_otp_key"
@@ -397,9 +452,7 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
   % endif
     // Key request from SRAM scramblers
     { struct:  "sram_otp_key"
-      // TODO: would be nice if this could accept parameters.
-      // Split this out into an issue.
-      width:   "4"
+      width:   "${num_sram_key_req_slots}"
       type:    "req_rsp"
       name:    "sram_otp_key"
       act:     "rsp"
@@ -595,9 +648,7 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
     }
     {
       name: "OTP_CTRL.ENTROPY_READ"
-      desc: '''Firmware can read entropy from ENTROPY_SRC block by configuring following field of HW_CFG* partition.
-        - EN_CSRNG_SW_APP_READ
-      '''
+      desc: "Firmware can read entropy from ENTROPY_SRC block."
     }
     {
       name: "OTP_CTRL.KEY_DERIVATION"
@@ -1231,9 +1282,10 @@ otp_size_as_uint32 = otp_size_as_bytes // 4
           items: "NumSwCfgWindowWords"
           swaccess: "ro",
           desc: '''
-          Any read to this window directly maps to the corresponding offset in the creator and owner software
-          config partitions, and triggers an OTP readout of the bytes requested. Note that the transaction
-          will block until OTP readout has completed.
+          Any read to this window maps to the corresponding offset in an unbuffered partition.
+          It triggers an OTP readout of the bytes requested, and the transaction will block until the
+          OTP readout has completed.
+          Any other read returns a bus error without changing any status or error register.
           '''
         }
       }

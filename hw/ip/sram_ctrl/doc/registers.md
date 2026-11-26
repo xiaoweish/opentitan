@@ -1,4 +1,7 @@
-## Summary of the **`regs`** interface's registers
+# Registers
+
+<!-- BEGIN CMDGEN util/regtool.py -d ./hw/ip/sram_ctrl/data/sram_ctrl.hjson -->
+## Summary
 
 | Name                                            | Offset   |   Length | Description                                  |
 |:------------------------------------------------|:---------|---------:|:---------------------------------------------|
@@ -15,19 +18,20 @@
 ## ALERT_TEST
 Alert Test Register
 - Offset: `0x0`
-- Reset default: `0x0`
-- Reset mask: `0x1`
+- Reset default: `0x80000000`
+- Reset mask: `0x80000001`
 
 ### Fields
 
 ```wavejson
-{"reg": [{"name": "fatal_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 31}], "config": {"lanes": 1, "fontsize": 10, "vspace": 130}}
+{"reg": [{"name": "fatal_error", "bits": 1, "attr": ["wo"], "rotate": -90}, {"bits": 30}, {"name": "regwen", "bits": 1, "attr": ["rw0c"], "rotate": -90}], "config": {"lanes": 1, "fontsize": 10, "vspace": 130}}
 ```
 
-|  Bits  |  Type  |  Reset  | Name        | Description                                      |
-|:------:|:------:|:-------:|:------------|:-------------------------------------------------|
-|  31:1  |        |         |             | Reserved                                         |
-|   0    |   wo   |   0x0   | fatal_error | Write 1 to trigger one alert event of this kind. |
+|  Bits  |  Type  |  Reset  | Name        | Description                                            |
+|:------:|:------:|:-------:|:------------|:-------------------------------------------------------|
+|   31   |  rw0c  |   0x1   | regwen      | Write 0 to disable alert testing until the next reset. |
+|  30:1  |        |         |             | Reserved                                               |
+|   0    |   wo   |   0x0   | fatal_error | Write 1 to trigger one alert event of this kind.       |
 
 ## STATUS
 SRAM status register.
@@ -130,10 +134,16 @@ Sram execution enable.
 |  3:0   |   rw   |   0x9   | [EN](#exec--en) |
 
 ### EXEC . EN
-Write kMultiBitBool4True to this field to enable execution from SRAM.
-Note that this register only takes effect if the EN_SRAM_IFETCH switch
-in the OTP HW_CFG1 partition is set to kMultiBitBool8True. Otherwise execution
-from SRAM cannot be enabled via this register.
+This register only has any effect if the value of the incoming
+otp_en_sram_ifetch_i signal is set to kMultiBitBool8True (in
+Earlgrey, this comes from the OTP HW_CFG1 partition).
+
+If so, execution from SRAM requires this register to contain
+kMultiBitBool4True.
+
+If otp_en_sram_ifetch_i is not kMultiBitBool8True, execution
+from SRAM is instead controlled by a signal from lc_ctrl. See
+"Theory of Operation" for more details.
 
 ## CTRL_REGWEN
 Lock register for control register.
@@ -252,4 +262,5 @@ Write kMultiBitBool4True to this field to enable the readback security feature f
 A readback of each memory write or read request will be performed and a comparison happens.
 Any other value than kMultiBitBool4False written to this field is interpreted as kMultiBitBool4True.
 
-This interface does not expose any registers.
+
+<!-- END CMDGEN -->

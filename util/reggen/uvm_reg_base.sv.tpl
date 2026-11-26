@@ -22,7 +22,7 @@
           inst_regs[inst_name] = reg
       else:
         for r0 in r.cregs:
-          inst_regs[r0.name] = r0
+          inst_regs[r0.name.lower()] = r0
     else:
       inst_regs[r.name.lower()] = r
     return inst_regs
@@ -127,7 +127,12 @@ ${make_ral_pkg_window_class(dv_base_names.mem, esc_if_name, window)}
     endfunction : new
 
     virtual function void build(uvm_reg_addr_t base_addr,
-                                csr_excl_item csr_excl = null);
+                                csr_excl_item  csr_excl,
+                                int unsigned   addr_width,
+                                int unsigned   data_width,
+                                int unsigned   be_width);
+      super.build(base_addr, csr_excl, addr_width, data_width, be_width);
+
       // create default map
       this.default_map = create_map(.name("default_map"),
                                     .base_addr(base_addr),
@@ -308,7 +313,9 @@ reg_block_path, reg, mr, reg_idx)">\
       fields = reg.fields
   else:
     if not mr.compact:
-      fields = mr.pregs[0].fields
+      # Without dv_compact, each copy of the register gets its own class, which may differ in
+      # reset values.
+      fields = mr.pregs[0 if mr.dv_compact else reg_idx].fields
     else:
       fields = mr.cregs[reg_idx].fields
       compact_field_inst_name = mr.pregs[0].fields[0].name.lower()
@@ -453,7 +460,6 @@ reg_field_name, field)">\
 % if field.alias_target is not None:
       ${fname}.set_alias_name("${field.alias_target.lower()}");
 % endif
-      ${fname}.set_original_access("${field_access}");
 % if field.mubi:
       ${fname}.set_mubi_width(${field_size});
 % endif

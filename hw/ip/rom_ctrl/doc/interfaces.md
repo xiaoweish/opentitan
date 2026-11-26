@@ -13,7 +13,7 @@ Referring to the [Comportable guideline for peripheral device functionality](htt
 
 | Port Name   | Package::Struct           | Type    | Act   |   Width | Description   |
 |:------------|:--------------------------|:--------|:------|--------:|:--------------|
-| rom_cfg     | prim_rom_pkg::rom_cfg     | uni     | rcv   |       1 |               |
+| rom_cfg     | prim_rom_pkg::rom_cfg     | req_rsp | rsp   |       1 |               |
 | pwrmgr_data | rom_ctrl_pkg::pwrmgr_data | uni     | req   |       1 |               |
 | keymgr_data | rom_ctrl_pkg::keymgr_data | uni     | req   |       1 |               |
 | kmac_data   | kmac_pkg::app             | req_rsp | req   |       1 |               |
@@ -46,7 +46,7 @@ Referring to the [Comportable guideline for peripheral device functionality](htt
 | ROM_CTRL.MUX.CONSISTENCY               | The mux that arbitrates between the checker and the bus gives access to the checker at the start of time and then switches to the bus, never going back. If a glitch does cause it to switch back, a fatal alert is generated with the sel_reverted or sel_q_reverted signals in the rom_ctrl_mux module.                                                     |
 | ROM_CTRL.CTRL.REDUN                    | Addresses from TL accesses are passed redundantly to the scrambled ROM module, to ensure the address lines are not independently faultable downstream of the bus integrity ECC check. See the bus_rom_prince_index and bus_rom_rom_index signals in the rom_ctrl module.                                                                                      |
 | ROM_CTRL.CTRL.MEM.INTEGRITY            | End-to-end data/memory integrity scheme.                                                                                                                                                                                                                                                                                                                      |
-| ROM_CTRL.TLUL_FIFO.CTR.REDUN           | The TL-UL response FIFO pointers are implemented with duplicate counters.                                                                                                                                                                                                                                                                                     |
+| ROM_CTRL.TLUL_FIFO.MEM.REDUN           | The TL-UL request and response FIFOs are duplicated.                                                                                                                                                                                                                                                                                                          |
 
 
 <!-- END CMDGEN -->
@@ -62,7 +62,7 @@ Parameter         | Default (Max)                 | Top Earlgrey                
 `AlertAsyncOn`    | True                          | True                                               | This is passed to the single `prim_alert_sender` instance and causes it to generate synchronization logic to support alert rx and tx being on different clocks.
 `RndCnstRomNonce` | `RND_CNST_SCR_NONCE` (define) | `top_earlgrey_rnd_cnst_pkg::RndCnstRomCtrlScrNonce`| Compile-time random default constant for scrambling nonce (used in `prim_prince` block and the S&P block).
 `RndCnstRomKey`   | `RND_CNST_SCR_KEY` (define)   | `top_earlgrey_rnd_cnst_pkg::RndCnstRomCtrlScrKey`  | 128-bit compile-time random default constant for scrambling key (used in `prim_prince` block).
-`MemSizeRom`      | 64kB                          | 32kB                                               | The size of the ROM itself
+`MemSizeRom`      | 32KiB                         | 192KiB                                             | The size of the ROM itself
 
 The parameters that are only used at verification time are:
 

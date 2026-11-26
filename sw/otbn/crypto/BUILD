@@ -20,16 +20,16 @@ otbn_binary(
 )
 
 otbn_library(
-    name = "ed25519",
+    name = "25519",
     srcs = [
-        "ed25519.s",
+        "25519.s",
     ],
 )
 
 otbn_library(
-    name = "ed25519_scalar",
+    name = "25519_scalar",
     srcs = [
-        "ed25519_scalar.s",
+        "25519_scalar.s",
     ],
 )
 
@@ -52,10 +52,19 @@ otbn_binary(
     srcs = [
         "run_curve25519.s",
     ],
+    args = select({
+        "//sw/device/lib/crypto/configs:hashed": [
+            "--defsym",
+            "FIPS_MODE=1",
+        ],
+        "//conditions:default": [],
+    }),
     deps = [
-        ":ed25519",
-        ":ed25519_scalar",
+        ":25519",
+        ":25519_scalar",
         ":field25519",
+        ":p256_a2b",
+        ":p256_b2a",
     ],
 )
 
@@ -97,6 +106,7 @@ otbn_library(
 otbn_library(
     name = "p256_shared_key",
     srcs = [
+        "p256_a2b.s",
         "p256_shared_key.s",
     ],
 )
@@ -104,6 +114,7 @@ otbn_library(
 otbn_library(
     name = "p256_base",
     srcs = [
+        "p256_b2a.s",
         "p256_base.s",
     ],
 )
@@ -315,6 +326,20 @@ otbn_library(
     ],
 )
 
+otbn_library(
+    name = "p256_a2b",
+    srcs = [
+        "p256_a2b.s",
+    ],
+)
+
+otbn_library(
+    name = "p256_b2a",
+    srcs = [
+        "p256_b2a.s",
+    ],
+)
+
 otbn_binary(
     name = "run_rsa_key_from_cofactor",
     srcs = [
@@ -324,7 +349,6 @@ otbn_binary(
         ":div",
         ":gcd",
         ":lcm",
-        ":montmul",
         ":mul",
         ":rsa_key_from_cofactor",
         ":rsa_modinv_f4",
@@ -453,6 +477,8 @@ otbn_library(
     ],
 )
 
+# Currently unused but implements x25519 accepted twisted curve points.
+# Implements https://datatracker.ietf.org/doc/html/rfc7748#section-5
 otbn_library(
     name = "x25519",
     srcs = [
@@ -460,13 +486,16 @@ otbn_library(
     ],
 )
 
-otbn_binary(
-    name = "x25519_sideload",
+otbn_library(
+    name = "mai_gadgets",
     srcs = [
-        "x25519_sideload.s",
+        "mai_gadgets.s",
     ],
-    deps = [
-        ":field25519",
-        ":x25519",
+)
+
+otbn_library(
+    name = "xof",
+    srcs = [
+        "xof.s",
     ],
 )

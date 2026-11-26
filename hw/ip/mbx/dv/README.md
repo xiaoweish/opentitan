@@ -43,7 +43,7 @@ The MBX IP blocks employs two RAL models for the RoT-side registers and the SoC-
 
 Both are created with the [`ralgen`](../../../dv/tools/ralgen/README.md) FuseSoC generator script automatically when the simulation is at the build stage.
 
-They may be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md).
+They may be created manually by invoking [`regtool`](../../../../util/reggen/doc/setup_and_use.md):
 ```console
 $ $REPO_TOP/util/regtool.py $REPO_TOP/hw/ip/mbx/data/mbx.hjson -s --outdir <path_to_directory>
 ```
@@ -56,7 +56,7 @@ To ensure the quality of the constrained random stimuli, it is necessary to deve
 The following covergroups have been developed to ensure that the stimulus intent is met:
 
 * common covergroup for interrupts `hw/dv/sv/cip_lib/cip_base_env_cov.sv`: Cover interrupt value, interrupt enable, intr_test, interrupt pin
-* common covergroups for alerts `hw/dv/sv/alert_esc_agent/alert_esc_agent_cov.sv`: Cover alert handshake signaling (RoT side).
+* common covergroups for alerts `hw/dv/sv/alert_agent/alert_agent_cov.sv`: Cover alert handshake signaling (RoT side).
 * common covergroups for CSRs `hw/dv/sv/dv_base_reg/*cov.sv`: Cover lockable register fields (RoT side; SoC side has no REGWENs).
 * common covergroups for TL-UL accesses `hw/dv/sv/tl_agent/tl_agent_cov.sv`: Covert TL-UL A/D channel traffic (RoT and SoC registers).
 * mbx_mem_range_cg `hw/ip/mbx/dv/env/mbx_env_cov.sv`: Ensure that different Inbound and Outbound mailbox addresses have been tested.
@@ -79,9 +79,9 @@ TBD: Interrupt prediction and checking.
 * 'Unknown' checks on DUT outputs: The RTL has assertions to ensure all outputs are initialized to known values after coming out of reset.
 
 ### Building and running tests
-The MBX IP has been verified using the in-house regression tool [`dvsim`](../../../../util/dvsim/README.md) for building and running tests/regressions.
+The [dvsim](https://github.com/lowRISC/dvsim) tool is used for building and running our tests and regressions.
 ```console
-$ $REPO_TOP/util/dvsim/dvsim.py $REPO_TOP/hw/ip/mbx/dv/mbx_sim_cfg.hjson -i mbx_smoke
+$ dvsim $REPO_TOP/hw/ip/mbx/dv/mbx_sim_cfg.hjson -i mbx_smoke
 ```
 
 ## Testplan

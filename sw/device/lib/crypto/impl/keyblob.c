@@ -8,7 +8,6 @@
 #include "sw/device/lib/base/math.h"
 #include "sw/device/lib/base/memory.h"
 #include "sw/device/lib/base/random_order.h"
-#include "sw/device/lib/crypto/drivers/entropy.h"
 #include "sw/device/lib/crypto/drivers/rv_core_ibex.h"
 #include "sw/device/lib/crypto/impl/status.h"
 #include "sw/device/lib/crypto/include/integrity.h"
@@ -26,12 +25,34 @@
  * @return Number of bytes in one share of the blinded key.
  */
 static size_t keyblob_share_num_bytes(const otcrypto_key_config_t config) {
+  if (launder32(config.key_length) == 0) {
+    return 0;
+  }
+
   // Get the key type from the top 16 bits of the full mode.
   otcrypto_key_type_t key_type = (otcrypto_key_type_t)(config.key_mode >> 16);
   switch (launder32(key_type)) {
     case kOtcryptoKeyTypeEcc:
       // ECC keys have 64 extra redundant bits per share.
       HARDENED_CHECK_EQ(config.key_mode >> 16, kOtcryptoKeyTypeEcc);
+      switch (launder32(config.key_mode)) {
+        case kOtcryptoKeyModeEcdsaP256:
+        case kOtcryptoKeyModeEcdhP256:
+        case kOtcryptoKeyModeEd25519:
+        case kOtcryptoKeyModeX25519:
+          if (launder32(config.key_length) != 32) {
+            return 0;
+          }
+          break;
+        case kOtcryptoKeyModeEcdsaP384:
+        case kOtcryptoKeyModeEcdhP384:
+          if (launder32(config.key_length) != 48) {
+            return 0;
+          }
+          break;
+        default:
+          return 0;
+      }
       return config.key_length + (64 / 8);
     case kOtcryptoKeyTypeRsa:
       // RSA key shares are the same size as the unmasked key.
@@ -48,7 +69,21 @@ static size_t keyblob_share_num_bytes(const otcrypto_key_config_t config) {
 
 size_t keyblob_share_num_words(const otcrypto_key_config_t config) {
   size_t len_bytes = keyblob_share_num_bytes(config);
-  return ceil_div(len_bytes, sizeof(uint32_t));
+  otcrypto_key_type_t key_type = (otcrypto_key_type_t)(config.key_mode >> 16);
+  if (launder32(config.hw_backed) == kHardenedBoolTrue &&
+      launder32(key_type) != kOtcryptoKeyTypeEcc &&
+      launder32(len_bytes) !=
+          kKeymgrDPEOutputShareNumWords * sizeof(uint32_t)) {
+    return 0;
+  }
+  if (launder32(key_type) == kOtcryptoKeyTypeHmac ||
+      launder32(key_type) == kOtcryptoKeyTypeTdes) {
+    return ceil_div(len_bytes, sizeof(uint32_t));
+  }
+  if (launder32(len_bytes % sizeof(uint32_t)) != 0) {
+    return 0;
+  }
+  return len_bytes / sizeof(uint32_t);
 }
 
 size_t keyblob_num_words(const otcrypto_key_config_t config) {
@@ -57,6 +92,15 @@ size_t keyblob_num_words(const otcrypto_key_config_t config) {
     return kKeyblobHwBackedWords;
   }
   HARDENED_CHECK_NE(config.hw_backed, kHardenedBoolTrue);
+
+  // Get the key type from the top 16 bits of the full mode.
+  otcrypto_key_type_t key_type = (otcrypto_key_type_t)(config.key_mode >> 16);
+  if (launder32(key_type) == kOtcryptoKeyTypeRsa) {
+    // RSA private keyblobs store d0, d1, n, and a 32-bit checksum.
+    HARDENED_CHECK_EQ(config.key_mode >> 16, kOtcryptoKeyTypeRsa);
+    return 3 * keyblob_share_num_words(config) + 1;
+  }
+  HARDENED_CHECK_NE(config.key_mode >> 16, kOtcryptoKeyTypeRsa);
   return 2 * keyblob_share_num_words(config);
 }
 
@@ -70,8 +114,14 @@ size_t keyblob_num_words(const otcrypto_key_config_t config) {
  * @returns OK if the keyblob length is correct, BAD_ARGS otherwise.
  */
 static status_t check_keyblob_length(const otcrypto_blinded_key_t *key) {
+  if (launder32(key->config.key_length) >
+          kOtcryptoWrappedKeyMaxWords * sizeof(uint32_t) ||
+      launder32(keyblob_share_num_words(key->config)) == 0) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
   size_t num_words = keyblob_num_words(key->config);
-  if (launder32(key->keyblob_length) == num_words * sizeof(uint32_t)) {
+  if (launderw(key->keyblob_length) == launderw(num_words * sizeof(uint32_t))) {
     HARDENED_CHECK_EQ(key->keyblob_length, num_words * sizeof(uint32_t));
     HARDENED_CHECK_LE(key->keyblob_length / sizeof(uint32_t), num_words);
     return OTCRYPTO_OK;
@@ -81,6 +131,9 @@ static status_t check_keyblob_length(const otcrypto_blinded_key_t *key) {
 
 status_t keyblob_to_shares(const otcrypto_blinded_key_t *key, uint32_t **share0,
                            uint32_t **share1) {
+  if (key->config.hw_backed != kHardenedBoolFalse) {
+    return OTCRYPTO_BAD_ARGS;
+  }
   // Double-check the length of the keyblob.
   HARDENED_TRY(check_keyblob_length(key));
 
@@ -90,16 +143,55 @@ status_t keyblob_to_shares(const otcrypto_blinded_key_t *key, uint32_t **share0,
   return OTCRYPTO_OK;
 }
 
+status_t keyblob_write_shares(const uint32_t *share0, const uint32_t *share1,
+                              size_t word_offset, size_t num_words,
+                              const otcrypto_key_config_t config,
+                              uint32_t *keyblob) {
+  if (launder32(config.hw_backed) != kHardenedBoolFalse) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  HARDENED_CHECK_EQ(config.hw_backed, kHardenedBoolFalse);
+
+  size_t share_words = keyblob_share_num_words(config);
+  if (launder32(num_words) == 0 || launder32(word_offset) > share_words ||
+      launder32(num_words) > share_words - word_offset) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  HARDENED_CHECK_GT(num_words, 0);
+  HARDENED_CHECK_LE(word_offset, share_words);
+  HARDENED_CHECK_LE(num_words, share_words - word_offset);
+
+  uint32_t *dest0 = keyblob + word_offset;
+  uint32_t *dest1 = keyblob + share_words + word_offset;
+
+  // Randomize the destination slices before writing shares.
+  hardened_memshred(dest0, num_words);
+  hardened_memshred(dest1, num_words);
+
+  HARDENED_TRY(hardened_memcpy(dest0, share0, num_words));
+  HARDENED_TRY(hardened_memcpy(dest1, share1, num_words));
+  HARDENED_CHECK_EQ(hardened_memeq(share0, dest0, num_words),
+                    kHardenedBoolTrue);
+  HARDENED_CHECK_EQ(hardened_memeq(share1, dest1, num_words),
+                    kHardenedBoolTrue);
+  return OTCRYPTO_OK;
+}
+
 status_t keyblob_from_shares(const uint32_t *share0, const uint32_t *share1,
                              const otcrypto_key_config_t config,
                              uint32_t *keyblob) {
-  // Entropy complex must be initialized for `hardened_memcpy`.
-  HARDENED_TRY(entropy_complex_check());
-
-  // Randomize the keyblob contents before writing shares.
-  HARDENED_TRY(hardened_memshred(keyblob, keyblob_num_words(config)));
-
   size_t share_words = keyblob_share_num_words(config);
+  if (launder32(config.hw_backed) != kHardenedBoolFalse ||
+      launder32(config.key_length) >
+          kOtcryptoWrappedKeyMaxWords * sizeof(uint32_t) ||
+      launder32(share_words) == 0) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
+  // Ensure the keyblob is cleared before attempting to write any shares.
+  size_t keyblob_words = keyblob_num_words(config);
+  hardened_memshred(keyblob, keyblob_words);
+
   HARDENED_TRY(hardened_memcpy(keyblob, share0, share_words));
   HARDENED_TRY(hardened_memcpy(keyblob + share_words, share1, share_words));
   HARDENED_CHECK_EQ(hardened_memeq(share0, keyblob, share_words),
@@ -109,48 +201,99 @@ status_t keyblob_from_shares(const uint32_t *share0, const uint32_t *share1,
   return OTCRYPTO_OK;
 }
 
-status_t keyblob_buffer_to_keymgr_diversification(
-    const uint32_t *keyblob, otcrypto_key_mode_t mode,
-    keymgr_diversification_t *diversification) {
+status_t keyblob_buffer_to_keymgr_dpe_diversification(
+    const uint32_t *keyblob, uint32_t keymgr_dpe_src_slot,
+    otcrypto_key_mode_t mode, keymgr_dpe_diversification_t *diversification) {
   // Set the version to the first word of the keyblob.
   diversification->version = launder32(keyblob[0]);
 
-  // Entropy complex must be initialized for `hardened_memcpy`.
-  HARDENED_TRY(entropy_complex_check());
+  // Store the underlying source DPE context for the key
+  diversification->slot_src_sel = launder32(keymgr_dpe_src_slot);
 
   // Copy the remainder of the keyblob into the salt.
   HARDENED_TRY(hardened_memcpy(diversification->salt, &keyblob[1],
-                               kKeymgrSaltNumWords - 1));
+                               kKeymgrDPESaltNumWords - 1));
 
   // Set the key mode as the last word of the salt.
-  diversification->salt[kKeymgrSaltNumWords - 1] = launder32(mode);
+  diversification->salt[kKeymgrDPESaltNumWords - 1] = launder32(mode);
 
   HARDENED_CHECK_EQ(diversification->version, keyblob[0]);
   HARDENED_CHECK_EQ(hardened_memeq(diversification->salt, &keyblob[1],
-                                   kKeymgrSaltNumWords - 1),
+                                   kKeymgrDPESaltNumWords - 1),
                     kHardenedBoolTrue);
-  HARDENED_CHECK_EQ(diversification->salt[kKeymgrSaltNumWords - 1], mode);
+  HARDENED_CHECK_EQ(diversification->salt[kKeymgrDPESaltNumWords - 1], mode);
+  HARDENED_CHECK_EQ(diversification->slot_src_sel, keymgr_dpe_src_slot);
   return OTCRYPTO_OK;
 }
 
-status_t keyblob_to_keymgr_diversification(
+status_t keyblob_to_keymgr_dpe_diversification(
     const otcrypto_blinded_key_t *key,
-    keymgr_diversification_t *diversification) {
-  if (launder32(key->config.hw_backed) != kHardenedBoolTrue ||
-      key->keyblob == NULL) {
+    keymgr_dpe_diversification_t *diversification) {
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (key->keyblob == NULL) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
+  if (launder32(key->config.hw_backed) != kHardenedBoolTrue) {
     return OTCRYPTO_BAD_ARGS;
   }
   HARDENED_CHECK_EQ(key->config.hw_backed, kHardenedBoolTrue);
 
-  if (key->keyblob_length != kKeyblobHwBackedBytes) {
+  if (launder32(keyblob_share_num_words(key->config)) == 0 ||
+      (key->keyblob_length != kKeyblobHwBackedBytes &&
+       key->keyblob_length != kSwKeyblobHwBackedBytes)) {
     return OTCRYPTO_BAD_ARGS;
   }
 
-  return keyblob_buffer_to_keymgr_diversification(
-      key->keyblob, key->config.key_mode, diversification);
+  return keyblob_buffer_to_keymgr_dpe_diversification(
+      key->keyblob, key->config.keymgr_dpe_slot_idx, key->config.key_mode,
+      diversification);
+}
+
+status_t keyblob_to_keymgr_dpe_attestation_diversification(
+    const otcrypto_blinded_key_t *key,
+    keymgr_dpe_diversification_t *diversification) {
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
+  if (key->keyblob == NULL) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+#endif
+  if (launder32(key->config.hw_backed) != kHardenedBoolTrue) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+  HARDENED_CHECK_EQ(key->config.hw_backed, kHardenedBoolTrue);
+
+  if (launder32(keyblob_share_num_words(key->config)) == 0 ||
+      (key->keyblob_length != kCdiKeyblobHwBackedBytes &&
+       key->keyblob_length != kSwKeyblobHwBackedBytes)) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
+  diversification->version = launder32(key->keyblob[0]);
+
+  // Store the underlying source DPE context for the key
+  diversification->slot_src_sel = launder32(key->config.keymgr_dpe_slot_idx);
+
+  HARDENED_TRY(hardened_memcpy(diversification->salt, &key->keyblob[1],
+                               kKeymgrDPESaltNumWords));
+
+  HARDENED_CHECK_EQ(diversification->version, key->keyblob[0]);
+  HARDENED_CHECK_EQ(hardened_memeq(diversification->salt, &key->keyblob[1],
+                                   kKeymgrDPESaltNumWords),
+                    kHardenedBoolTrue);
+  HARDENED_CHECK_EQ(diversification->slot_src_sel,
+                    key->config.keymgr_dpe_slot_idx);
+
+  return OTCRYPTO_OK;
 }
 
 status_t keyblob_ensure_xor_masked(const otcrypto_key_config_t config) {
+  if (launder32(config.key_length) >
+          kOtcryptoWrappedKeyMaxWords * sizeof(uint32_t) ||
+      launder32(keyblob_share_num_words(config)) == 0) {
+    return OTCRYPTO_BAD_ARGS;
+  }
+
   // Reject hardware-backed keys, since the keyblob is not the actual key
   // material in this case but the version/salt.
   if (launder32(config.hw_backed) != kHardenedBoolFalse) {
@@ -167,6 +310,10 @@ status_t keyblob_ensure_xor_masked(const otcrypto_key_config_t config) {
     case kOtcryptoKeyTypeAes:
       key_type_used = launder32(key_type_used) | kOtcryptoKeyTypeAes;
       result ^= launder32(kOtcryptoKeyTypeAes);
+      break;
+    case kOtcryptoKeyTypeTdes:
+      key_type_used = launder32(key_type_used) | kOtcryptoKeyTypeTdes;
+      result ^= launder32(kOtcryptoKeyTypeTdes);
       break;
     case kOtcryptoKeyTypeHmac:
       key_type_used = launder32(key_type_used) | kOtcryptoKeyTypeHmac;
@@ -209,7 +356,12 @@ status_t keyblob_from_key_and_mask(const uint32_t *key, const uint32_t *mask,
 
   // share0 = key ^ mask, share1 = mask
   size_t key_words = keyblob_share_num_words(config);
-  uint32_t share0[key_words];
+  if (key_words > kOtcryptoWrappedKeyMaxWords) {
+    // COVERAGE (FI CM) Redundant check; keyblob_ensure_xor_masked already
+    // bounds the key length.
+    return OTCRYPTO_BAD_ARGS;
+  }
+  uint32_t share0[kOtcryptoWrappedKeyMaxWords];
   HARDENED_TRY(hardened_xor(key, mask, key_words, share0));
 
   return keyblob_from_shares(share0, mask, config, keyblob);
@@ -219,32 +371,36 @@ status_t keyblob_remask(otcrypto_blinded_key_t *key) {
   // Check that the key is masked with XOR.
   HARDENED_TRY(keyblob_ensure_xor_masked(key->config));
 
-  // Check that the entropy complex is up and properly configured.
-  HARDENED_TRY(entropy_complex_check());
-
   uint32_t *share0;
   uint32_t *share1;
   HARDENED_TRY(keyblob_to_shares(key, &share0, &share1));
 
   // Generate a fresh mask the size of one share.
   size_t key_share_words = keyblob_share_num_words(key->config);
-  uint32_t mask[key_share_words];
-  HARDENED_TRY(hardened_memshred(mask, key_share_words));
+  if (key_share_words > kOtcryptoWrappedKeyMaxWords) {
+    // COVERAGE (FI CM) Redundant check; keyblob_ensure_xor_masked already
+    // bounds the key length.
+    return OTCRYPTO_BAD_ARGS;
+  }
+  uint32_t mask[kOtcryptoWrappedKeyMaxWords];
+  hardened_memshred(mask, key_share_words);
 
   // XOR each share with the mask.
   HARDENED_TRY(hardened_xor_in_place(share0, mask, key_share_words));
   HARDENED_TRY(hardened_xor_in_place(share1, mask, key_share_words));
 
   // Update the key checksum.
-  key->checksum = integrity_blinded_checksum(key);
+  key->checksum = otcrypto_integrity_blinded_checksum(key);
   return OTCRYPTO_OK;
 }
 
 status_t keyblob_key_unmask(const otcrypto_blinded_key_t *key,
                             size_t unmasked_key_len, uint32_t *unmasked_key) {
+#ifndef OTCRYPTO_DISABLE_NULL_CHECKS
   if (key == NULL || unmasked_key == NULL) {
     return OTCRYPTO_BAD_ARGS;
   }
+#endif
   if (keyblob_share_num_words(key->config) != unmasked_key_len) {
     return OTCRYPTO_BAD_ARGS;
   }
@@ -259,7 +415,7 @@ status_t keyblob_key_unmask(const otcrypto_blinded_key_t *key,
 }
 
 status_t keyblob_sideload_key_otbn(const otcrypto_blinded_key_t *key) {
-  keymgr_diversification_t diversification;
-  HARDENED_TRY(keyblob_to_keymgr_diversification(key, &diversification));
-  return keymgr_generate_key_otbn(diversification);
+  keymgr_dpe_diversification_t diversification;
+  HARDENED_TRY(keyblob_to_keymgr_dpe_diversification(key, &diversification));
+  return keymgr_dpe_generate_key_otbn(diversification);
 }

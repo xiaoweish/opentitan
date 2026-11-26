@@ -17,7 +17,7 @@
 
 /**
  * Mode magic values, generated with
- * $ ./util/design/sparse-fsm-encode.py -d 6 -m 9 -n 11 \
+ * $ ./util/design/sparse-fsm-encode.py -d 6 -m 11 -n 11 \
  *     --avoid-zero -s 380925547
  *
  * Call the same utility with the same arguments and a higher -m to generate
@@ -38,6 +38,7 @@
 .equ MODE_SIDELOAD_ECDH, 0x2F1
 .equ MODE_POINTONCRV_CHECK, 0x6AA
 .equ MODE_BASE_POINT_MULT, 0x3C6
+.equ MODE_ARITH_SHARE_SECRET_KEY, 0x31B
 
 /**
  * Make the mode constants visible to Ibex.
@@ -52,6 +53,7 @@
 .globl MODE_SIDELOAD_ECDH
 .globl MODE_POINTONCRV_CHECK
 .globl MODE_BASE_POINT_MULT
+.globl MODE_ARITH_SHARE_SECRET_KEY
 
 /**
  * Hardened boolean values.
@@ -104,6 +106,9 @@ start:
 
   addi  x3, x0, MODE_BASE_POINT_MULT
   beq   x2, x3, base_point_mult
+
+  addi  x3, x0, MODE_ARITH_SHARE_SECRET_KEY
+  beq   x2, x3, arith_share_secret_key
 
   /* Copy the caller-provided secret scalar shares into scratchpad memory.
        dmem[k0] <= dmem[k0_io]
@@ -250,9 +255,9 @@ ecdsa_verify:
 /**
  * Generate a shared key from a secret and public key (ECDH).
  *
- * Returns the shared key, which is the affine x-coordinate of (d*Q). The
- * shared key is expressed in boolean shares x0, x1 such that the key is (x0 ^
- * x1).
+ * Returns the affine coordinates (x, y) of the shared point (d*Q). Each
+ * coordinate is expressed in boolean shares such that x = (x0 ^ x1) and
+ * y = (y0 ^ y1).
  *
  * If `ok` is false, the public key is invalid and the shared key is
  * meaningless. The value will be either HARDENED_BOOL_TRUE or
@@ -266,8 +271,10 @@ ecdsa_verify:
  * @param[in]   dmem[x]: Public key (Q) x-coordinate.
  * @param[in]   dmem[y]: Public key (Q) y-coordinate.
  * @param[out] dmem[ok]: Whether the public key is valid.
- * @param[out]  dmem[x]: x0, first share of shared key.
- * @param[out]  dmem[y]: x1, second share of shared key.
+ * @param[out] dmem[ecdh_x0]: x0, first share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_x1]: x1, second share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_y0]: y0, first share of shared key y-coordinate.
+ * @param[out] dmem[ecdh_y1]: y1, second share of shared key y-coordinate.
  */
 shared_key:
   /* Validate the public key (ends the program on failure). */
@@ -278,9 +285,11 @@ shared_key:
   addi     x3, x0, HARDENED_BOOL_TRUE
   sw       x3, 0(x2)
 
-  /* Generate boolean-masked shared key (d*Q).x.
-       dmem[x] <= x0
-       dmem[y] <= x1 */
+  /* Generate boolean-masked shared point (d*Q).
+       dmem[ecdh_x0] <= x0
+       dmem[ecdh_x1] <= x1
+       dmem[ecdh_y0] <= y0
+       dmem[ecdh_y1] <= y1 */
   jal      x1, p256_shared_key
 
   ecall
@@ -325,9 +334,9 @@ sideload_ecdsa_sign:
 /**
  * Generate a shared key from a keymgr-derived seed.
  *
- * Returns the shared key, which is the affine x-coordinate of (d*Q). The
- * shared key is expressed in boolean shares x0, x1 such that the key is (x0 ^
- * x1).
+ * Returns the affine coordinates (x, y) of the shared point (d*Q). Each
+ * coordinate is expressed in boolean shares such that x = (x0 ^ x1) and
+ * y = (y0 ^ y1).
  *
  * If `ok` is false, the public key is invalid and the shared key is
  * meaningless. The value will be either HARDENED_BOOL_TRUE or
@@ -339,8 +348,10 @@ sideload_ecdsa_sign:
  * @param[in]   dmem[x]: Public key (Q) x-coordinate.
  * @param[in]   dmem[y]: Public key (Q) y-coordinate.
  * @param[out] dmem[ok]: Whether the public key is valid.
- * @param[out]  dmem[x]: x0, first share of shared key.
- * @param[out]  dmem[y]: x1, second share of shared key.
+ * @param[out] dmem[ecdh_x0]: x0, first share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_x1]: x1, second share of shared key x-coordinate.
+ * @param[out] dmem[ecdh_y0]: y0, first share of shared key y-coordinate.
+ * @param[out] dmem[ecdh_y1]: y1, second share of shared key y-coordinate.
  */
 shared_key_from_seed:
   /* Generate secret key d in shares.
@@ -369,8 +380,73 @@ point_on_curve_check:
 
   ecall
 
+/**
+ * Calculate a base point multiplication.
+ *
+ * This routine runs in constant time.
+ *
+ * @param[in]  dmem[d0]: d0, first share of the secret key.
+ * @param[in]  dmem[d1]: d1, second share of the secret key.
+ * @param[out] dmem[x]: Public key (Q) x-coordinate.
+ * @param[out] dmem[y]: Public key (Q) y-coordinate.
+ */
 base_point_mult:
   jal x1, p256_base_mult
+
+  ecall
+
+/**
+ * Generate a secret key arithmetic sharing.
+ *
+ * The input is a Boolean-shared key (two 320 bit shares).
+ *
+ * This routine runs in constant time.
+ *
+ * @param[in]  dmem[d0]: d0, first share of the secret key.
+ * @param[in]  dmem[d1]: d1, second share of the secret key.
+ * @param[out] dmem[d0]: d0, first arithmetic share of the secret key.
+ * @param[out] dmem[d1]: d1, second arithmetic share of the secret key.
+ */
+arith_share_secret_key:
+  /* w31 <= 0. */
+  bn.xor w31, w31, w31
+
+  /* Load the key shares:
+     w20, w21 <= d0
+     w10, w11 <= d1. */
+  li x2, 20
+  la x3, d0
+  bn.lid x2++, 0(x3)
+  bn.lid x2++, 32(x3)
+  li x2, 10
+  la x3, d1
+  bn.lid x2++, 0(x3)
+  bn.lid x2++, 32(x3)
+
+  /* Remask the shares. */
+  bn.wsrr w0, URND
+  bn.wsrr w1, URND
+  bn.rshi w1, w31, w1 >> 192
+
+  bn.xor w20, w20, w0
+  bn.xor w21, w21, w1
+  bn.xor w31, w31, w31 /* dummy */
+  bn.xor w10, w10, w0
+  bn.xor w11, w11, w1
+
+  /* Generate secret key shares.
+     w20, w21 <= d0
+     w10, w11 <= d1 */
+  jal x1, p256_key_from_seed
+
+  li       x2, 20
+  la       x3, d0_io
+  bn.sid   x2++, 0(x3)
+  bn.sid   x2++, 32(x3)
+  li       x2, 10
+  la       x3, d1_io
+  bn.sid   x2++, 0(x3)
+  bn.sid   x2++, 32(x3)
 
   ecall
 
@@ -391,6 +467,16 @@ secret_key_from_seed:
 
   /* Init all-zero register. */
   bn.xor   w31, w31, w31
+
+  /* Load the additional DRBG seed from DMEM and XOR with one share of the
+     sideloaded seed.
+       w20, w21 <= seed0 ^ dmem[attestation_additional_seed] */
+  la       x2, attestation_additional_seed
+  li       x3, 22
+  bn.lid   x3++, 0(x2)
+  bn.xor   w20, w20, w22
+  bn.lid   x3, 32(x2)
+  bn.xor   w21, w21, w23
 
   /* Generate secret key shares.
        w20, w21 <= d0
@@ -486,6 +572,30 @@ k1_io:
 .balign 32
 x_r:
   .zero 32
+
+/* ECDH shared key output: boolean shares of the x- and y-coordinates. */
+.globl ecdh_x0
+.balign 32
+ecdh_x0:
+  .zero 32
+.globl ecdh_x1
+.balign 32
+ecdh_x1:
+  .zero 32
+.globl ecdh_y0
+.balign 32
+ecdh_y0:
+  .zero 32
+.globl ecdh_y1
+.balign 32
+ecdh_y1:
+  .zero 32
+
+/* DRBG output to XOR with key manager seed. */
+.globl attestation_additional_seed
+.balign 32
+attestation_additional_seed:
+.zero 64
 
 .section .scratchpad
 

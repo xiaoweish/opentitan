@@ -15,6 +15,7 @@ use opentitanlib::chip::boot_svc::{Message, UnlockMode};
 use opentitanlib::chip::device_id::DeviceId;
 use opentitanlib::chip::helper::{OwnershipActivateParams, OwnershipUnlockParams};
 use opentitanlib::crypto::ecdsa::{EcdsaPrivateKey, EcdsaPublicKey};
+use opentitanlib::image::manifest::CHIP_ROM_EXT_SIZE_MAX;
 use opentitanlib::ownership::{
     ApplicationKeyDomain, CommandTag, FlashFlags, HybridRawPublicKey, KeyMaterial,
     OwnerApplicationKey, OwnerBlock, OwnerConfigItem, OwnerFlashConfig, OwnerFlashInfoConfig,
@@ -46,21 +47,24 @@ pub fn ownership_unlock(
     ecdsa_key: Option<PathBuf>,
     spx_key: Option<PathBuf>,
     next_owner: Option<&Path>,
+    signature: Option<PathBuf>,
+    enable_detached_sig: bool,
 ) -> Result<()> {
     let (unlock, detached_sig) = OwnershipUnlockParams {
         mode: Some(mode),
         nonce: Some(nonce),
         din: Some(din),
         next_owner: next_owner.map(|p| p.into()),
+        signature,
         algorithm,
         ecdsa_key,
         spx_key,
-        ..Default::default()
+        enable_detached_sig,
     }
     .apply_to(Option::<&mut std::fs::File>::None)?;
 
     rescue.enter(transport, EntryMode::Reset)?;
-    if algorithm.is_detached() {
+    if enable_detached_sig || algorithm.is_detached() {
         let sig = detached_sig.expect("algorithm is detached");
         rescue.update_firmware(BootSlot::SlotA, sig.to_vec()?.as_slice())?;
     }
@@ -68,7 +72,11 @@ pub fn ownership_unlock(
     rescue.enter(transport, EntryMode::Reboot)?;
     let result = rescue.get_boot_svc()?;
     match result.message {
-        Message::OwnershipUnlockResponse(r) => r.status.into(),
+        Message::OwnershipUnlockResponse(r) => {
+            #[cfg(feature = "ot_coverage_enabled")]
+            let _ = rescue.enter(transport, EntryMode::Reboot);
+            r.status.into()
+        }
         _ => Err(anyhow!("Unexpected response: {result:x?}")),
     }
 }
@@ -93,10 +101,13 @@ pub fn ownership_unlock_any(
         ecdsa_key,
         spx_key,
         None,
+        None,
+        false,
     )
 }
 
 /// Prepares an OwnershipActivate command, sends it to the chip and gets the response.
+#[allow(clippy::too_many_arguments)]
 pub fn ownership_activate(
     transport: &TransportWrapper,
     rescue: &RescueSerial,
@@ -105,10 +116,12 @@ pub fn ownership_activate(
     algorithm: OwnershipKeyAlg,
     ecdsa_key: Option<PathBuf>,
     spx_key: Option<PathBuf>,
+    bl0_slot: BootSlot,
 ) -> Result<()> {
     let (activate, detached_sig) = OwnershipActivateParams {
         nonce: Some(nonce),
         din: Some(din),
+        primary_bl0_slot: bl0_slot,
         algorithm,
         ecdsa_key,
         spx_key,
@@ -125,7 +138,11 @@ pub fn ownership_activate(
     rescue.enter(transport, EntryMode::Reboot)?;
     let result = rescue.get_boot_svc()?;
     match &result.message {
-        Message::OwnershipActivateResponse(r) => r.status.into(),
+        Message::OwnershipActivateResponse(r) => {
+            #[cfg(feature = "ot_coverage_enabled")]
+            let _ = rescue.enter(transport, EntryMode::Reboot);
+            r.status.into()
+        }
         _ => Err(anyhow!("Unexpected response: {result:x?}")),
     }
 }
@@ -149,6 +166,21 @@ const CFG_RESCUE_RESTRICT: u32 = 0x0000_0010;
 const CFG_APP_CONSTRAINT: u32 = 0x0000_0020;
 // Request a bad ROM_EXT flash config region.
 const CFG_FLASH_ERROR: u32 = 0x0000_0040;
+// Request an invalid owner config with a correct signature.
+const CFG_INVALID: u32 = 0x000_0080;
+
+// NVM page geometry for the RRAM-based `fpga_cw340_rom_ext` target this test
+// suite runs against; matches `NVM_BYTES_PER_PAGE`/`NVM_PAGES_PER_SLOT` for
+// `USE_RRAM` builds in sw/device/silicon_creator/lib/nvm_ctrl.h.
+const NVM_BYTES_PER_PAGE: u32 = 512;
+const NVM_PAGES_PER_SLOT: u16 = 2048;
+// Number of reserved pages at the end of each slot (32kB, see top_earlgrey_memory.ld).
+const RESERVED_PAGES: u16 = 64;
+const ROM_EXT_PAGES: u16 = (CHIP_ROM_EXT_SIZE_MAX / NVM_BYTES_PER_PAGE) as u16;
+// Arbitrary reservation the same size as the ROM_EXT, just to exercise a
+// third region flavor in the flash config.
+const FILESYSTEM_PAGES: u16 = ROM_EXT_PAGES;
+const FIRMWARE_PAGES: u16 = NVM_PAGES_PER_SLOT - RESERVED_PAGES - ROM_EXT_PAGES - FILESYSTEM_PAGES;
 
 #[repr(u32)]
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq, ValueEnum)]
@@ -156,6 +188,7 @@ pub enum OwnerConfigKind {
     #[default]
     Basic = 0,
     Corrupt = CFG_CORRUPT,
+    Invalid = CFG_INVALID,
     WithFlash = CFG_FLASH1 | CFG_RESCUE1,
     WithFlashLocked = CFG_FLASH1 | CFG_RESCUE1 | CFG_FLASH_LOCK,
     WithFlashError = CFG_FLASH1 | CFG_RESCUE1 | CFG_FLASH_LOCK | CFG_FLASH_ERROR,
@@ -293,29 +326,58 @@ where
         })],
         ..Default::default()
     };
+
+    if cfg & CFG_INVALID != 0 {
+        owner.header.length = 0;
+    }
+
     if cfg & CFG_FLASH1 != 0 {
         let flash_config = if cfg & CFG_FLASH_ERROR != 0 {
             // It is an error set have a flash config that overlaps the ROM_EXT
             // region.
 
-            // Side A: 0-64K romext, 64-448K firmware, 448-512K filesystem.
+            // Side A: romext, then firmware, then filesystem.
             vec![
-                OwnerFlashRegion::new(0, 32, config.rom_ext()),
-                OwnerFlashRegion::new(32, 192, config.firmware()),
-                OwnerFlashRegion::new(224, 32, config.filesystem()),
-                // Side B: 0-64K romext, 64-448K firmware, 448-512K filesystem.
-                OwnerFlashRegion::new(256, 32, config.rom_ext()),
-                OwnerFlashRegion::new(256 + 32, 192, config.firmware()),
-                OwnerFlashRegion::new(256 + 224, 32, config.filesystem()),
+                OwnerFlashRegion::new(0, ROM_EXT_PAGES, config.rom_ext()),
+                OwnerFlashRegion::new(ROM_EXT_PAGES, FIRMWARE_PAGES, config.firmware()),
+                OwnerFlashRegion::new(
+                    ROM_EXT_PAGES + FIRMWARE_PAGES,
+                    FILESYSTEM_PAGES,
+                    config.filesystem(),
+                ),
+                // Side B: romext, then firmware, then filesystem.
+                OwnerFlashRegion::new(NVM_PAGES_PER_SLOT, ROM_EXT_PAGES, config.rom_ext()),
+                OwnerFlashRegion::new(
+                    NVM_PAGES_PER_SLOT + ROM_EXT_PAGES,
+                    FIRMWARE_PAGES,
+                    config.firmware(),
+                ),
+                OwnerFlashRegion::new(
+                    NVM_PAGES_PER_SLOT + ROM_EXT_PAGES + FIRMWARE_PAGES,
+                    FILESYSTEM_PAGES,
+                    config.filesystem(),
+                ),
             ]
         } else {
             vec![
-                // Side A: 64-448K firmware, 448-512K filesystem.
-                OwnerFlashRegion::new(32, 192, config.firmware()),
-                OwnerFlashRegion::new(224, 32, config.filesystem()),
-                // Side B: 64-448K firmware, 448-512K filesystem.
-                OwnerFlashRegion::new(256 + 32, 192, config.firmware()),
-                OwnerFlashRegion::new(256 + 224, 32, config.filesystem()),
+                // Side A: firmware, then filesystem.
+                OwnerFlashRegion::new(ROM_EXT_PAGES, FIRMWARE_PAGES, config.firmware()),
+                OwnerFlashRegion::new(
+                    ROM_EXT_PAGES + FIRMWARE_PAGES,
+                    FILESYSTEM_PAGES,
+                    config.filesystem(),
+                ),
+                // Side B: firmware, then filesystem.
+                OwnerFlashRegion::new(
+                    NVM_PAGES_PER_SLOT + ROM_EXT_PAGES,
+                    FIRMWARE_PAGES,
+                    config.firmware(),
+                ),
+                OwnerFlashRegion::new(
+                    NVM_PAGES_PER_SLOT + ROM_EXT_PAGES + FIRMWARE_PAGES,
+                    FILESYSTEM_PAGES,
+                    config.filesystem(),
+                ),
             ]
         };
         owner
@@ -336,8 +398,10 @@ where
     }
     if cfg & CFG_RESCUE1 != 0 {
         let mut rescue = OwnerRescueConfig::all();
-        rescue.start = 32;
-        rescue.size = 192;
+        // Rescue may only write the firmware region (matching the flash
+        // config above), not the ROM_EXT reservation.
+        rescue.start = ROM_EXT_PAGES;
+        rescue.size = FIRMWARE_PAGES;
         if cfg & CFG_RESCUE_RESTRICT != 0 {
             // Restrict one of the boot_svc commands in "restrict" mode.
             rescue

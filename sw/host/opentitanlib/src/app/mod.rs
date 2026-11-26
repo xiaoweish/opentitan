@@ -18,6 +18,7 @@ use crate::io::ioexpander::IoExpander;
 use crate::io::jtag::{JtagChain, JtagParams};
 use crate::io::spi::{Target, TransferMode};
 use crate::io::uart::Uart;
+use crate::io::usb::UsbContext;
 use crate::transport::{
     Capability, FpgaOps, ProgressIndicator, ProxyOps, Transport, TransportError,
     TransportInterfaceType, ioexpander,
@@ -216,6 +217,7 @@ pub struct TransportWrapperBuilder {
     strapping_conf_map: HashMap<String, Vec<(String, PinConfiguration)>>,
     io_expander_conf_map: HashMap<String, config::IoExpander>,
     gpio_conf: HashSet<String>,
+    clock_freq_conf: HashMap<String, u64>,
 }
 
 // This is the structure to be passed to each Command implementation,
@@ -235,6 +237,7 @@ pub struct TransportWrapper {
     i2c_conf_map: HashMap<String, I2cConfiguration>,
     strapping_conf_map: HashMap<String, HashMap<String, PinConfiguration>>,
     gpio_conf: HashSet<String>,
+    clock_freq_conf: HashMap<String, u64>,
     //
     // Below fields are lazily populated, as instances are requested.
     //
@@ -268,6 +271,7 @@ impl TransportWrapperBuilder {
             strapping_conf_map: HashMap::new(),
             io_expander_conf_map: HashMap::new(),
             gpio_conf: HashSet::new(),
+            clock_freq_conf: HashMap::new(),
         }
     }
 
@@ -356,6 +360,19 @@ impl TransportWrapperBuilder {
         merge_field(&mut entry.address, &i2c_conf.address)?;
         merge_field(&mut entry.bits_per_sec, &i2c_conf.bits_per_sec)?;
         merge_field(&mut entry.alias_of, &i2c_conf.alias_of)?;
+        Ok(())
+    }
+
+    fn record_clock_freq_conf(
+        clock_freq_conf: &mut HashMap<String, u64>,
+        clock_domain: &str,
+        clock_frequency: u64,
+    ) -> Result<(), ()> {
+        let mut entry = clock_freq_conf.get(clock_domain).copied();
+        merge_field(&mut entry, &Some(clock_frequency))?;
+        if let Some(e) = entry {
+            clock_freq_conf.insert(clock_domain.to_owned(), e);
+        }
         Ok(())
     }
 
@@ -474,6 +491,11 @@ impl TransportWrapperBuilder {
         }
         for pin in file.gpios {
             self.gpio_conf.insert(pin);
+        }
+        for (domain, frequency) in file.clock_freqs {
+            Self::record_clock_freq_conf(&mut self.clock_freq_conf, &domain, frequency).map_err(
+                |_| TransportError::InconsistentConf(TransportInterfaceType::ClockFreq, domain),
+            )?;
         }
         Ok(())
     }
@@ -731,6 +753,7 @@ impl TransportWrapperBuilder {
             i2c_conf_map,
             strapping_conf_map,
             gpio_conf: self.gpio_conf,
+            clock_freq_conf: self.clock_freq_conf,
             pin_instance_map: RefCell::new(HashMap::new()),
             spi_physical_map: RefCell::new(HashMap::new()),
             spi_logical_map: RefCell::new(HashMap::new()),
@@ -929,6 +952,11 @@ impl TransportWrapper {
         Ok(uart)
     }
 
+    /// Returns a [`UsbContext`] implementation.
+    pub fn usb(&self) -> Result<Rc<dyn UsbContext>> {
+        self.transport.usb()
+    }
+
     /// Returns a [`GpioPin`] implementation.
     pub fn gpio_pin(&self, name: &str) -> Result<Rc<dyn GpioPin>> {
         let resolved_pin_name = map_name(&self.pin_map, name);
@@ -977,7 +1005,26 @@ impl TransportWrapper {
         self.transport.gpio_bitbanging()
     }
 
+    /// For a particular clock domain, e.g. "main" or "io", returns its clock frequency, in Hz.
+    pub fn clock_frequency(&self, domain: &str) -> Option<u64> {
+        self.clock_freq_conf.get(domain).copied()
+    }
+
+    /// Returns the [`PinStrapping`] of the given name, or `None` if the transport configuration
+    /// does not declare one, for straps that only some boards provide.
+    pub fn optional_pin_strapping(&self, name: &str) -> Result<Option<PinStrapping>> {
+        self.build_pin_strapping(name, true)
+    }
+
     pub fn pin_strapping(&self, name: &str) -> Result<PinStrapping> {
+        self.build_pin_strapping(name, false)?
+            .ok_or_else(|| TransportError::InvalidStrappingName(name.to_string()).into())
+    }
+
+    /// Builds the [`PinStrapping`] of the given name, returning `None` if no such strapping is
+    /// declared. When `optional` is set, a strapping name that the remote server of a proxy
+    /// transport does not know is tolerated rather than reported as an error.
+    fn build_pin_strapping(&self, name: &str, optional: bool) -> Result<Option<PinStrapping>> {
         let proxy = if self.capabilities()?.request(Capability::PROXY).ok().is_ok() {
             Some(self.transport.clone())
         } else {
@@ -993,13 +1040,14 @@ impl TransportWrapper {
                 });
             }
         } else if proxy.is_none() {
-            bail!(TransportError::InvalidStrappingName(name.to_string()));
+            return Ok(None);
         }
-        Ok(PinStrapping {
+        Ok(Some(PinStrapping {
             proxy,
             name: name.to_string(),
             pins,
-        })
+            optional,
+        }))
     }
 
     /// Returns a [`Emulator`] implementation.
@@ -1116,6 +1164,14 @@ impl TransportWrapper {
             self.pin_strapping("PRERESET_DFT_DISABLE")?.apply()?;
         }
 
+        // Hold the JTAG TAP in reset for as long as the main reset is asserted. This works around
+        // suspected corruption of the `dmi_jtag` clock domain crossing in `bkdr_loader`.
+        // See lowrisc/opentitan#30834.
+        let trst = self.optional_pin_strapping("TRST")?;
+        if let Some(trst) = &trst {
+            log::info!("Asserting TRST strapping");
+            trst.apply()?;
+        }
         self.pin_strapping("RESET")?.apply()?;
         std::thread::sleep(delay);
 
@@ -1125,7 +1181,13 @@ impl TransportWrapper {
         }
 
         log::info!("Deasserting the reset signal");
+        // Release in reverse order of assertion, so that the TCK side of the CDC never leaves
+        // reset while the `clk_i` side is still held.
         self.pin_strapping("RESET")?.remove()?;
+        if let Some(trst) = &trst {
+            log::info!("Deasserting TRST strapping");
+            trst.remove()?;
+        }
 
         if self.disable_dft_on_reset.get() {
             std::thread::sleep(Duration::from_millis(10));
@@ -1230,6 +1292,9 @@ pub struct PinStrapping {
     name: String,
     proxy: Option<Rc<dyn Transport>>,
     pins: Vec<StrappedPin>,
+    /// Whether a remote proxy server not knowing this strapping name is tolerated, used for
+    /// straps that only some boards provide.
+    optional: bool,
 }
 
 struct StrappedPin {
@@ -1248,7 +1313,7 @@ impl PinStrapping {
             if let Err(e) = transport.proxy_ops()?.apply_pin_strapping(&self.name) {
                 match e.downcast_ref::<TransportError>() {
                     Some(TransportError::InvalidStrappingName(_)) => {
-                        if self.pins.is_empty() {
+                        if self.pins.is_empty() && !self.optional {
                             return Err(e);
                         }
                     }
@@ -1277,7 +1342,7 @@ impl PinStrapping {
             if let Err(e) = transport.proxy_ops()?.remove_pin_strapping(&self.name) {
                 match e.downcast_ref::<TransportError>() {
                     Some(TransportError::InvalidStrappingName(_)) => {
-                        if self.pins.is_empty() {
+                        if self.pins.is_empty() && !self.optional {
                             return Err(e);
                         }
                     }

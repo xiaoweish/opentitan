@@ -28,7 +28,7 @@ OTTF_DEFINE_TEST_CONFIG();
 
 static void init_test(dif_spi_host_t *spi_host) {
   dif_pinmux_t pinmux;
-  mmio_region_t addr = mmio_region_from_addr(TOP_EARLGREY_PINMUX_AON_BASE_ADDR);
+  mmio_region_t addr = mmio_region_from_addr(TOP_EARLGREY_PINMUX_BASE_ADDR);
   CHECK_DIF_OK(dif_pinmux_init(addr, &pinmux));
 
   spi_pinmux_platform_id_t platform_id = kSpiPinmuxPlatformIdCount;
@@ -53,15 +53,17 @@ static void init_test(dif_spi_host_t *spi_host) {
   addr = mmio_region_from_addr(TOP_EARLGREY_SPI_HOST1_BASE_ADDR);
   CHECK_DIF_OK(dif_spi_host_init(addr, spi_host));
 
-  CHECK(kClockFreqUsbHz <= UINT32_MAX, "kClockFreqUsbHz must fit in uint32_t");
+  CHECK(kClockFreqHiSpeedPeripheralHz <= UINT32_MAX,
+        "kClockFreqHiSpeedPeripheralHz must fit in uint32_t");
 
-  CHECK_DIF_OK(dif_spi_host_configure(
-                   spi_host,
-                   (dif_spi_host_config_t){
-                       .spi_clock = 1000000,
-                       .peripheral_clock_freq_hz = (uint32_t)kClockFreqUsbHz,
-                   }),
-               "SPI_HOST config failed!");
+  CHECK_DIF_OK(
+      dif_spi_host_configure(spi_host,
+                             (dif_spi_host_config_t){
+                                 .spi_clock = 1000000,
+                                 .peripheral_clock_freq_hz =
+                                     (uint32_t)kClockFreqHiSpeedPeripheralHz,
+                             }),
+      "SPI_HOST config failed!");
 
   CHECK_DIF_OK(dif_spi_host_output_set_enabled(spi_host, true));
 }
